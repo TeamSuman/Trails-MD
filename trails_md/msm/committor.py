@@ -58,6 +58,26 @@ def in_box(points: np.ndarray, box: np.ndarray) -> np.ndarray:
 
 
 @dataclass
+class LocalMoments:
+    """Per-cell local dynamics moments over one lag (SBAM section 14).
+
+    Estimated from the same stored trajectories as the transition counts --
+    no perturbation primitive. ``drift[i]`` is the mean displacement of the
+    representation over ``lag`` frames for bursts passing through cell ``i``;
+    ``covariance[i]`` its covariance; ``mobility[i] = sqrt(tr covariance)``
+    (the local diffusion length per lag); ``anisotropy[i]`` the square root of
+    the covariance eigenvalue ratio (large = corridor-like local dynamics).
+    Cells with fewer than two displacement samples are NaN throughout.
+    """
+
+    drift: np.ndarray  # (n_cells, d)
+    covariance: np.ndarray  # (n_cells, d, d)
+    mobility: np.ndarray  # (n_cells,)
+    anisotropy: np.ndarray  # (n_cells,)
+    n_samples: np.ndarray  # (n_cells,)
+
+
+@dataclass
 class CommittorResult:
     """Tabular committor estimate over a cell discretization."""
 
@@ -224,6 +244,52 @@ class TabularCommittor:
                     stop = cells[t + self.lag]
                 counts[cells[t], stop] += 1.0
         return counts, visits
+
+    def local_moments(self, trajs: list[np.ndarray]) -> LocalMoments:
+        """Per-cell drift and displacement covariance at this estimator's lag.
+
+        Uses every frame pair ``(t, t + lag)`` inside a trajectory, keyed by the
+        cell of the start frame -- boundary-box frames included, since these are
+        dynamics statistics, not committor equations.
+        """
+        trajs = [
+            t.reshape(-1, 1) if t.ndim == 1 else t
+            for t in (np.asarray(t, dtype=float) for t in trajs)
+        ]
+        n = len(self.centers)
+        dim = self.centers.shape[1]
+        samples: list[list[np.ndarray]] = [[] for _ in range(n)]
+        for traj in trajs:
+            if len(traj) <= self.lag:
+                continue
+            cells = self.assign(traj[: -self.lag])
+            displacements = traj[self.lag :] - traj[: -self.lag]
+            for cell, disp in zip(cells, displacements, strict=True):
+                samples[cell].append(disp)
+
+        drift = np.full((n, dim), np.nan)
+        covariance = np.full((n, dim, dim), np.nan)
+        mobility = np.full(n, np.nan)
+        anisotropy = np.full(n, np.nan)
+        counts = np.zeros(n)
+        for i, rows in enumerate(samples):
+            counts[i] = len(rows)
+            if len(rows) < 2:
+                continue
+            data = np.asarray(rows)
+            drift[i] = data.mean(axis=0)
+            cov = np.cov(data.T, ddof=1).reshape(dim, dim)
+            covariance[i] = cov
+            mobility[i] = float(np.sqrt(np.trace(cov)))
+            eigs = np.linalg.eigvalsh(cov)
+            anisotropy[i] = float(np.sqrt(eigs[-1] / max(eigs[0], 1e-12)))
+        return LocalMoments(
+            drift=drift,
+            covariance=covariance,
+            mobility=mobility,
+            anisotropy=anisotropy,
+            n_samples=counts,
+        )
 
     # ------------------------------------------------------------------ solve
     @staticmethod

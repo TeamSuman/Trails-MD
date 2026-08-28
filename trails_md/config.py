@@ -108,6 +108,12 @@ class SpawningConfig(BaseModel):
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
     committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
     committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
+    # Local-moments geometry (per-cell drift/covariance from stored bursts).
+    # trap_penalty in [0, 1] scales down the score of low-mobility cells
+    # (redundant restarts); w_geometry adds an anisotropy (corridor) bonus to
+    # cells whose committor is still undetermined. 0 disables either.
+    committor_trap_penalty: float = 0.5
+    committor_w_geometry: float = 0.5
     # Kinetics mode. When True, respawned walkers CONTINUE from their parent's
     # endpoint velocities instead of redrawing Maxwell-Boltzmann. This turns
     # weighted ensemble into an unbiased resampling of unperturbed dynamics, so a

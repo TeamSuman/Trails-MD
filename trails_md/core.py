@@ -95,6 +95,8 @@ class TrailsMDCore:
             committor_w_novelty=self.config.spawning.committor_w_novelty,
             committor_posterior_samples=self.config.spawning.committor_posterior_samples,
             committor_prior_counts=self.config.spawning.committor_prior_counts,
+            committor_trap_penalty=self.config.spawning.committor_trap_penalty,
+            committor_w_geometry=self.config.spawning.committor_w_geometry,
             alpha=self.config.msm.spawn_alpha,
             leverage=self.config.msm.spawn_leverage,
             uncertainty=self.config.msm.spawn_uncertainty,
@@ -1489,6 +1491,16 @@ class TrailsMDCore:
         result = getattr(self.spawner, "last_result", None)
         if result is None or not hasattr(self.spawner, "cv_trajectories"):
             return
+        moments = getattr(self.spawner, "last_moments", None)
+        moment_arrays = (
+            {
+                "drift": moments.drift,
+                "mobility": moments.mobility,
+                "anisotropy": moments.anisotropy,
+            }
+            if moments is not None
+            else {}
+        )
         try:
             np.savez_compressed(
                 self.outdir / f"iter_{self.iteration}" / "committor.npz",
@@ -1498,6 +1510,7 @@ class TrailsMDCore:
                 visits=result.visits,
                 scores=self.spawner.last_scores,
                 n_transitions=result.n_transitions,
+                **moment_arrays,
             )
         except OSError as e:
             logging.warning(

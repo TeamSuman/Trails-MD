@@ -56,6 +56,8 @@ at startup. Below, only non-obvious defaults are noted — see
 | `committor_w_transition` / `committor_w_uncertainty` / `committor_w_novelty` | `1.0` each | Weights of the per-cell search score `w_t*4q(1-q) + w_u*std(q) + w_n/visits`. |
 | `committor_posterior_samples` | `20` | Dirichlet posterior re-solves behind the per-cell committor uncertainty (`0` disables). |
 | `committor_prior_counts` | `0.5` | Posterior-only pseudocount spread over both boundary outcomes, so a cell observed once does not read as certain (variance floor). The point estimate is untouched; `0` restores raw-count posteriors. |
+| `committor_trap_penalty` | `0.5` | Scales the whole spawn score of low-mobility cells down by their mobility relative to the campaign median (a burst launched where the local dynamics barely move learns little, however uncertain the cell looks). `0` disables. |
+| `committor_w_geometry` | `0.5` | Adds an anisotropy bonus `a/(1+a)` to cells whose committor is still undetermined, steering frontier exploration along corridor-like local dynamics where the committor carries no signal. `0` disables. Both use per-cell drift/covariance moments estimated from the stored bursts — no perturbations. |
 | `target` | — | CV-space target `[x, y, …]` when `search_mode: target`. |
 | `recent_density_window` | `5` | Bins sampled in the last N iterations are down-weighted (`density`). |
 | `lof_neighbors` | `20` | Neighbours for the LOF spawner. |
