@@ -42,7 +42,7 @@ so you only edit what you need.)
 ## Choosing methods (the knobs that matter most)
 
 **Sampling method** — `spawning.spawn_scheme`:
-`density` · `voronoi` · `lof` · `fps` (+ experimental `we` · `msm`).
+`density` · `voronoi` · `lof` · `fps` (+ experimental `we` · `msm` · `committor`).
 
 **CV method** — `space_mode`:
 `fixed` (your `project_file`) · `pca` · `tica` · `tvae` · `deep-tica`

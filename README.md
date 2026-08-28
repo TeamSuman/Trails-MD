@@ -248,6 +248,8 @@ Trails-MD currently supports:
 - `fps`: farthest-point sampling for geometric spread.
 - `we`: weighted-ensemble split/merge resampling (experimental).
 - `msm`: MSM-guided least-counts spawning (experimental; see [`docs/msm.md`](docs/msm.md)).
+- `committor`: tabular-committor-guided spawning toward a source→target
+  transition region (experimental).
 
 Voronoi note: `voronoi_clusters` controls the restart-selection partition.
 The regular `n_bins` grid is still used for run-log coverage diagnostics.

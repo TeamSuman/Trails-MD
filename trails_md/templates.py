@@ -49,7 +49,7 @@ engine:
 
 # ---- Spawning: how the next walkers are chosen -----------------------------
 spawning:
-  spawn_scheme: density         # density | voronoi | lof | fps | msm | we
+  spawn_scheme: density         # density | voronoi | lof | fps | msm | we | committor
   spawn_type: hard              # hard | probabilistic
   search_mode: explore          # explore | target
   walker: 16                    # walkers per iteration
@@ -65,6 +65,23 @@ spawning:
                                 # makes a coverage objective definable at all. Set to
                                 # a small integer for PaCS-MD-style cycle-local
                                 # selection; 0 scores only the current iteration.
+  # ---- Committor-guided spawning (spawn_scheme: committor) --------------------
+  # A tabular committor between two CV-space basins is re-estimated each
+  # iteration from the walker trajectories; restarts favour transition-region
+  # cells (4q(1-q)), uncertain cells, and novel cells. One [lo, hi] per CV dim:
+  # committor_source: [[-2.5, -1.0], [2.0, 3.0]]   # basin A (q = 0)
+  # committor_target: [[-2.5, -1.0], [-1.5, 0.0]]  # basin B (q = 1)
+  # committor_cells: 100          # k-means cells of the discretization
+  # committor_lag: 1              # transition-count lag, in saved frames
+  # committor_w_transition: 1.0   # weight of the 4q(1-q) score term
+  # committor_w_uncertainty: 1.0  # weight of the posterior-std term
+  # committor_w_novelty: 1.0      # weight of the 1/visits term
+  # committor_posterior_samples: 20  # Dirichlet re-solves for the uncertainty
+  # committor_prior_counts: 0.5     # posterior-only boundary pseudocount (variance floor)
+  # committor_refine_rounds: 0      # opt-in: split transition-band cells and re-solve (for coarse grids)
+  # committor_periodic: [6.283185307179586, 6.283185307179586]  # period per CV dim (null = aperiodic);
+  #                                 # REQUIRED for dihedral CVs, else cells split at the +-pi cut
+  # committor_counting: lag         # lag | first_exit (lag-free jump-chain counting)
   # ---- Kinetics mode (rate / MFPT): spawn_scheme: we + md_engine: openmm --------
   # inherit_velocities: true                   # continue parent velocities (required for a rate)
   # recycle_target: [[-2.5, -1.0], [2.0, 3.0]] # source->sink sink box, one [lo, hi] per CV dim
