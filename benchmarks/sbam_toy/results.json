@@ -1,0 +1,491 @@
+{
+  "speed": {
+    "wolfe_quapp": {
+      "committor": [
+        6975,
+        16725,
+        23120,
+        18465,
+        19330,
+        10935,
+        17365,
+        7485,
+        6930,
+        13085,
+        12200,
+        17465,
+        8350,
+        17920,
+        21510
+      ],
+      "pathgennie": [
+        33405,
+        56745,
+        32195,
+        8220,
+        68260,
+        13475,
+        29080,
+        9960,
+        45490,
+        9565,
+        32485,
+        31875,
+        48670,
+        32305,
+        74510
+      ]
+    },
+    "muller_brown": {
+      "committor": [
+        5845,
+        9595,
+        10300,
+        8720,
+        7405,
+        12885,
+        8710,
+        5840,
+        11375,
+        700,
+        8800,
+        21705,
+        16645,
+        5710,
+        11435
+      ],
+      "pathgennie": [
+        4830,
+        40335,
+        10015,
+        16665,
+        18255,
+        10325,
+        15240,
+        5125,
+        12585,
+        14315,
+        5905,
+        35985,
+        30285,
+        340,
+        15405
+      ]
+    }
+  },
+  "diversity": {
+    "wolfe_quapp": {
+      "committor": [
+        {
+          "n_hits": 643,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 54,
+            "left": 589
+          }
+        },
+        {
+          "n_hits": 654,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 447,
+            "left": 207
+          }
+        },
+        {
+          "n_hits": 637,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 258,
+            "left": 379
+          }
+        },
+        {
+          "n_hits": 632,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 279,
+            "left": 353
+          }
+        },
+        {
+          "n_hits": 617,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 350,
+            "left": 267
+          }
+        },
+        {
+          "n_hits": 598,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 304,
+            "left": 294
+          }
+        },
+        {
+          "n_hits": 624,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 324,
+            "left": 300
+          }
+        },
+        {
+          "n_hits": 599,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 88,
+            "left": 511
+          }
+        },
+        {
+          "n_hits": 591,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 224,
+            "left": 367
+          }
+        },
+        {
+          "n_hits": 647,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 252,
+            "left": 395
+          }
+        },
+        {
+          "n_hits": 666,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 585,
+            "left": 81
+          }
+        },
+        {
+          "n_hits": 634,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 270,
+            "left": 364
+          }
+        },
+        {
+          "n_hits": 620,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 28,
+            "left": 592
+          }
+        },
+        {
+          "n_hits": 629,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 586,
+            "left": 43
+          }
+        },
+        {
+          "n_hits": 597,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 530,
+            "left": 67
+          }
+        }
+      ],
+      "pathgennie": [
+        {
+          "n_hits": 24,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 21,
+            "left": 3
+          },
+          "runs": 25
+        },
+        {
+          "n_hits": 18,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 9,
+            "left": 9
+          },
+          "runs": 19
+        },
+        {
+          "n_hits": 25,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 10,
+            "left": 15
+          },
+          "runs": 25
+        },
+        {
+          "n_hits": 30,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 17,
+            "left": 13
+          },
+          "runs": 31
+        },
+        {
+          "n_hits": 20,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 14,
+            "left": 6
+          },
+          "runs": 21
+        },
+        {
+          "n_hits": 23,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 16,
+            "left": 7
+          },
+          "runs": 24
+        },
+        {
+          "n_hits": 26,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 17,
+            "left": 9
+          },
+          "runs": 27
+        },
+        {
+          "n_hits": 28,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 16,
+            "left": 12
+          },
+          "runs": 29
+        },
+        {
+          "n_hits": 21,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 13,
+            "left": 8
+          },
+          "runs": 21
+        },
+        {
+          "n_hits": 21,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 14,
+            "left": 7
+          },
+          "runs": 22
+        },
+        {
+          "n_hits": 27,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 19,
+            "left": 8
+          },
+          "runs": 28
+        },
+        {
+          "n_hits": 22,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 17,
+            "left": 5
+          },
+          "runs": 22
+        },
+        {
+          "n_hits": 24,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 12,
+            "left": 12
+          },
+          "runs": 25
+        },
+        {
+          "n_hits": 26,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 16,
+            "left": 10
+          },
+          "runs": 26
+        },
+        {
+          "n_hits": 19,
+          "channels": [
+            "left",
+            "right"
+          ],
+          "counts": {
+            "right": 11,
+            "left": 8
+          },
+          "runs": 20
+        }
+      ]
+    }
+  },
+  "config": {
+    "wolfe_quapp": {
+      "source": [
+        [
+          -1.55,
+          -0.8
+        ],
+        [
+          1.1,
+          1.85
+        ]
+      ],
+      "target": [
+        [
+          0.75,
+          1.5
+        ],
+        [
+          -1.86,
+          -1.1
+        ]
+      ],
+      "dt": 0.002,
+      "kT": 1.0,
+      "stride": 5,
+      "segment_steps": 250,
+      "n_walkers": 12,
+      "budget": 750000,
+      "committor_cells": 80
+    },
+    "muller_brown": {
+      "source": [
+        [
+          -0.808224,
+          -0.30822400000000005
+        ],
+        [
+          1.191726,
+          1.691726
+        ]
+      ],
+      "target": [
+        [
+          0.423499,
+          0.823499
+        ],
+        [
+          -0.171962,
+          0.22803800000000002
+        ]
+      ],
+      "dt": 0.001,
+      "kT": 2.0,
+      "stride": 5,
+      "segment_steps": 400,
+      "n_walkers": 12,
+      "budget": 1440000,
+      "committor_cells": 80
+    }
+  },
+  "pg_sigma": 0.1,
+  "seeds": 15
+}
