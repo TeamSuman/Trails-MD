@@ -404,6 +404,31 @@ def _wiggle_traj(center, amplitude, n, rng, dim=1):
     return np.asarray(center, dtype=float) + amplitude * rng.standard_normal((n, dim))
 
 
+class TestEscapeFraction:
+    def test_dwelling_cell_low_escape_mobile_cell_high(self):
+        """escape_fraction[i] = probability a lag-step leaves cell i -- the
+        direct confinement statistic (mobility conflates drift variance)."""
+        from trails_md.msm.committor import TabularCommittor
+
+        rng = np.random.default_rng(0)
+        dwell = [_wiggle_traj([5.0], 0.02, 30, rng) for _ in range(4)]
+        mobile = []
+        for _ in range(4):  # random walk hopping between sites 12..18
+            x = 15.0
+            xs = [x]
+            for _ in range(29):
+                x = min(18.0, max(12.0, x + rng.choice([-1.0, 1.0])))
+                xs.append(x)
+            mobile.append(np.asarray(xs).reshape(-1, 1))
+
+        tc = TabularCommittor(lag=1, cluster_centers=LATTICE_CENTERS,
+                              posterior_samples=0)
+        result = tc.fit(dwell + mobile, source=SOURCE_BOX, target=TARGET_BOX)
+        assert result.escape_fraction[5] < 0.05
+        assert result.escape_fraction[15] > 0.5
+        assert np.isnan(result.escape_fraction[9])  # never counted
+
+
 class TestGeometryInSpawnScore:
     def test_low_mobility_cell_scores_below_mobile_cell(self):
         """Two equally-visited, equally-unknown cells: the one whose local

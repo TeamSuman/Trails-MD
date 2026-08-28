@@ -78,9 +78,9 @@ spawning:
   # committor_w_novelty: 1.0      # weight of the 1/visits term
   # committor_posterior_samples: 20  # Dirichlet re-solves for the uncertainty
   # committor_prior_counts: 0.5     # posterior-only boundary pseudocount (variance floor)
-  # committor_trap_penalty: 0.5     # score down low-mobility (trapped) cells; 0 disables
-  # committor_w_geometry: 0.5       # corridor (anisotropy) bonus on unknown-q cells; 0 disables
-  # committor_w_frontier: 0.1       # bonus for cells on the solved/unsolved boundary; keep light; 0 disables
+  # committor_trap_penalty: 0.0     # opt-in: score down low-escape (dead-end) cells
+  # committor_w_geometry: 0.0       # opt-in: corridor (anisotropy) bonus; weak at cell scale
+  # committor_w_frontier: 0.0       # opt-in: solved/unsolved boundary bonus; >0.25 slows search
   # committor_periodic: [6.283185307179586, 6.283185307179586]  # period per CV dim (null = aperiodic);
   #                                 # REQUIRED for dihedral CVs, else cells split at the +-pi cut
   # committor_counting: lag         # lag | first_exit (lag-free jump-chain counting)

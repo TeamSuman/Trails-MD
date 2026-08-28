@@ -108,18 +108,22 @@ class SpawningConfig(BaseModel):
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
     committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
     committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
-    # Local-moments geometry (per-cell drift/covariance from stored bursts).
-    # trap_penalty in [0, 1] scales down the score of low-mobility cells
-    # (redundant restarts); w_geometry adds an anisotropy (corridor) bonus to
-    # cells whose committor is still undetermined. 0 disables either.
-    committor_trap_penalty: float = 0.5
-    committor_w_geometry: float = 0.5
+    # Auxiliary score terms -- ALL default off after paired benchmarking on
+    # landscapes built to favour them (see geometry_benchmark.py): the core
+    # committor + uncertainty + novelty score already starves dead-end traps
+    # (bounded uncertainty, novelty collapse) and none of the extra terms
+    # improved time-to-target beyond seed noise. Opt in per campaign.
+    # trap_penalty scales down low-escape-fraction cells (escape separates a
+    # trap core from the path by 25x); w_geometry adds a covariance-anisotropy
+    # corridor bonus on undetermined-q cells (signal overlaps at k-means
+    # resolution).
+    committor_trap_penalty: float = 0.0
+    committor_w_geometry: float = 0.0
     # Frontier bonus: flat additive score for cells on the solved/unsolved
-    # boundary of the discretization (periodic-aware). Keep it LIGHT: 0.1 was
-    # tuned on the Wolfe-Quapp speed benchmark (0.1 improves time-to-target,
-    # 0.25+ visibly taxes it by diverting budget from the committor front).
-    # 0 disables.
-    committor_w_frontier: float = 0.1
+    # boundary of the discretization (periodic-aware). 0.5 measurably SLOWS
+    # Wolfe-Quapp time-to-target (diverts budget from the committor front) and
+    # 0.1 is indistinguishable from 0, hence default off.
+    committor_w_frontier: float = 0.0
     # One entry per CV dimension: the period (e.g. 6.283185307179586 for a
     # radian dihedral) or null. Clustering/assignment then wrap across the
     # branch cut and moment displacements use minimum-image differences.

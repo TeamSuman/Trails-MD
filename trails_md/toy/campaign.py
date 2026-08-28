@@ -70,9 +70,9 @@ def run_committor_campaign(
     w_novelty: float = 1.0,
     prior_counts: float = 0.5,
     posterior_samples: int = 20,
-    trap_penalty: float = 0.5,
-    w_geometry: float = 0.5,
-    w_frontier: float = 0.1,
+    trap_penalty: float = 0.0,
+    w_geometry: float = 0.0,
+    w_frontier: float = 0.0,
     counting: str = "lag",
 ) -> CampaignResult:
     source_arr = np.asarray(source, dtype=float)

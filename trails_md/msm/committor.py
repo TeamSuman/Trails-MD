@@ -87,6 +87,12 @@ class CommittorResult:
     visits: np.ndarray  # (n_cells,) total frames assigned to each cell
     n_transitions: int  # total transition counts booked
     solved: np.ndarray = field(default=None)  # (n_cells,) bool: q solved directly
+    #: Per-cell probability that a counted transition LEAVES the cell
+    #: (1 - C_ii / sum_j C_ij; NaN where the row has no counts). The direct
+    #: confinement statistic: a dead-end well's core reads ~0 while free
+    #: regions read ~0.5+ (displacement mobility conflates drift variance
+    #: across a cell and separates far more weakly).
+    escape_fraction: np.ndarray = field(default=None)
 
     @property
     def transition_region(self) -> np.ndarray:
@@ -268,6 +274,10 @@ class TabularCommittor:
         counts, visits = self.count_transitions(trajs, source, target)
 
         q, q_var, solved = self._solve_with_uncertainty(counts)
+        n = len(self.centers)
+        rowsum = counts.sum(axis=1)
+        diagonal = counts[np.arange(n), np.arange(n)]
+        escape = np.where(rowsum > 0, 1.0 - diagonal / np.maximum(rowsum, 1.0), np.nan)
         return CommittorResult(
             centers=self.centers,
             q=q,
@@ -275,6 +285,7 @@ class TabularCommittor:
             visits=visits,
             n_transitions=int(counts.sum()),
             solved=solved,
+            escape_fraction=escape,
         )
 
     def count_transitions(

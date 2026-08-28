@@ -8,6 +8,33 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
+- **Corridor and dead-end toy landscapes, and the geometry-term verdict.**
+  `EntropicCorridor` (flat channel + isotropic side pockets: a purely entropic
+  barrier) and `DeadEndWells` (a ~10 kT dead-end well hanging under the saddle
+  approach) in `trails_md/toy/potentials.py` -- each built to present exactly
+  the failure mode a geometry-derived spawn term targets. Result of the paired
+  15-seed benchmarks (`benchmarks/sbam_toy/geometry_benchmark.py`):
+  **none of the auxiliary terms earned a default**, and all three now default
+  to 0 (opt-in):
+  - the covariance-anisotropy corridor bonus is falsified at mechanism level
+    (channel and pocket cells' anisotropy distributions fully overlap at
+    k-means resolution) and null end-to-end;
+  - the trap penalty -- now based on the per-cell **escape fraction**
+    (`CommittorResult.escape_fraction`, new), which separates a trap core from
+    the reactive path by 25x where displacement mobility manages barely 1.5x --
+    has nothing to fix: the core committor + bounded-uncertainty + novelty
+    score already starves the trap (~4% of respawns) and the penalty did not
+    improve time-to-target;
+  - the frontier bonus at 0.5 measurably slows Wolfe-Quapp time-to-target and
+    at 0.1 is indistinguishable from 0 (6/15 paired wins). The earlier claim
+    that `committor_w_frontier: 0.1` improves the speed benchmark to 2.46x is
+    **retracted** -- a paired comparison shows it was a favourable seed draw;
+    the robust result remains the original one (committor policy ~1.9x faster
+    than PathGennie on Wolfe-Quapp, 13/15 seeds, p = 0.007, and every knob
+    variant beats PathGennie decisively).
+  Local moments (drift, mobility, anisotropy) and escape fractions are still
+  computed every iteration and written to `committor.npz` as diagnostics.
+
 - **Adopted from the parallel "local first-exit stitched committor" design**
   (committor_method_report.pdf), keeping this implementation's estimator and
   policy advantages:

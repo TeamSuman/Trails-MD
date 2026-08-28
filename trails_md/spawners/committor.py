@@ -50,9 +50,9 @@ class CommittorSpawner(Spawner):
         committor_w_novelty: float = 1.0,
         committor_posterior_samples: int = 20,
         committor_prior_counts: float = 0.5,
-        committor_trap_penalty: float = 0.5,
-        committor_w_geometry: float = 0.5,
-        committor_w_frontier: float = 0.1,
+        committor_trap_penalty: float = 0.0,
+        committor_w_geometry: float = 0.0,
+        committor_w_frontier: float = 0.0,
         committor_periodic: list[float | None] | None = None,
         committor_counting: str = "lag",
         probabilistic: bool = True,
@@ -82,19 +82,23 @@ class CommittorSpawner(Spawner):
         # cell observed once reads as certain and never attracts uncertainty
         # budget again (SBAM Phase 1 variance floor).
         self.prior_counts = float(committor_prior_counts)
-        # Local-moments geometry (SBAM section 14, moment form -- drift and
-        # displacement covariance from the stored bursts, no perturbations):
-        # trap_penalty scales the WHOLE score of low-mobility cells down (a
-        # burst launched where the dynamics barely move learns almost nothing,
-        # whatever the uncertainty there); w_geometry adds an anisotropy bonus
-        # to undetermined-q cells, steering frontier exploration along
-        # corridor-like local dynamics where the committor itself is silent.
+        # ALL THREE auxiliary terms default OFF, by measurement, not taste
+        # (benchmarks/sbam_toy/geometry_benchmark.py, 15 seeds, paired):
+        # - trap_penalty (escape-fraction based; escape separates a dead-end
+        #   core from the path by 25x where mobility manages barely 1.5x):
+        #   on the dead-end toy the untreated policy already starves the trap
+        #   (~4% of respawns) because the uncertainty term is bounded at 0.5
+        #   and stuck walkers collapse their cells' novelty -- the penalty
+        #   removed the residual 4% but trended SLOWER to the target.
+        # - w_geometry (anisotropy corridor bonus): channel and pocket cells'
+        #   anisotropy distributions fully overlap at k-means resolution.
+        # - w_frontier: 0.5 measurably slowed Wolfe-Quapp (23.1k vs 16.7k
+        #   median steps); 0.1 was indistinguishable from 0 (6/15 paired
+        #   wins). All remain available as opt-in knobs.
         self.trap_penalty = float(committor_trap_penalty)
         self.w_geometry = float(committor_w_geometry)
         # Frontier bonus: a cell whose solved-status differs from a nearest
-        # neighbour's sits on the boundary between resolved and unresolved
-        # territory; pushing spawns there grows the solved domain directly
-        # (sharper than the novelty term, which only counts visits).
+        # neighbour's sits on the resolved/unresolved boundary.
         self.w_frontier = float(committor_w_frontier)
         self.periodic = committor_periodic
         self.counting = committor_counting
@@ -133,11 +137,10 @@ class CommittorSpawner(Spawner):
         )
         result = estimator.fit(self.cv_trajectories, self.source, self.target)
         self.last_result = result
-        self.last_moments = (
-            estimator.local_moments(self.cv_trajectories)
-            if (self.trap_penalty > 0 or self.w_geometry > 0)
-            else None
-        )
+        # Always computed: one pass over the stored segments, and the moments
+        # (drift, mobility, anisotropy) are campaign diagnostics regardless of
+        # whether any score term consumes them.
+        self.last_moments = estimator.local_moments(self.cv_trajectories)
 
         cells = estimator.assign(cumulative)
         n = len(result.centers)
@@ -217,17 +220,18 @@ class CommittorSpawner(Spawner):
                 undetermined & np.isfinite(aniso), aniso / (1.0 + aniso), 0.0
             )
             score = score + self.w_geometry * bonus
-        if moments is not None and self.trap_penalty > 0:
-            # Information-per-burst scaling: mobility relative to the campaign
-            # median, clipped to [0, 1]. A cell whose dynamics barely move
-            # yields redundant restarts however uncertain it looks.
-            mobility = moments.mobility
-            finite = mobility[np.isfinite(mobility)]
+        if self.trap_penalty > 0 and result.escape_fraction is not None:
+            # Information-per-burst scaling: escape fraction relative to the
+            # campaign median, clipped to [0, 1]. A cell whose counted
+            # transitions almost never leave it yields redundant restarts
+            # however uncertain it looks.
+            escape = result.escape_fraction
+            finite = escape[np.isfinite(escape)]
             median = float(np.median(finite)) if finite.size else np.nan
             if np.isfinite(median) and median > 0:
-                rho = np.clip(mobility / median, 0.0, 1.0)
+                rho = np.clip(escape / median, 0.0, 1.0)
                 scale = np.where(
-                    np.isfinite(mobility),
+                    np.isfinite(escape),
                     1.0 - self.trap_penalty * (1.0 - rho),
                     1.0,
                 )

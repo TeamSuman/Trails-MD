@@ -352,3 +352,114 @@ class TestAllHits:
         assert steps == sorted(steps)
         segs = [h.segment for h in result.hits]
         assert len(set(segs)) == len(segs)  # at most one hit per segment
+
+
+class TestEntropicCorridor:
+    def test_flat_inside_channel_and_pockets(self):
+        from trails_md.toy.potentials import EntropicCorridor
+
+        pot = EntropicCorridor()
+        inside = np.array([
+            [0.5, 0.0], [3.0, 0.2], [5.9, -0.1],  # channel
+            [3.0, 1.0],  # upper pocket interior
+            [4.5, -1.0],  # lower pocket interior
+        ])
+        np.testing.assert_allclose(pot.energy(inside), 0.0, atol=1e-12)
+
+    def test_walls_rise_outside(self):
+        from trails_md.toy.potentials import EntropicCorridor
+
+        pot = EntropicCorridor()
+        outside = np.array([[0.5, 1.0], [3.0, 2.6], [5.7, -0.7], [-1.0, 0.0]])
+        assert (pot.energy(outside) > 0.5).all()
+
+    def test_gradient_restores_into_the_region(self):
+        from trails_md.toy.langevin import OverdampedLangevin
+        from trails_md.toy.potentials import EntropicCorridor
+
+        pot = EntropicCorridor()
+        dyn = OverdampedLangevin(pot, dt=0.002, kT=0.0)  # pure descent
+        end = dyn.run(np.array([2.0, 1.8]), n_steps=3000, seed=0)[-1]
+        assert pot.energy(end.reshape(1, 2))[0] < 1e-3
+
+
+class TestDeadEndWells:
+    def test_three_minima_and_trap_depth(self):
+        from trails_md.toy.potentials import DeadEndWells
+
+        pot = DeadEndWells()
+        a, b, d = pot.minima["A"], pot.minima["B"], pot.minima["D"]
+        for m in (a, b, d):
+            assert np.linalg.norm(pot.gradient(m.reshape(1, 2))) < 0.2
+        # The dead end is much deeper than the reactive wells.
+        assert pot.energy(d.reshape(1, 2))[0] < pot.energy(a.reshape(1, 2))[0] - 3.0
+
+    def test_analytic_gradient_matches_numerical(self):
+        from trails_md.toy.potentials import DeadEndWells
+
+        pot = DeadEndWells()
+        rng = np.random.default_rng(2)
+        pts = rng.uniform(-2.8, 2.8, size=(60, 2))
+        h = 1e-6
+        for dim in range(2):
+            plus, minus = pts.copy(), pts.copy()
+            plus[:, dim] += h
+            minus[:, dim] -= h
+            numeric = (pot.energy(plus) - pot.energy(minus)) / (2 * h)
+            np.testing.assert_allclose(pot.gradient(pts)[:, dim], numeric, atol=1e-4)
+
+    def test_trap_confines_at_kT_1(self):
+        """A walker started in D must still be in D after a full segment --
+        the whole point of the trap (escape barrier ~10 kT)."""
+        from trails_md.toy.langevin import OverdampedLangevin
+        from trails_md.toy.potentials import DeadEndWells
+
+        pot = DeadEndWells()
+        dyn = OverdampedLangevin(pot, dt=0.002, kT=1.0)
+        d = pot.minima["D"]
+        for seed in range(5):
+            end = dyn.run(d, n_steps=2000, seed=seed)[-1]
+            assert np.linalg.norm(end - d) < 0.6, f"escaped the trap (seed {seed})"
+
+
+CORRIDOR_SOURCE = [[0.0, 0.7], [-0.45, 0.45]]
+CORRIDOR_TARGET = [[5.3, 6.0], [-0.45, 0.45]]
+DEADEND_SOURCE = [[-2.5, -1.45], [-0.5, 0.5]]
+DEADEND_TARGET = [[1.45, 2.5], [-0.5, 0.5]]
+
+
+class TestGeometrySignals:
+    """Mechanism checks for the geometry-derived spawn signals on realistic
+    campaign dynamics.
+
+    Outcome of the mechanism study (recorded here so the reasoning is not
+    lost): the displacement-covariance ANISOTROPY does NOT discriminate
+    channel from pocket cells at k-means resolution -- their distributions
+    fully overlap (channel 1.1-1.9, pocket 1.0-1.8 across lags 2-24) because
+    pocket cells near walls and necks are anisotropic too. That term is
+    therefore experimental and defaults off. The ESCAPE FRACTION, by
+    contrast, separates a dead-end trap from the reactive path by ~25x and is
+    what the trap penalty consumes."""
+
+    def test_dead_end_core_has_near_zero_escape_fraction(self):
+        from trails_md.msm.committor import TabularCommittor
+        from trails_md.toy.campaign import run_committor_campaign
+        from trails_md.toy.potentials import DeadEndWells
+
+        res = run_committor_campaign(
+            potential=DeadEndWells(), source=DEADEND_SOURCE,
+            target=DEADEND_TARGET, n_walkers=10, segment_steps=300, stride=5,
+            n_iterations=25, dt=0.002, kT=1.0, seed=0, stop_on_hit=False,
+            committor_cells=50,
+        )
+        tc = TabularCommittor(n_cells=50, lag=2, posterior_samples=0, seed=0)
+        result = tc.fit(res.segments, source=DEADEND_SOURCE, target=DEADEND_TARGET)
+        centers = tc.centers
+        esc = result.escape_fraction
+        core = int(np.argmin(((centers - [0.0, -0.9]) ** 2).sum(axis=1)))
+        path = (np.abs(centers[:, 1]) < 0.4) & np.isfinite(esc)
+        assert path.sum() >= 5
+        assert esc[core] < 0.2 * np.median(esc[path]), (
+            f"trap core escape {esc[core]:.3f} vs path median "
+            f"{np.median(esc[path]):.3f}"
+        )

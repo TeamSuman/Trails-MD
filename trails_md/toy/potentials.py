@@ -86,3 +86,104 @@ class WolfeQuapp:
         gx = 4.0 * x**3 - 4.0 * x + y + 0.3
         gy = 4.0 * y**3 - 8.0 * y + x + 0.1
         return self.energy_scale * np.column_stack([gx, gy])
+
+
+class EntropicCorridor:
+    """Flat-bottomed corridor with isotropic side pockets: an entropic barrier.
+
+    The accessible region is the union of a straight channel (half-width 0.4
+    along the x-axis from 0 to 6) and two round pockets hanging off it at
+    x = 3 (above) and x = 4.5 (below). The potential is zero inside and rises
+    as ``k_wall * d^2`` with distance ``d`` outside, so inside the region the
+    dynamics are pure diffusion: the A -> B "barrier" is length, not energy.
+    The committor is flat/undetermined over most of the channel early in a
+    campaign, which is exactly the regime the anisotropy (corridor) spawn
+    bonus targets -- channel cells have elongated displacement covariance,
+    pocket cells isotropic covariance.
+    """
+
+    LENGTH = 6.0
+    HALF_WIDTH = 0.4
+    POCKETS = ((3.0, 1.15, 0.9), (4.5, -1.15, 0.9))  # (x, y, radius)
+
+    def __init__(self, k_wall: float = 25.0):
+        self.k_wall = float(k_wall)
+
+    def _outside_distance(self, xy: np.ndarray) -> np.ndarray:
+        xy = np.atleast_2d(np.asarray(xy, dtype=float))
+        x, y = xy[:, 0], xy[:, 1]
+        # distance to the channel: to the segment (0,0)-(L,0), minus half-width
+        seg = np.hypot(np.clip(x, 0.0, self.LENGTH) - x, y)
+        d = seg - self.HALF_WIDTH
+        for px, py, r in self.POCKETS:
+            d = np.minimum(d, np.hypot(x - px, y - py) - r)
+        return np.maximum(d, 0.0)
+
+    def energy(self, xy: np.ndarray) -> np.ndarray:
+        return self.k_wall * self._outside_distance(xy) ** 2
+
+    def gradient(self, xy: np.ndarray, h: float = 1e-5) -> np.ndarray:
+        """Central-difference gradient (the union distance is piecewise smooth)."""
+        xy = np.atleast_2d(np.asarray(xy, dtype=float))
+        grad = np.empty_like(xy)
+        for dim in range(2):
+            plus, minus = xy.copy(), xy.copy()
+            plus[:, dim] += h
+            minus[:, dim] -= h
+            grad[:, dim] = (self.energy(plus) - self.energy(minus)) / (2 * h)
+        return grad
+
+
+class DeadEndWells:
+    """Two reactive wells (A, B) with a deep, narrow dead-end well (D) off the
+    path: the trap-penalty benchmark.
+
+    A and B sit at (-2, 0) and (+2, 0), depth ~5 kT, connected over a ~5 kT
+    saddle near the origin. D sits at (0, -1.2): depth ~10 kT and high
+    curvature, so at kT = 1 a walker spawned inside neither escapes within a
+    segment nor moves much (low mobility) -- restarts placed there are wasted
+    budget, yet its cells stay committor-undetermined (maximum uncertainty)
+    for a long time. That is the vicious cycle the mobility trap penalty is
+    meant to break.
+    """
+
+    #: (depth, curvature, x0, y0) of each Gaussian well. D hangs directly
+    #: under the saddle approach: walkers crossing near (0, 0) that dip below
+    #: y ~ -0.3 slide into it, so exploration genuinely risks the trap.
+    WELLS = (
+        (5.0, 1.0, -2.0, 0.0),  # A
+        (5.0, 1.0, 2.0, 0.0),  # B
+        (10.0, 10.0, 0.0, -0.9),  # D (deep, narrow)
+    )
+    #: True minima (confinement shifts them slightly off the well centres):
+    #: V(A) = V(B) = -4.84, V(D) = -10.08; the direct A -> B route passes
+    #: V ~ -0.18 near the origin, so the barrier is ~4.7 kT and escape from
+    #: D ~9.9 kT at kT = 1.
+    minima = {
+        "A": np.array([-1.969417, 0.0]),
+        "B": np.array([1.969417, 0.0]),
+        "D": np.array([0.0, -0.899121]),
+    }
+
+    def __init__(self, confinement: float = 0.01):
+        self.confinement = float(confinement)
+
+    def energy(self, xy: np.ndarray) -> np.ndarray:
+        xy = np.atleast_2d(np.asarray(xy, dtype=float))
+        x, y = xy[:, 0], xy[:, 1]
+        v = self.confinement * (x**2 + y**2) ** 2
+        for depth, curv, x0, y0 in self.WELLS:
+            v = v - depth * np.exp(-curv * ((x - x0) ** 2 + (y - y0) ** 2))
+        return v
+
+    def gradient(self, xy: np.ndarray) -> np.ndarray:
+        xy = np.atleast_2d(np.asarray(xy, dtype=float))
+        x, y = xy[:, 0], xy[:, 1]
+        r2 = x**2 + y**2
+        gx = self.confinement * 4.0 * r2 * x
+        gy = self.confinement * 4.0 * r2 * y
+        for depth, curv, x0, y0 in self.WELLS:
+            g = depth * curv * 2.0 * np.exp(-curv * ((x - x0) ** 2 + (y - y0) ** 2))
+            gx = gx + g * (x - x0)
+            gy = gy + g * (y - y0)
+        return np.column_stack([gx, gy])
