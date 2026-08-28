@@ -6,6 +6,28 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Isocommittor cell refinement** (`committor_refine_rounds`, opt-in).
+  Refinement passes inside `TabularCommittor.fit`: every cell whose committor
+  lies in `[0.2, 0.8]` and whose transition counts can fund two children
+  (`refine_min_counts`, default 60) is split by 2-means on its member frames
+  (periodic-aware) and the committor re-solved; total cells are capped at 4x
+  the configured discretization. On a coarse fixed discretization this halves
+  the front-straddling error (validated against the exact committor of a
+  Metropolis double-well chain, where the front is localized and the bias is
+  purely the cell-constant approximation).
+
+  Default 0, by measurement: in-loop on the toy campaigns the committor
+  policy already oversamples the transition front, so k-means concentrates
+  cells there unaided, and 5-seed refinement changed the well-funded
+  (>=100-count) max |dq| by only -0.015 (Wolfe-Quapp, 4/5 seeds better) /
+  +0.011 (Muller-Brown, slightly worse -- extra cells dilute counts where 120
+  cells already resolve the channel). The residual worst cells are
+  low-count/noise-borne, which splitting cannot fund. Use it when the
+  discretization is coarse relative to the front (few cells, high-d, fixed
+  grids) rather than as a default.
+
 ### Removed
 
 - **The geometry spawn terms and their settings** (`committor_trap_penalty`,

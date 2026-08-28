@@ -471,3 +471,108 @@ class TestFirstExitCounting:
 
         with pytest.raises(ValueError, match="counting"):
             TabularCommittor(counting="sliding")
+
+
+COARSE_CENTERS = np.array([[2.0], [6.0], [10.0], [14.0], [18.0]])
+
+
+class TestIsocommittorRefinement:
+    """Front-straddling cells carry an O(cell * |grad q|) bias no amount of
+    counts can fix; refinement splits exactly those cells and re-solves."""
+
+    @staticmethod
+    def _double_well_chain(n_sites=20, barrier=3.0, width=3.0):
+        """Metropolis birth-death chain over 0..n_sites with a Gaussian
+        barrier at the centre: the committor is a sharp sigmoid (a LOCALIZED
+        front -- the regime refinement exists for), and it is exactly solvable
+        via the classic product formula."""
+        sites = np.arange(n_sites + 1, dtype=float)
+        V = barrier * np.exp(-(((sites - n_sites / 2) / width) ** 2))
+
+        def rate(i, j):  # proposal 1/2, Metropolis acceptance
+            return 0.5 * min(1.0, np.exp(-(V[j] - V[i])))
+
+        # Exact committor, absorbing at 0 and n_sites.
+        rho = np.cumprod([rate(k, k - 1) / rate(k, k + 1)
+                          for k in range(1, n_sites)])
+        rho = np.concatenate([[1.0], rho])
+        q_exact = np.concatenate([[0.0], np.cumsum(rho) / rho.sum()])
+        return V, rate, q_exact
+
+    def test_refinement_halves_the_front_straddle_error(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        n_sites = 20
+        V, rate, q_exact = self._double_well_chain(n_sites)
+        rng = np.random.default_rng(1)
+        trajs = []
+        for _ in range(600):
+            x = int(rng.integers(1, n_sites))
+            xs = [float(x)]
+            for _ in range(120):
+                step = int(rng.choice([-1, 1]))
+                nxt = min(n_sites, max(0, x + step))
+                if rng.random() < min(1.0, np.exp(-(V[nxt] - V[x]))):
+                    x = nxt
+                xs.append(float(x))
+            trajs.append(np.asarray(xs).reshape(-1, 1))
+
+        def max_err(result):
+            expected = np.interp(result.centers[:, 0], np.arange(n_sites + 1), q_exact)
+            ok = np.isfinite(result.q)
+            return np.abs(result.q[ok] - expected[ok]).max()
+
+        coarse = TabularCommittor(
+            lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
+            seed=0,
+        ).fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        tc = TabularCommittor(
+            lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
+            seed=0, refine_rounds=3,
+        )
+        refined = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+
+        assert len(refined.q) > len(coarse.q)  # front cells were split
+        assert len(tc.centers) == len(refined.q)
+        assert max_err(refined) < 0.5 * max_err(coarse), (
+            f"refined {max_err(refined):.3f} vs coarse {max_err(coarse):.3f}"
+        )
+
+    def test_zero_rounds_changes_nothing(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=200, n_steps=60, seed=2)
+        base = TabularCommittor(
+            lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
+            seed=0,
+        ).fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        zero = TabularCommittor(
+            lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
+            seed=0, refine_rounds=0,
+        ).fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        np.testing.assert_array_equal(base.q, zero.q)
+        np.testing.assert_array_equal(base.centers, zero.centers)
+
+    def test_underfunded_cells_are_not_split(self):
+        """A transition cell whose counts cannot fund two children stays whole
+        -- refinement must not trade a known bias for fresh noise."""
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=6, n_steps=30, seed=3)
+        tc = TabularCommittor(
+            lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
+            seed=0, refine_rounds=3, refine_min_counts=10_000,
+        )
+        refined = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        assert len(refined.q) == len(COARSE_CENTERS)
+
+    def test_total_cells_are_capped(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=500, n_steps=80, seed=4)
+        tc = TabularCommittor(
+            lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
+            seed=0, refine_rounds=10, refine_min_counts=2,
+        )
+        refined = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        assert len(refined.q) <= 4 * len(COARSE_CENTERS)

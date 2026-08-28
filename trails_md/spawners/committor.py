@@ -50,6 +50,7 @@ class CommittorSpawner(Spawner):
         committor_w_novelty: float = 1.0,
         committor_posterior_samples: int = 20,
         committor_prior_counts: float = 0.5,
+        committor_refine_rounds: int = 0,
         committor_periodic: list[float | None] | None = None,
         committor_counting: str = "lag",
         probabilistic: bool = True,
@@ -79,6 +80,14 @@ class CommittorSpawner(Spawner):
         # cell observed once reads as certain and never attracts uncertainty
         # budget again (SBAM Phase 1 variance floor).
         self.prior_counts = float(committor_prior_counts)
+        # Isocommittor refinement (opt-in): split transition-band cells the
+        # counts can fund and re-solve. Off by default: this spawner already
+        # oversamples the front, so k-means concentrates cells there on its
+        # own -- measured on the toy campaigns, refinement moved the
+        # well-funded max |dq| by only -0.015 (WQ) / +0.011 (MB). It earns
+        # its keep when the discretization is coarse or fixed (halves the
+        # front-straddle error in the exact-solve double-well test).
+        self.refine_rounds = int(committor_refine_rounds)
         self.periodic = committor_periodic
         self.counting = committor_counting
         # Optional fixed discretization (mainly for tests); None = k-means.
@@ -126,6 +135,7 @@ class CommittorSpawner(Spawner):
             counting=self.counting,
             posterior_samples=self.posterior_samples,
             prior_counts=self.prior_counts,
+            refine_rounds=self.refine_rounds,
             periodic=self.periodic,
             cluster_centers=centers,
             seed=self.seed,

@@ -95,6 +95,7 @@ class TrailsMDCore:
             committor_w_novelty=self.config.spawning.committor_w_novelty,
             committor_posterior_samples=self.config.spawning.committor_posterior_samples,
             committor_prior_counts=self.config.spawning.committor_prior_counts,
+            committor_refine_rounds=self.config.spawning.committor_refine_rounds,
             committor_periodic=self.config.spawning.committor_periodic,
             committor_counting=self.config.spawning.committor_counting,
             alpha=self.config.msm.spawn_alpha,

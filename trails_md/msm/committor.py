@@ -105,6 +105,19 @@ class TabularCommittor:
         row during posterior sampling only. Without it a row observed going one
         way exactly once has zero posterior variance -- one observation reads as
         certainty. The point estimate is never touched.
+    refine_rounds:
+        Isocommittor refinement passes (0 = off). Each pass splits every cell
+        whose committor lies inside ``refine_band`` and whose transition
+        counts are at least ``refine_min_counts`` (so the children stay
+        estimable) into two cells -- 2-means on the cell's member frames,
+        periodic-aware -- then recounts and re-solves. This attacks the one
+        error mode more sampling cannot fix: a cell straddling the steep
+        committor front carries an O(cell * |grad q|) constant-in-cell bias.
+        The total cell count is capped at 4x the initial discretization.
+    refine_band:
+        Committor interval whose cells are eligible for splitting.
+    refine_min_counts:
+        Minimum transition counts a cell needs before it may be split.
     periodic:
         One entry per CV dimension: the period (e.g. ``2*pi`` for a dihedral in
         radians) or ``None`` for a non-periodic dimension. Clustering and cell
@@ -124,6 +137,9 @@ class TabularCommittor:
         counting: str = "lag",
         posterior_samples: int = 20,
         prior_counts: float = 0.0,
+        refine_rounds: int = 0,
+        refine_band: tuple[float, float] = (0.2, 0.8),
+        refine_min_counts: int = 60,
         periodic: list[float | None] | None = None,
         cluster_centers: np.ndarray | None = None,
         seed: int | None = None,
@@ -141,6 +157,11 @@ class TabularCommittor:
         self.counting = counting
         self.posterior_samples = int(posterior_samples)
         self.prior_counts = float(prior_counts)
+        if refine_rounds < 0:
+            raise ValueError(f"refine_rounds must be >= 0; got {refine_rounds}")
+        self.refine_rounds = int(refine_rounds)
+        self.refine_band = (float(refine_band[0]), float(refine_band[1]))
+        self.refine_min_counts = int(refine_min_counts)
         self.periodic = list(periodic) if periodic is not None else None
         self.seed = seed
         self.rng = np.random.default_rng(seed)
@@ -241,6 +262,14 @@ class TabularCommittor:
             self._tree = None
 
         counts, visits = self.count_transitions(trajs, source, target)
+        # Cap anchored to the configured n_cells (not the incoming centers), so
+        # a caller re-feeding already-refined centers cannot compound 4x growth
+        # fit after fit.
+        max_cells = 4 * max(self.n_cells, 1)
+        for _ in range(self.refine_rounds):
+            if not self._refine_once(pooled, counts, max_cells):
+                break
+            counts, visits = self.count_transitions(trajs, source, target)
 
         q, q_var, solved = self._solve_with_uncertainty(counts)
         n = len(self.centers)
@@ -342,6 +371,50 @@ class TabularCommittor:
             if exit_col is not None:
                 counts[cells[t], exit_col] += 1.0
         return
+
+    def _refine_once(self, pooled: np.ndarray, counts: np.ndarray, max_cells: int) -> bool:
+        """One isocommittor refinement pass; returns True if any cell split.
+
+        Candidates are cells whose point-estimate committor lies inside
+        ``refine_band`` with at least ``refine_min_counts`` transitions,
+        best-funded first, as many as the ``max_cells`` cap admits. Each is
+        replaced by the 2-means centroids of its member frames (in the
+        periodic embedding, so a split near a branch cut stays wrapped).
+        """
+        solvable = self._solvable_cells(counts)
+        q = self._solve(counts, solvable)
+        rowsum = counts.sum(axis=1)
+        lo, hi = self.refine_band
+        candidates = np.flatnonzero(
+            np.isfinite(q) & (q >= lo) & (q <= hi) & (rowsum >= self.refine_min_counts)
+        )
+        room = max_cells - len(self.centers)
+        if candidates.size == 0 or room <= 0:
+            return False
+        candidates = candidates[np.argsort(rowsum[candidates])[::-1]][:room]
+
+        from sklearn.cluster import KMeans
+
+        cells = self.assign(pooled)
+        keep = np.ones(len(self.centers), dtype=bool)
+        children: list[np.ndarray] = []
+        for cell in candidates:
+            members = self._embed(pooled[cells == cell])
+            if len(np.unique(members, axis=0)) < 2:
+                continue  # degenerate cell: nothing to split along
+            km = KMeans(n_clusters=2, n_init=3,
+                        random_state=self.seed if self.seed is not None else 0)
+            km.fit(members)
+            pair = np.asarray(km.cluster_centers_, dtype=float)
+            if self.periodic is not None:
+                pair = self._unembed_centers(pair, pooled.shape[1])
+            keep[cell] = False
+            children.append(pair)
+        if not children:
+            return False
+        self.centers = np.vstack([self.centers[keep]] + children)
+        self._tree = None
+        return True
 
     # ------------------------------------------------------------------ solve
     @staticmethod

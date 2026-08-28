@@ -108,6 +108,14 @@ class SpawningConfig(BaseModel):
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
     committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
     committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
+    # Isocommittor refinement passes per fit (opt-in): cells with q in
+    # [0.2, 0.8] and enough counts to fund two children are split and the
+    # committor re-solved (total cells capped at 4x committor_cells). Fixes
+    # the front-straddling bias of COARSE or fixed discretizations (halves
+    # the error in the exact-solve test); default off because the committor
+    # policy already oversamples the front, so k-means concentrates cells
+    # there unaided and the measured in-loop gain is marginal.
+    committor_refine_rounds: int = 0
     # One entry per CV dimension: the period (e.g. 6.283185307179586 for a
     # radian dihedral) or null. Clustering/assignment then wrap across the
     # branch cut and moment displacements use minimum-image differences.
