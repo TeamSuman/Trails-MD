@@ -108,22 +108,6 @@ class SpawningConfig(BaseModel):
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
     committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
     committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
-    # Auxiliary score terms -- ALL default off after paired benchmarking on
-    # landscapes built to favour them (see geometry_benchmark.py): the core
-    # committor + uncertainty + novelty score already starves dead-end traps
-    # (bounded uncertainty, novelty collapse) and none of the extra terms
-    # improved time-to-target beyond seed noise. Opt in per campaign.
-    # trap_penalty scales down low-escape-fraction cells (escape separates a
-    # trap core from the path by 25x); w_geometry adds a covariance-anisotropy
-    # corridor bonus on undetermined-q cells (signal overlaps at k-means
-    # resolution).
-    committor_trap_penalty: float = 0.0
-    committor_w_geometry: float = 0.0
-    # Frontier bonus: flat additive score for cells on the solved/unsolved
-    # boundary of the discretization (periodic-aware). 0.5 measurably SLOWS
-    # Wolfe-Quapp time-to-target (diverts budget from the committor front) and
-    # 0.1 is indistinguishable from 0, hence default off.
-    committor_w_frontier: float = 0.0
     # One entry per CV dimension: the period (e.g. 6.283185307179586 for a
     # radian dihedral) or null. Clustering/assignment then wrap across the
     # branch cut and moment displacements use minimum-image differences.

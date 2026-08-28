@@ -428,18 +428,16 @@ DEADEND_SOURCE = [[-2.5, -1.45], [-0.5, 0.5]]
 DEADEND_TARGET = [[1.45, 2.5], [-0.5, 0.5]]
 
 
-class TestGeometrySignals:
-    """Mechanism checks for the geometry-derived spawn signals on realistic
-    campaign dynamics.
+class TestEscapeFractionSignal:
+    """The escape fraction must discriminate a dead-end trap from the
+    reactive path on realistic campaign dynamics.
 
-    Outcome of the mechanism study (recorded here so the reasoning is not
-    lost): the displacement-covariance ANISOTROPY does NOT discriminate
-    channel from pocket cells at k-means resolution -- their distributions
-    fully overlap (channel 1.1-1.9, pocket 1.0-1.8 across lags 2-24) because
-    pocket cells near walls and necks are anisotropic too. That term is
-    therefore experimental and defaults off. The ESCAPE FRACTION, by
-    contrast, separates a dead-end trap from the reactive path by ~25x and is
-    what the trap penalty consumes."""
+    Historical note (so the reasoning is not lost): geometry-derived spawn
+    terms (mobility trap penalty, covariance-anisotropy corridor bonus,
+    frontier bonus) were implemented, benchmarked on landscapes built to
+    favour them, found not to improve the policy, and removed -- see the
+    changelog and commit b05ded7. The escape fraction survives as the
+    validated confinement diagnostic (trap core ~0.02 vs path ~0.50)."""
 
     def test_dead_end_core_has_near_zero_escape_fraction(self):
         from trails_md.msm.committor import TabularCommittor

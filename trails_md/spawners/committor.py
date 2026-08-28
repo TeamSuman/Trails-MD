@@ -50,9 +50,6 @@ class CommittorSpawner(Spawner):
         committor_w_novelty: float = 1.0,
         committor_posterior_samples: int = 20,
         committor_prior_counts: float = 0.5,
-        committor_trap_penalty: float = 0.0,
-        committor_w_geometry: float = 0.0,
-        committor_w_frontier: float = 0.0,
         committor_periodic: list[float | None] | None = None,
         committor_counting: str = "lag",
         probabilistic: bool = True,
@@ -82,28 +79,18 @@ class CommittorSpawner(Spawner):
         # cell observed once reads as certain and never attracts uncertainty
         # budget again (SBAM Phase 1 variance floor).
         self.prior_counts = float(committor_prior_counts)
-        # ALL THREE auxiliary terms default OFF, by measurement, not taste
-        # (benchmarks/sbam_toy/geometry_benchmark.py, 15 seeds, paired):
-        # - trap_penalty (escape-fraction based; escape separates a dead-end
-        #   core from the path by 25x where mobility manages barely 1.5x):
-        #   on the dead-end toy the untreated policy already starves the trap
-        #   (~4% of respawns) because the uncertainty term is bounded at 0.5
-        #   and stuck walkers collapse their cells' novelty -- the penalty
-        #   removed the residual 4% but trended SLOWER to the target.
-        # - w_geometry (anisotropy corridor bonus): channel and pocket cells'
-        #   anisotropy distributions fully overlap at k-means resolution.
-        # - w_frontier: 0.5 measurably slowed Wolfe-Quapp (23.1k vs 16.7k
-        #   median steps); 0.1 was indistinguishable from 0 (6/15 paired
-        #   wins). All remain available as opt-in knobs.
-        self.trap_penalty = float(committor_trap_penalty)
-        self.w_geometry = float(committor_w_geometry)
-        # Frontier bonus: a cell whose solved-status differs from a nearest
-        # neighbour's sits on the resolved/unresolved boundary.
-        self.w_frontier = float(committor_w_frontier)
         self.periodic = committor_periodic
         self.counting = committor_counting
         # Optional fixed discretization (mainly for tests); None = k-means.
         self.cluster_centers = None
+        # K-means center cache: refitting the discretization every iteration
+        # made the spawner O(n^2) over a campaign, and k-means dominated the
+        # cost. Centers are reused until the pooled data has doubled since the
+        # last fit, so a campaign performs O(log N) k-means runs while cell
+        # ASSIGNMENT (cheap) still sees every new frame. Not persisted in
+        # checkpoints: a resumed campaign simply refits once.
+        self._cached_centers = None
+        self._frames_at_fit = 0
         self.probabilistic = bool(probabilistic)
         self.history_window = history_window
         # Per-walker CV trajectories for transition counting; set by the core
@@ -112,7 +99,6 @@ class CommittorSpawner(Spawner):
         # Latest estimate, exposed for diagnostics / logging.
         self.last_result: CommittorResult | None = None
         self.last_scores: np.ndarray | None = None
-        self.last_moments = None
 
     def sample(
         self, points: np.ndarray, top_n: int, history: dict[int, Any] | None = None
@@ -125,6 +111,15 @@ class CommittorSpawner(Spawner):
         points = np.asarray(points, dtype=float)
         cumulative = _cumulative_points(points, history, self.history_window)
 
+        centers = self.cluster_centers  # an explicit user discretization wins
+        n_frames_total = sum(len(t) for t in self.cv_trajectories)
+        if (
+            centers is None
+            and self._cached_centers is not None
+            and n_frames_total < 2 * self._frames_at_fit
+        ):
+            centers = self._cached_centers
+        refit = centers is None
         estimator = TabularCommittor(
             n_cells=self.n_cells,
             lag=self.lag,
@@ -132,15 +127,14 @@ class CommittorSpawner(Spawner):
             posterior_samples=self.posterior_samples,
             prior_counts=self.prior_counts,
             periodic=self.periodic,
-            cluster_centers=self.cluster_centers,
+            cluster_centers=centers,
             seed=self.seed,
         )
         result = estimator.fit(self.cv_trajectories, self.source, self.target)
+        if refit:
+            self._cached_centers = estimator.centers
+            self._frames_at_fit = n_frames_total
         self.last_result = result
-        # Always computed: one pass over the stored segments, and the moments
-        # (drift, mobility, anisotropy) are campaign diagnostics regardless of
-        # whether any score term consumes them.
-        self.last_moments = estimator.local_moments(self.cv_trajectories)
 
         cells = estimator.assign(cumulative)
         n = len(result.centers)
@@ -151,8 +145,7 @@ class CommittorSpawner(Spawner):
         if not selectable.any():
             selectable = np.ones(len(cumulative), dtype=bool)
 
-        frontier = self._frontier_cells(estimator, result)
-        scores = self._cell_scores(result, visits, self.last_moments, frontier)
+        scores = self._cell_scores(result, visits)
         self.last_scores = scores
 
         candidate_cells = np.unique(cells[selectable])
@@ -173,31 +166,8 @@ class CommittorSpawner(Spawner):
             for cell in chosen_cells
         ]
 
-    def _frontier_cells(self, estimator: TabularCommittor, result: CommittorResult):
-        """Boolean mask: cells with a nearest neighbour of opposite
-        solved-status (periodic-aware via the estimator's embedding)."""
-        if self.w_frontier <= 0 or len(result.centers) < 2:
-            return None
-        from scipy.spatial import cKDTree
-
-        embedded = estimator._embed(result.centers)
-        m = min(4, len(embedded) - 1)
-        _, neighbours = cKDTree(embedded).query(embedded, k=m + 1)
-        solved = np.isfinite(result.q)
-        frontier = np.zeros(len(embedded), dtype=bool)
-        for i in range(len(embedded)):
-            for j in neighbours[i, 1:]:
-                if solved[i] != solved[j]:
-                    frontier[i] = True
-                    break
-        return frontier
-
     def _cell_scores(
-        self,
-        result: CommittorResult,
-        visits: np.ndarray,
-        moments=None,
-        frontier=None,
+        self, result: CommittorResult, visits: np.ndarray
     ) -> np.ndarray:
         transition = result.transition_region
         std = np.sqrt(result.q_var)
@@ -210,32 +180,6 @@ class CommittorSpawner(Spawner):
             + self.w_uncertainty * std
             + self.w_novelty * novelty
         )
-        if frontier is not None and self.w_frontier > 0:
-            score = score + self.w_frontier * frontier.astype(float)
-        if moments is not None and self.w_geometry > 0:
-            # Corridor bonus, only where the committor carries no signal:
-            # anisotropy a mapped to a/(1+a) in [0, 1).
-            aniso = moments.anisotropy
-            bonus = np.where(
-                undetermined & np.isfinite(aniso), aniso / (1.0 + aniso), 0.0
-            )
-            score = score + self.w_geometry * bonus
-        if self.trap_penalty > 0 and result.escape_fraction is not None:
-            # Information-per-burst scaling: escape fraction relative to the
-            # campaign median, clipped to [0, 1]. A cell whose counted
-            # transitions almost never leave it yields redundant restarts
-            # however uncertain it looks.
-            escape = result.escape_fraction
-            finite = escape[np.isfinite(escape)]
-            median = float(np.median(finite)) if finite.size else np.nan
-            if np.isfinite(median) and median > 0:
-                rho = np.clip(escape / median, 0.0, 1.0)
-                scale = np.where(
-                    np.isfinite(escape),
-                    1.0 - self.trap_penalty * (1.0 - rho),
-                    1.0,
-                )
-                score = score * scale
         return score
 
 

@@ -6,6 +6,31 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ## [Unreleased]
 
+### Removed
+
+- **The geometry spawn terms and their settings** (`committor_trap_penalty`,
+  `committor_w_geometry`, `committor_w_frontier`) and the `LocalMoments`
+  machinery behind them. They were implemented, benchmarked on landscapes
+  built to favour them, found not to improve the policy (see the entry below),
+  set to default off, and are now deleted outright -- the committor spawner's
+  score is back to its three load-bearing terms
+  (`w_t*4q(1-q) + w_u*std(q) + w_n/visits`). What survives: the per-cell
+  **escape fraction** (`CommittorResult.escape_fraction`, written to
+  `committor.npz`) as the validated confinement diagnostic, and the
+  `EntropicCorridor` / `DeadEndWells` toy landscapes as test instruments.
+  The full study is retrievable at commit b05ded7.
+
+### Performance
+
+- **Committor spawner no longer re-clusters every iteration.** K-means centers
+  are cached and refit only when the pooled data has doubled since the last
+  fit (O(log N) fits per campaign; assignment still sees every frame). With
+  the stopped-lag transition counting rewritten as one vectorized O(T) pass
+  per trajectory (previously O(T * lag) in Python, verified count-identical),
+  a 60-iteration toy campaign drops from 27.6 s to 4.9 s and a 250-iteration
+  campaign from ~430 s to 31 s. Accuracy gates re-run and pass; Wolfe-Quapp
+  time-to-target stays in the established range.
+
 ### Added
 
 - **Corridor and dead-end toy landscapes, and the geometry-term verdict.**

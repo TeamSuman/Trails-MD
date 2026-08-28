@@ -70,9 +70,6 @@ def run_committor_campaign(
     w_novelty: float = 1.0,
     prior_counts: float = 0.5,
     posterior_samples: int = 20,
-    trap_penalty: float = 0.0,
-    w_geometry: float = 0.0,
-    w_frontier: float = 0.0,
     counting: str = "lag",
 ) -> CampaignResult:
     source_arr = np.asarray(source, dtype=float)
@@ -89,9 +86,6 @@ def run_committor_campaign(
         committor_w_novelty=w_novelty,
         committor_posterior_samples=posterior_samples,
         committor_prior_counts=prior_counts,
-        committor_trap_penalty=trap_penalty,
-        committor_w_geometry=w_geometry,
-        committor_w_frontier=w_frontier,
         committor_counting=counting,
         probabilistic=True,
         seed=seed,
@@ -150,13 +144,10 @@ def run_committor_campaign(
 
         history[iteration] = {"projection": points}
         next_frame += len(points)
-        starts = []
-        new_parents = []
-        all_frames = np.vstack([history[i]["projection"] for i in sorted(history)])
-        for idx in indices:
-            starts.append(all_frames[idx].copy())
-            new_parents.append(int(idx))
-        parents.extend(new_parents)
+        # Global frame index -> coordinates via the lineage maps kept above --
+        # no re-stacking of the whole history each iteration.
+        starts = [segments[frame_seg[idx]][frame_local[idx]].copy() for idx in indices]
+        parents.extend(int(idx) for idx in indices)
 
     return CampaignResult(
         segments=segments,

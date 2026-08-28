@@ -58,26 +58,6 @@ def in_box(points: np.ndarray, box: np.ndarray) -> np.ndarray:
 
 
 @dataclass
-class LocalMoments:
-    """Per-cell local dynamics moments over one lag (SBAM section 14).
-
-    Estimated from the same stored trajectories as the transition counts --
-    no perturbation primitive. ``drift[i]`` is the mean displacement of the
-    representation over ``lag`` frames for bursts passing through cell ``i``;
-    ``covariance[i]`` its covariance; ``mobility[i] = sqrt(tr covariance)``
-    (the local diffusion length per lag); ``anisotropy[i]`` the square root of
-    the covariance eigenvalue ratio (large = corridor-like local dynamics).
-    Cells with fewer than two displacement samples are NaN throughout.
-    """
-
-    drift: np.ndarray  # (n_cells, d)
-    covariance: np.ndarray  # (n_cells, d, d)
-    mobility: np.ndarray  # (n_cells,)
-    anisotropy: np.ndarray  # (n_cells,)
-    n_samples: np.ndarray  # (n_cells,)
-
-
-@dataclass
 class CommittorResult:
     """Tabular committor estimate over a cell discretization."""
 
@@ -128,9 +108,8 @@ class TabularCommittor:
     periodic:
         One entry per CV dimension: the period (e.g. ``2*pi`` for a dihedral in
         radians) or ``None`` for a non-periodic dimension. Clustering and cell
-        assignment then use a sin/cos embedding and displacement moments use
-        minimum-image differences, so two frames either side of the branch cut
-        are treated as adjacent rather than maximally distant. Source/target
+        assignment then use a sin/cos embedding, so two frames either side of
+        the branch cut are treated as adjacent rather than maximally distant. Source/target
         boxes stay in raw coordinates and must not straddle the cut.
     cluster_centers:
         Optional fixed cell centers ``(n_cells, d)``; frames are assigned to
@@ -214,16 +193,6 @@ class TabularCommittor:
                 centers[:, d] = embedded[:, col]
                 col += 1
         return centers
-
-    def wrap_displacement(self, d: np.ndarray) -> np.ndarray:
-        """Minimum-image displacement for periodic dimensions."""
-        if self.periodic is None:
-            return d
-        d = np.array(d, dtype=float, copy=True)
-        for dim, p in enumerate(self.periodic):
-            if p and dim < d.shape[-1]:
-                d[..., dim] = (d[..., dim] + 0.5 * p) % p - 0.5 * p
-        return d
 
     def _fit_centers(self, points: np.ndarray) -> np.ndarray:
         from sklearn.cluster import KMeans
@@ -319,23 +288,34 @@ class TabularCommittor:
                     counts, cells, src, tgt, col_source, col_target
                 )
                 continue
-            for t in range(len(traj) - 1):
-                if src[t] or tgt[t]:
-                    continue  # boundary start: q known, no equation needed
-                stop = None
-                horizon = min(t + self.lag, len(traj) - 1)
-                for s in range(t + 1, horizon + 1):
-                    if src[s]:
-                        stop = col_source
-                        break
-                    if tgt[s]:
-                        stop = col_target
-                        break
-                if stop is None:
-                    if t + self.lag > len(traj) - 1:
-                        continue  # truncated window with no boundary hit: no sample
-                    stop = cells[t + self.lag]
-                counts[cells[t], stop] += 1.0
+            # Vectorized stopped-lag counting (one O(T) pass, not O(T * lag)):
+            # nxt[t] = index of the first boundary frame at or after t (T if
+            # none), computed by a reversed running minimum. A start frame t
+            # is absorbed at nxt[t+1] when that falls inside its lag window,
+            # continues to cells[t + lag] when the full window fits, and is
+            # dropped when the window is truncated with no boundary hit.
+            n_frames = len(traj)
+            if n_frames < 2:
+                continue
+            boundary = src | tgt
+            idx = np.where(boundary, np.arange(n_frames), n_frames)
+            nxt = np.minimum.accumulate(idx[::-1])[::-1]
+            t = np.flatnonzero(~boundary[: n_frames - 1])
+            first_hit = np.concatenate([nxt[1:], [n_frames]])[t]
+            # A sentinel value of n_frames means "no boundary frame after t";
+            # it must not read as absorption when t + lag runs past the end.
+            absorbed = (first_hit <= t + self.lag) & (first_hit < n_frames)
+            complete = t + self.lag <= n_frames - 1
+            keep = absorbed | complete
+            t = t[keep]
+            first_hit = first_hit[keep]
+            absorbed = absorbed[keep]
+            stop = np.where(
+                absorbed,
+                np.where(src[np.minimum(first_hit, n_frames - 1)], col_source, col_target),
+                cells[np.minimum(t + self.lag, n_frames - 1)],
+            )
+            np.add.at(counts, (cells[t], stop), 1.0)
         return counts, visits
 
     @staticmethod
@@ -362,52 +342,6 @@ class TabularCommittor:
             if exit_col is not None:
                 counts[cells[t], exit_col] += 1.0
         return
-
-    def local_moments(self, trajs: list[np.ndarray]) -> LocalMoments:
-        """Per-cell drift and displacement covariance at this estimator's lag.
-
-        Uses every frame pair ``(t, t + lag)`` inside a trajectory, keyed by the
-        cell of the start frame -- boundary-box frames included, since these are
-        dynamics statistics, not committor equations.
-        """
-        trajs = [
-            t.reshape(-1, 1) if t.ndim == 1 else t
-            for t in (np.asarray(t, dtype=float) for t in trajs)
-        ]
-        n = len(self.centers)
-        dim = self.centers.shape[1]
-        samples: list[list[np.ndarray]] = [[] for _ in range(n)]
-        for traj in trajs:
-            if len(traj) <= self.lag:
-                continue
-            cells = self.assign(traj[: -self.lag])
-            displacements = self.wrap_displacement(traj[self.lag :] - traj[: -self.lag])
-            for cell, disp in zip(cells, displacements, strict=True):
-                samples[cell].append(disp)
-
-        drift = np.full((n, dim), np.nan)
-        covariance = np.full((n, dim, dim), np.nan)
-        mobility = np.full(n, np.nan)
-        anisotropy = np.full(n, np.nan)
-        counts = np.zeros(n)
-        for i, rows in enumerate(samples):
-            counts[i] = len(rows)
-            if len(rows) < 2:
-                continue
-            data = np.asarray(rows)
-            drift[i] = data.mean(axis=0)
-            cov = np.cov(data.T, ddof=1).reshape(dim, dim)
-            covariance[i] = cov
-            mobility[i] = float(np.sqrt(np.trace(cov)))
-            eigs = np.linalg.eigvalsh(cov)
-            anisotropy[i] = float(np.sqrt(eigs[-1] / max(eigs[0], 1e-12)))
-        return LocalMoments(
-            drift=drift,
-            covariance=covariance,
-            mobility=mobility,
-            anisotropy=anisotropy,
-            n_samples=counts,
-        )
 
     # ------------------------------------------------------------------ solve
     @staticmethod
