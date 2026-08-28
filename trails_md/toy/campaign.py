@@ -72,6 +72,8 @@ def run_committor_campaign(
     posterior_samples: int = 20,
     trap_penalty: float = 0.5,
     w_geometry: float = 0.5,
+    w_frontier: float = 0.1,
+    counting: str = "lag",
 ) -> CampaignResult:
     source_arr = np.asarray(source, dtype=float)
     dyn = OverdampedLangevin(potential, dt=dt, kT=kT, gamma=gamma)
@@ -89,6 +91,8 @@ def run_committor_campaign(
         committor_prior_counts=prior_counts,
         committor_trap_penalty=trap_penalty,
         committor_w_geometry=w_geometry,
+        committor_w_frontier=w_frontier,
+        committor_counting=counting,
         probabilistic=True,
         seed=seed,
     )

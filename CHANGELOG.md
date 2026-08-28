@@ -8,6 +8,44 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
+- **Adopted from the parallel "local first-exit stitched committor" design**
+  (committor_method_report.pdf), keeping this implementation's estimator and
+  policy advantages:
+  - `committor_periodic` -- one period (or null) per CV dimension. Clustering
+    and cell assignment use a sin/cos embedding (circular-mean centroids,
+    wrapped nearest-centre lookup) and moment displacements use minimum-image
+    differences. **Required for dihedral CVs**: without it the k-means
+    discretization splits basins at the +-pi branch cut. Boxes stay in raw
+    coordinates and must not straddle the cut.
+  - `committor_counting: first_exit` -- lag-free embedded-jump-chain counting
+    (each frame contributes one transition to the first different cell or
+    boundary its trajectory enters; censored tails contribute nothing).
+    Measured on Wolfe-Quapp campaign data it is LESS accurate than the default
+    fixed-lag counting (median |dq| 0.058 vs 0.022): rapid cell-boundary
+    recrossings bias the jump chain, which the lag integrates over. Available,
+    not default.
+  - `committor_w_frontier` (default `0.1`) -- flat bonus for cells on the
+    solved/unsolved boundary of the discretization (periodic-aware
+    nearest-neighbour test). Tuned on the speed benchmark: 0.1 improves
+    Wolfe-Quapp time-to-target to a 2.46x median advantage over PathGennie
+    (13/15 seeds; was 1.93x), while 0.5 visibly taxes it by diverting budget
+    from the committor front.
+  - **Alanine-dipeptide TS-recovery check** (real MD):
+    `examples/alanine_dipeptide/config_committor_ts.yaml` runs the committor
+    spawner on vacuum AlaD at 600 K between the alphaR and alphaL basins with
+    periodic phi/psi cells; `check_ts_recovery.py` asserts the recovered
+    committor puts q in [0.25, 0.75] at the known Ramachandran saddle
+    (phi ~ 0) and the correct boundary values on each basin approach.
+    Measured: q(TS) = 0.60, approaches 0.007 / 0.989, 91/100 cells solved
+    from 40 iterations (960 ps total).
+
+  Deliberately NOT adopted: the report's split-half total-variation
+  Markovianity score (an ad-hoc heuristic; the Dirichlet posterior variance
+  and held-out Bellman residual cover its role), and its four-condition
+  exploration-to-refinement gate (this spawner self-gates: before the target
+  has ever been reached, q is 0/undetermined everywhere, the transition term
+  vanishes, and the score is already pure exploration).
+
 - **Per-cell local dynamics moments in the committor spawner** (SBAM section 14,
   moment form -- no perturbation primitive). `TabularCommittor.local_moments`
   estimates, from the same stored bursts as the transition counts, each cell's

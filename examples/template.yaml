@@ -70,6 +70,10 @@ spawning:
   # committor_prior_counts: 0.5     # posterior-only boundary pseudocount (variance floor)
   # committor_trap_penalty: 0.5     # score down low-mobility (trapped) cells; 0 disables
   # committor_w_geometry: 0.5       # corridor (anisotropy) bonus on unknown-q cells; 0 disables
+  # committor_w_frontier: 0.1       # bonus for cells on the solved/unsolved boundary; keep light; 0 disables
+  # committor_periodic: [6.283185307179586, 6.283185307179586]  # period per CV dim (null = aperiodic);
+  #                                 # REQUIRED for dihedral CVs, else cells split at the +-pi cut
+  # committor_counting: lag         # lag | first_exit (lag-free jump-chain counting)
   # ---- Kinetics mode (rate / MFPT): spawn_scheme: we + md_engine: openmm --------
   # inherit_velocities: true                   # continue parent velocities (required for a rate)
   # recycle_target: [[-2.5, -1.0], [2.0, 3.0]] # source->sink sink box, one [lo, hi] per CV dim

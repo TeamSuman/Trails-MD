@@ -472,3 +472,170 @@ class TestGeometryInSpawnScore:
         assert on[0] > on[1] + 0.05
         # Off: only slight visit spill between the two cells separates them.
         assert abs(off[0] - off[1]) < 5e-3
+
+
+class TestPeriodicCVs:
+    """Dihedral-like CVs: cell assignment, transition counting, and moments
+    must respect periodicity. Without it, two frames either side of the +-pi
+    cut are treated as maximally distant -- basins split, spurious teleports."""
+
+    RING = np.linspace(-np.pi, np.pi, 20, endpoint=False).reshape(-1, 1)
+
+    def test_assignment_wraps_across_the_cut(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        tc = TabularCommittor(
+            cluster_centers=self.RING, periodic=[2 * np.pi], posterior_samples=0
+        )
+        # +3.13 rad sits 0.015 rad from the -pi center across the cut, but
+        # 0.30 rad from the nearest same-side center (+2.83).
+        near_cut = np.asarray([[3.13]])
+        assert tc.assign(near_cut)[0] == 0  # wraps to the -pi center
+        raw = TabularCommittor(cluster_centers=self.RING, posterior_samples=0)
+        assert raw.assign(near_cut)[0] == 19  # unwrapped: stuck on the + side
+
+    def test_ring_committor_with_cut_crossing_walkers(self):
+        """Ring random walk, A at angle -pi/2, B at +pi/2. Both arcs carry
+        flux; the back arc passes through the +-pi cut. The committor at the
+        cut is 0.5 by symmetry -- resolvable only if transitions across the
+        cut are counted as neighbours."""
+        from trails_md.msm.committor import TabularCommittor
+
+        rng = np.random.default_rng(0)
+        step = 2 * np.pi / 20
+        trajs = []
+        for _ in range(400):
+            theta = rng.uniform(-np.pi, np.pi)
+            ts = [theta]
+            for _ in range(60):
+                theta += step * rng.choice([-1.0, 1.0])
+                theta = (theta + np.pi) % (2 * np.pi) - np.pi  # principal range
+                ts.append(theta)
+            trajs.append(np.asarray(ts).reshape(-1, 1))
+
+        source = [[-np.pi / 2 - 0.16, -np.pi / 2 + 0.16]]
+        target = [[np.pi / 2 - 0.16, np.pi / 2 + 0.16]]
+        tc = TabularCommittor(
+            lag=1, cluster_centers=self.RING, periodic=[2 * np.pi],
+            posterior_samples=0, seed=0,
+        )
+        result = tc.fit(trajs, source=source, target=target)
+        cut_cell = tc.assign(np.asarray([[np.pi - 1e-6]]))[0]
+        zero_cell = tc.assign(np.asarray([[0.0]]))[0]
+        assert abs(result.q[cut_cell] - 0.5) < 0.1, (
+            f"q at the cut = {result.q[cut_cell]:.3f}; should be ~0.5 by symmetry"
+        )
+        assert abs(result.q[zero_cell] - 0.5) < 0.1
+
+    def test_moments_wrap_displacements(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        # A walker hopping +0.1 rad per frame across the cut: raw displacement
+        # would read -2pi + 0.1; wrapped it is +0.1.
+        theta = np.arange(3.0, 3.6, 0.1)
+        theta = (theta + np.pi) % (2 * np.pi) - np.pi
+        traj = theta.reshape(-1, 1)
+        tc = TabularCommittor(
+            lag=1, cluster_centers=self.RING, periodic=[2 * np.pi],
+            posterior_samples=0,
+        )
+        moments = tc.local_moments([traj] * 3)
+        finite = np.isfinite(moments.drift[:, 0])
+        assert finite.any()
+        assert np.all(np.abs(moments.drift[finite, 0] - 0.1) < 1e-6)
+
+
+class TestFirstExitCounting:
+    """counting="first_exit": each frame contributes one transition to the
+    first DIFFERENT cell (or boundary) its trajectory subsequently enters --
+    the embedded-jump-chain estimator of the parallel design. Lag-free."""
+
+    def test_random_walk_committor_is_linear(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=400, n_steps=80, seed=1)
+        tc = TabularCommittor(
+            counting="first_exit", cluster_centers=LATTICE_CENTERS, seed=0,
+            posterior_samples=0,
+        )
+        result = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        expected = np.arange(21, dtype=float) / 20.0
+        errors = np.abs(result.q[1:20] - expected[1:20])
+        assert np.nanmax(errors) < 0.06
+
+    def test_absorbs_at_boundary_entered_before_any_cell_change(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        # From site 10 the walk dwells (10, 10), then jumps into B territory.
+        traj = np.asarray([10.0, 10.0, 20.0]).reshape(-1, 1)
+        tc = TabularCommittor(
+            counting="first_exit", cluster_centers=LATTICE_CENTERS,
+            posterior_samples=0,
+        )
+        result = tc.fit([traj], source=SOURCE_BOX, target=TARGET_BOX)
+        # Both dwell frames exit into B; the B frame itself starts nothing.
+        assert result.n_transitions == 2
+        assert result.q[10] == 1.0
+
+    def test_censored_tail_contributes_no_transition(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        traj = np.asarray([10.0, 10.0, 10.0]).reshape(-1, 1)  # never exits
+        tc = TabularCommittor(
+            counting="first_exit", cluster_centers=LATTICE_CENTERS,
+            posterior_samples=0,
+        )
+        result = tc.fit([traj], source=SOURCE_BOX, target=TARGET_BOX)
+        assert result.n_transitions == 0
+        assert np.isnan(result.q[10])
+
+    def test_unknown_counting_mode_rejected(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        with pytest.raises(ValueError, match="counting"):
+            TabularCommittor(counting="sliding")
+
+
+class TestFrontierBonus:
+    def test_frontier_cells_outscore_interior_cells(self):
+        """A frontier cell (solved with an unsolved neighbour, or vice versa)
+        should outscore both a deep-interior solved cell and a deep-unknown
+        cell, all else equal; with the bonus disabled the ordering vanishes."""
+        rng = np.random.default_rng(0)
+        # Sites 1..8: random walk absorbed at site 0 (source) -> solved, q=0.
+        solved_trajs = []
+        for _ in range(60):
+            x = float(rng.integers(2, 8))
+            xs = [x]
+            for _ in range(40):
+                x = max(0.0, min(8.0, x + rng.choice([-1.0, 1.0])))
+                xs.append(x)
+            solved_trajs.append(np.asarray(xs).reshape(-1, 1))
+        # Sites 12..18: local wiggles, never exiting -> undetermined q.
+        unknown_trajs = [
+            _wiggle_traj([c], 0.45, 30, rng) for c in (12.0, 14.0, 16.0, 18.0)
+            for _ in range(10)
+        ]
+        trajs = solved_trajs + unknown_trajs
+        points = np.vstack(trajs)
+
+        def scores(w_frontier):
+            s = _spawner(
+                committor_w_frontier=w_frontier,
+                committor_trap_penalty=0.0,
+                committor_w_geometry=0.0,
+                committor_w_uncertainty=0.0,
+                committor_w_novelty=0.0,
+            )
+            s.cluster_centers = LATTICE_CENTERS
+            s.cv_trajectories = trajs
+            s.sample(points, top_n=4, history=None)
+            return s.last_scores
+
+        on = scores(1.0)
+        # Cell 8 is solved with unknown space beyond it; interior cell 4 is
+        # surrounded by solved cells; cell 14 is deep in the unknown region.
+        assert on[8] > on[4] + 0.5
+        assert on[8] > on[14] + 0.5
+        off = scores(0.0)
+        assert abs(off[8] - off[4]) < 1e-9

@@ -114,6 +114,19 @@ class SpawningConfig(BaseModel):
     # cells whose committor is still undetermined. 0 disables either.
     committor_trap_penalty: float = 0.5
     committor_w_geometry: float = 0.5
+    # Frontier bonus: flat additive score for cells on the solved/unsolved
+    # boundary of the discretization (periodic-aware). Keep it LIGHT: 0.1 was
+    # tuned on the Wolfe-Quapp speed benchmark (0.1 improves time-to-target,
+    # 0.25+ visibly taxes it by diverting budget from the committor front).
+    # 0 disables.
+    committor_w_frontier: float = 0.1
+    # One entry per CV dimension: the period (e.g. 6.283185307179586 for a
+    # radian dihedral) or null. Clustering/assignment then wrap across the
+    # branch cut and moment displacements use minimum-image differences.
+    committor_periodic: list[float | None] | None = None
+    # "lag" (default): fixed-lag stopped transitions. "first_exit": one count
+    # per frame to the first different cell / boundary entered (lag-free).
+    committor_counting: str = "lag"
     # Kinetics mode. When True, respawned walkers CONTINUE from their parent's
     # endpoint velocities instead of redrawing Maxwell-Boltzmann. This turns
     # weighted ensemble into an unbiased resampling of unperturbed dynamics, so a
@@ -564,6 +577,20 @@ class TrailsMDConfig(BaseModel):
                         f"spawning.{name}[{i}] must be [low, high] with "
                         f"low < high; got {box}."
                     )
+        if self.spawning.committor_counting not in ("lag", "first_exit"):
+            raise ValueError(
+                "spawning.committor_counting must be 'lag' or 'first_exit'; "
+                f"got {self.spawning.committor_counting!r}."
+            )
+        if self.spawning.committor_periodic is not None and len(
+            self.spawning.committor_periodic
+        ) != len(self.n_bins):
+            raise ValueError(
+                f"spawning.committor_periodic has "
+                f"{len(self.spawning.committor_periodic)} entries but the "
+                f"sampling space has {len(self.n_bins)} dimension(s); give one "
+                f"period (or null) per dimension."
+            )
         return self
 
     @model_validator(mode="after")

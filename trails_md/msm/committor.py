@@ -102,7 +102,15 @@ class TabularCommittor:
     n_cells:
         Number of k-means cells when ``cluster_centers`` is not given.
     lag:
-        Lag in frames for the stopped transition counts.
+        Lag in frames for the stopped transition counts (``counting="lag"``)
+        and for the local-moments displacements.
+    counting:
+        ``"lag"`` (default): stopped fixed-lag transitions with mid-burst
+        absorption. ``"first_exit"``: each non-boundary frame contributes one
+        transition to the first different cell (or boundary box) its
+        trajectory subsequently enters -- the embedded-jump-chain estimator.
+        Lag-free, so nothing to tune, at the price of the jump chain's own
+        coarse-cell bias; a censored trajectory tail contributes no count.
     posterior_samples:
         Dirichlet posterior re-solves used for the per-cell variance
         (0 disables the variance estimate).
@@ -111,6 +119,13 @@ class TabularCommittor:
         row during posterior sampling only. Without it a row observed going one
         way exactly once has zero posterior variance -- one observation reads as
         certainty. The point estimate is never touched.
+    periodic:
+        One entry per CV dimension: the period (e.g. ``2*pi`` for a dihedral in
+        radians) or ``None`` for a non-periodic dimension. Clustering and cell
+        assignment then use a sin/cos embedding and displacement moments use
+        minimum-image differences, so two frames either side of the branch cut
+        are treated as adjacent rather than maximally distant. Source/target
+        boxes stay in raw coordinates and must not straddle the cut.
     cluster_centers:
         Optional fixed cell centers ``(n_cells, d)``; frames are assigned to
         the nearest center. When omitted, centers come from k-means over the
@@ -121,8 +136,10 @@ class TabularCommittor:
         self,
         n_cells: int = 100,
         lag: int = 1,
+        counting: str = "lag",
         posterior_samples: int = 20,
         prior_counts: float = 0.0,
+        periodic: list[float | None] | None = None,
         cluster_centers: np.ndarray | None = None,
         seed: int | None = None,
     ) -> None:
@@ -130,10 +147,16 @@ class TabularCommittor:
             raise ValueError(f"lag must be >= 1; got {lag}")
         if prior_counts < 0:
             raise ValueError(f"prior_counts must be >= 0; got {prior_counts}")
+        if counting not in ("lag", "first_exit"):
+            raise ValueError(
+                f"counting must be 'lag' or 'first_exit'; got {counting!r}"
+            )
         self.n_cells = int(n_cells)
         self.lag = int(lag)
+        self.counting = counting
         self.posterior_samples = int(posterior_samples)
         self.prior_counts = float(prior_counts)
+        self.periodic = list(periodic) if periodic is not None else None
         self.seed = seed
         self.rng = np.random.default_rng(seed)
         self.centers = (
@@ -144,30 +167,84 @@ class TabularCommittor:
         self._tree = None
 
     # ------------------------------------------------------------------ cells
+    def _embed(self, points: np.ndarray) -> np.ndarray:
+        """Sin/cos-embed periodic dimensions so Euclidean distance wraps.
+
+        A periodic coordinate with period ``p`` maps to
+        ``(p/(2 pi)) * (cos(2 pi x / p), sin(2 pi x / p))``; the radius scale
+        keeps chord distances comparable to raw distances for small
+        separations. Non-periodic dimensions pass through unchanged.
+        """
+        points = np.asarray(points, dtype=float)
+        if points.ndim == 1:
+            points = points.reshape(-1, 1)
+        if self.periodic is None:
+            return points
+        columns = []
+        for d in range(points.shape[1]):
+            p = self.periodic[d] if d < len(self.periodic) else None
+            if p:
+                angle = 2.0 * np.pi * points[:, d] / p
+                scale = p / (2.0 * np.pi)
+                columns.append(scale * np.cos(angle))
+                columns.append(scale * np.sin(angle))
+            else:
+                columns.append(points[:, d])
+        return np.column_stack(columns)
+
+    def _unembed_centers(self, embedded: np.ndarray, dim: int) -> np.ndarray:
+        """Map k-means centroids in embedded space back to raw coordinates
+        (circular mean via atan2 for periodic dimensions)."""
+        centers = np.empty((len(embedded), dim))
+        col = 0
+        for d in range(dim):
+            p = self.periodic[d] if d < len(self.periodic) else None
+            if p:
+                centers[:, d] = (
+                    np.arctan2(embedded[:, col + 1], embedded[:, col]) * p / (2.0 * np.pi)
+                )
+                col += 2
+            else:
+                centers[:, d] = embedded[:, col]
+                col += 1
+        return centers
+
+    def wrap_displacement(self, d: np.ndarray) -> np.ndarray:
+        """Minimum-image displacement for periodic dimensions."""
+        if self.periodic is None:
+            return d
+        d = np.array(d, dtype=float, copy=True)
+        for dim, p in enumerate(self.periodic):
+            if p and dim < d.shape[-1]:
+                d[..., dim] = (d[..., dim] + 0.5 * p) % p - 0.5 * p
+        return d
+
     def _fit_centers(self, points: np.ndarray) -> np.ndarray:
         from sklearn.cluster import KMeans
 
-        n = min(self.n_cells, len(np.unique(points, axis=0)))
+        embedded = self._embed(points)
+        n = min(self.n_cells, len(np.unique(embedded, axis=0)))
         kmeans = KMeans(
             n_clusters=n,
             n_init=10,
             random_state=self.seed if self.seed is not None else 0,
         )
-        kmeans.fit(points)
-        return np.asarray(kmeans.cluster_centers_, dtype=float)
+        kmeans.fit(embedded)
+        centroids = np.asarray(kmeans.cluster_centers_, dtype=float)
+        if self.periodic is None:
+            return centroids
+        return self._unembed_centers(centroids, points.shape[1])
 
     def assign(self, points: np.ndarray) -> np.ndarray:
-        """Nearest-center cell index for each row of ``points``."""
+        """Nearest-center cell index for each row of ``points`` (wrapped for
+        periodic dimensions)."""
         if self.centers is None:
             raise RuntimeError("assign() requires fitted or provided cluster centers.")
         if self._tree is None:
             from scipy.spatial import cKDTree
 
-            self._tree = cKDTree(self.centers)
-        points = np.asarray(points, dtype=float)
-        if points.ndim == 1:
-            points = points.reshape(-1, 1)
-        return self._tree.query(points)[1]
+            self._tree = cKDTree(self._embed(self.centers))
+        return self._tree.query(self._embed(points))[1]
 
     # ------------------------------------------------------------------- fit
     def fit(
@@ -226,6 +303,11 @@ class TabularCommittor:
             src = in_box(traj, source)
             tgt = in_box(traj, target)
             np.add.at(visits, cells, 1.0)
+            if self.counting == "first_exit":
+                self._count_first_exit(
+                    counts, cells, src, tgt, col_source, col_target
+                )
+                continue
             for t in range(len(traj) - 1):
                 if src[t] or tgt[t]:
                     continue  # boundary start: q known, no equation needed
@@ -245,6 +327,31 @@ class TabularCommittor:
                 counts[cells[t], stop] += 1.0
         return counts, visits
 
+    @staticmethod
+    def _count_first_exit(counts, cells, src, tgt, col_source, col_target) -> None:
+        """First-exit counting for one trajectory.
+
+        Backward pass: ``exit_of[t]`` is the column reached by the first frame
+        after ``t`` that changes cell or lands in a boundary box; the final
+        (censored) run has no exit and contributes nothing.
+        """
+        n = len(cells)
+        exit_col = None  # exit column for the run currently being scanned
+        for t in range(n - 2, -1, -1):
+            if src[t + 1]:
+                exit_col = col_source
+            elif tgt[t + 1]:
+                exit_col = col_target
+            elif cells[t + 1] != cells[t]:
+                exit_col = cells[t + 1]
+            # else: same cell, same run -- inherit exit_col from the suffix
+            if src[t] or tgt[t]:
+                exit_col = None  # boundary frames start nothing and break runs
+                continue
+            if exit_col is not None:
+                counts[cells[t], exit_col] += 1.0
+        return
+
     def local_moments(self, trajs: list[np.ndarray]) -> LocalMoments:
         """Per-cell drift and displacement covariance at this estimator's lag.
 
@@ -263,7 +370,7 @@ class TabularCommittor:
             if len(traj) <= self.lag:
                 continue
             cells = self.assign(traj[: -self.lag])
-            displacements = traj[self.lag :] - traj[: -self.lag]
+            displacements = self.wrap_displacement(traj[self.lag :] - traj[: -self.lag])
             for cell, disp in zip(cells, displacements, strict=True):
                 samples[cell].append(disp)
 

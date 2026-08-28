@@ -52,6 +52,9 @@ class CommittorSpawner(Spawner):
         committor_prior_counts: float = 0.5,
         committor_trap_penalty: float = 0.5,
         committor_w_geometry: float = 0.5,
+        committor_w_frontier: float = 0.1,
+        committor_periodic: list[float | None] | None = None,
+        committor_counting: str = "lag",
         probabilistic: bool = True,
         history_window: int | None = None,
         **kwargs: Any,
@@ -88,6 +91,13 @@ class CommittorSpawner(Spawner):
         # corridor-like local dynamics where the committor itself is silent.
         self.trap_penalty = float(committor_trap_penalty)
         self.w_geometry = float(committor_w_geometry)
+        # Frontier bonus: a cell whose solved-status differs from a nearest
+        # neighbour's sits on the boundary between resolved and unresolved
+        # territory; pushing spawns there grows the solved domain directly
+        # (sharper than the novelty term, which only counts visits).
+        self.w_frontier = float(committor_w_frontier)
+        self.periodic = committor_periodic
+        self.counting = committor_counting
         # Optional fixed discretization (mainly for tests); None = k-means.
         self.cluster_centers = None
         self.probabilistic = bool(probabilistic)
@@ -114,8 +124,10 @@ class CommittorSpawner(Spawner):
         estimator = TabularCommittor(
             n_cells=self.n_cells,
             lag=self.lag,
+            counting=self.counting,
             posterior_samples=self.posterior_samples,
             prior_counts=self.prior_counts,
+            periodic=self.periodic,
             cluster_centers=self.cluster_centers,
             seed=self.seed,
         )
@@ -136,7 +148,8 @@ class CommittorSpawner(Spawner):
         if not selectable.any():
             selectable = np.ones(len(cumulative), dtype=bool)
 
-        scores = self._cell_scores(result, visits, self.last_moments)
+        frontier = self._frontier_cells(estimator, result)
+        scores = self._cell_scores(result, visits, self.last_moments, frontier)
         self.last_scores = scores
 
         candidate_cells = np.unique(cells[selectable])
@@ -157,8 +170,31 @@ class CommittorSpawner(Spawner):
             for cell in chosen_cells
         ]
 
+    def _frontier_cells(self, estimator: TabularCommittor, result: CommittorResult):
+        """Boolean mask: cells with a nearest neighbour of opposite
+        solved-status (periodic-aware via the estimator's embedding)."""
+        if self.w_frontier <= 0 or len(result.centers) < 2:
+            return None
+        from scipy.spatial import cKDTree
+
+        embedded = estimator._embed(result.centers)
+        m = min(4, len(embedded) - 1)
+        _, neighbours = cKDTree(embedded).query(embedded, k=m + 1)
+        solved = np.isfinite(result.q)
+        frontier = np.zeros(len(embedded), dtype=bool)
+        for i in range(len(embedded)):
+            for j in neighbours[i, 1:]:
+                if solved[i] != solved[j]:
+                    frontier[i] = True
+                    break
+        return frontier
+
     def _cell_scores(
-        self, result: CommittorResult, visits: np.ndarray, moments=None
+        self,
+        result: CommittorResult,
+        visits: np.ndarray,
+        moments=None,
+        frontier=None,
     ) -> np.ndarray:
         transition = result.transition_region
         std = np.sqrt(result.q_var)
@@ -171,6 +207,8 @@ class CommittorSpawner(Spawner):
             + self.w_uncertainty * std
             + self.w_novelty * novelty
         )
+        if frontier is not None and self.w_frontier > 0:
+            score = score + self.w_frontier * frontier.astype(float)
         if moments is not None and self.w_geometry > 0:
             # Corridor bonus, only where the committor carries no signal:
             # anisotropy a mapped to a/(1+a) in [0, 1).
