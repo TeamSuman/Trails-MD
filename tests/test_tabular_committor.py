@@ -1,0 +1,322 @@
+"""Tests for the tabular (Phase 0) committor estimator and spawner.
+
+Validation strategy per SBAM section 40: the tabular committor on a discretized
+space must reproduce analytically known committors before any adaptive machinery
+is trusted. The symmetric random walk is the canonical exact case: absorbing at
+0 and N, the committor is q(i) = i/N for every interior lattice site.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+
+def random_walk_trajectories(
+    n_trajs: int,
+    n_steps: int,
+    n_sites: int = 20,
+    seed: int = 0,
+) -> list[np.ndarray]:
+    """Symmetric +-1 random walks on the integer lattice 0..n_sites.
+
+    Walks are *not* stopped at the boundary sites here; the estimator is
+    responsible for absorbing them. Positions are returned as (T, 1) float
+    arrays, matching the shape of a Trails-MD CV trajectory.
+    """
+    rng = np.random.default_rng(seed)
+    trajs = []
+    for _ in range(n_trajs):
+        x = int(rng.integers(1, n_sites))
+        positions = [x]
+        for _ in range(n_steps):
+            x += int(rng.choice([-1, 1]))
+            x = max(0, min(n_sites, x))  # reflect at the edges
+            positions.append(x)
+        trajs.append(np.asarray(positions, dtype=float).reshape(-1, 1))
+    return trajs
+
+
+LATTICE_CENTERS = np.arange(21, dtype=float).reshape(-1, 1)
+SOURCE_BOX = [[-0.5, 0.5]]  # site 0
+TARGET_BOX = [[19.5, 20.5]]  # site 20
+
+
+class TestTabularCommittorRandomWalk:
+    def test_committor_is_linear_on_symmetric_random_walk(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=400, n_steps=80, seed=1)
+        tc = TabularCommittor(lag=1, cluster_centers=LATTICE_CENTERS, seed=0)
+        result = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+
+        expected = np.arange(21, dtype=float) / 20.0
+        interior = slice(1, 20)
+        assert result.q.shape == (21,)
+        errors = np.abs(result.q[interior] - expected[interior])
+        assert np.nanmax(errors) < 0.06, (
+            f"max |q - i/N| = {np.nanmax(errors):.4f}; "
+            "tabular committor should match the analytic random-walk committor"
+        )
+
+
+class TestMidBurstAbsorption:
+    def test_transition_absorbs_at_target_entered_mid_burst(self):
+        """A burst that enters B and leaves again before the lag horizon must
+        count as absorbed at B, not as an interior transition to its endpoint
+        (SBAM section 6: inspecting only the endpoint is not sufficient)."""
+        from trails_md.msm.committor import TabularCommittor
+
+        # From site 10 the walk touches site 20 (target) at t+1, then returns.
+        traj = np.asarray([10.0, 20.0, 10.0, 10.0]).reshape(-1, 1)
+        tc = TabularCommittor(lag=3, cluster_centers=LATTICE_CENTERS, posterior_samples=0)
+        result = tc.fit([traj], source=SOURCE_BOX, target=TARGET_BOX)
+
+        assert result.n_transitions == 1  # t=1 starts in B; t=2 truncated
+        assert result.q[10] == 1.0
+
+    def test_transition_absorbs_at_source_entered_mid_burst(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        traj = np.asarray([10.0, 0.0, 10.0, 10.0]).reshape(-1, 1)
+        tc = TabularCommittor(lag=3, cluster_centers=LATTICE_CENTERS, posterior_samples=0)
+        result = tc.fit([traj], source=SOURCE_BOX, target=TARGET_BOX)
+
+        assert result.n_transitions == 1
+        assert result.q[10] == 0.0
+
+
+class TestSolvability:
+    def test_cells_that_cannot_reach_either_boundary_are_nan(self):
+        """A closed communicating class never reaching A or B has an undefined
+        committor (infinite stopped time); it must come back NaN, not a number."""
+        from trails_md.msm.committor import TabularCommittor
+
+        # Cells 5 and 6 exchange but never reach a boundary; 10 reaches B.
+        isolated = np.asarray([5.0, 6.0, 5.0, 6.0, 5.0]).reshape(-1, 1)
+        productive = np.asarray([10.0, 20.0]).reshape(-1, 1)
+        tc = TabularCommittor(lag=1, cluster_centers=LATTICE_CENTERS, posterior_samples=0)
+        result = tc.fit([isolated, productive], source=SOURCE_BOX, target=TARGET_BOX)
+
+        assert np.isnan(result.q[5]) and np.isnan(result.q[6])
+        assert result.q[10] == 1.0
+        assert result.solved[10] and not result.solved[5]
+
+    def test_committor_values_stay_within_unit_interval(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=50, n_steps=40, seed=3)
+        tc = TabularCommittor(lag=2, cluster_centers=LATTICE_CENTERS, seed=0)
+        result = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+
+        finite = np.isfinite(result.q)
+        assert finite.any()
+        assert np.all(result.q[finite] >= 0.0) and np.all(result.q[finite] <= 1.0)
+
+
+class TestPosteriorUncertainty:
+    def test_variance_shrinks_as_data_grows(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        def mean_interior_var(n_trajs, seed):
+            trajs = random_walk_trajectories(n_trajs=n_trajs, n_steps=60, seed=seed)
+            tc = TabularCommittor(
+                lag=1, cluster_centers=LATTICE_CENTERS, posterior_samples=30, seed=0
+            )
+            result = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+            interior = result.q_var[1:20]
+            return float(np.nanmean(interior))
+
+        sparse_var = mean_interior_var(15, seed=5)
+        dense_var = mean_interior_var(400, seed=6)
+        assert np.isfinite(sparse_var) and np.isfinite(dense_var)
+        assert dense_var < sparse_var / 3.0, (
+            f"posterior variance should shrink with data: {sparse_var=} {dense_var=}"
+        )
+
+
+def _spawner(**overrides):
+    from trails_md.spawners.committor import CommittorSpawner
+
+    kwargs = dict(
+        committor_source=SOURCE_BOX,
+        committor_target=TARGET_BOX,
+        committor_cells=21,
+        committor_lag=1,
+        seed=0,
+    )
+    kwargs.update(overrides)
+    return CommittorSpawner(**kwargs)
+
+
+class TestCommittorSpawner:
+    def test_requires_source_and_target_boxes(self):
+        from trails_md.spawners.committor import CommittorSpawner
+
+        with pytest.raises(ValueError, match="committor_source"):
+            CommittorSpawner(committor_source=None, committor_target=TARGET_BOX)
+        with pytest.raises(ValueError, match="committor_target"):
+            CommittorSpawner(committor_source=SOURCE_BOX, committor_target=None)
+
+    def test_selects_frames_biased_toward_transition_region(self):
+        trajs = random_walk_trajectories(n_trajs=200, n_steps=60, seed=2)
+        points = np.vstack(trajs)
+        spawner = _spawner(committor_w_novelty=0.0, committor_w_uncertainty=0.0)
+        spawner.cv_trajectories = trajs
+
+        indices = spawner.sample(points, top_n=10, history=None)
+
+        assert len(indices) == 10
+        assert all(isinstance(i, int) and 0 <= i < len(points) for i in indices)
+        selected_dist = np.abs(points[indices, 0] - 10.0).mean()
+        overall_dist = np.abs(points[:, 0] - 10.0).mean()
+        assert selected_dist < overall_dist, (
+            "with the transition term dominant, spawns should concentrate "
+            f"near q=1/2 (mid-lattice): {selected_dist=:.2f} {overall_dist=:.2f}"
+        )
+
+    def test_never_selects_frames_inside_source_or_target(self):
+        trajs = random_walk_trajectories(n_trajs=150, n_steps=60, seed=4)
+        points = np.vstack(trajs)
+        spawner = _spawner()
+        spawner.cv_trajectories = trajs
+
+        indices = spawner.sample(points, top_n=20, history=None)
+
+        selected = points[indices]
+        assert not np.any((selected[:, 0] >= -0.5) & (selected[:, 0] <= 0.5))
+        assert not np.any((selected[:, 0] >= 19.5) & (selected[:, 0] <= 20.5))
+
+    def test_registered_with_spawner_factory(self):
+        from trails_md.spawners.base import SpawnerFactory
+        from trails_md.spawners.committor import CommittorSpawner  # noqa: F401
+
+        spawner = SpawnerFactory.get(
+            "committor",
+            committor_source=SOURCE_BOX,
+            committor_target=TARGET_BOX,
+            n_bins=[30, 30],  # unrelated kwargs must be tolerated, as for all spawners
+            seed=7,
+        )
+        assert isinstance(spawner, CommittorSpawner)
+
+    def test_registration_happens_via_package_import(self, monkeypatch):
+        """core.py only imports the spawners package; the committor spawner must
+        register itself from the package __init__, not require an explicit
+        submodule import."""
+        import importlib
+        import sys
+
+        for name in [m for m in sys.modules if m.startswith("trails_md.spawners")]:
+            monkeypatch.delitem(sys.modules, name)
+        spawners = importlib.import_module("trails_md.spawners")
+        spawner = spawners.SpawnerFactory.get(
+            "committor",
+            committor_source=SOURCE_BOX,
+            committor_target=TARGET_BOX,
+        )
+        assert type(spawner).__name__ == "CommittorSpawner"
+
+
+def _base_config(**spawning_overrides):
+    from trails_md.config import TrailsMDConfig
+
+    spawning = dict(spawn_scheme="committor", walker=4, step=1000, stride=100)
+    spawning.update(spawning_overrides)
+    return TrailsMDConfig(
+        system={"conf_file": "s.pdb", "top_file": "s.pdb"},
+        engine={"md_engine": "openmm"},
+        spawning=spawning,
+        n_bins=[30, 30],
+        min_values=[-3.14, -3.14],
+        max_values=[3.14, 3.14],
+        outdir="runs/test",
+    )
+
+
+class TestCommittorConfigValidation:
+    def test_committor_scheme_requires_both_boxes(self):
+        with pytest.raises(Exception, match="committor_source"):
+            _base_config(committor_target=[[1.0, 2.0], [1.0, 2.0]])
+        with pytest.raises(Exception, match="committor_target"):
+            _base_config(committor_source=[[1.0, 2.0], [1.0, 2.0]])
+
+    def test_boxes_must_bound_every_sampling_dimension(self):
+        with pytest.raises(Exception, match="dimension"):
+            _base_config(
+                committor_source=[[0.0, 1.0]],  # 1-D box in a 2-D space
+                committor_target=[[1.0, 2.0], [1.0, 2.0]],
+            )
+
+    def test_box_bounds_must_be_ordered(self):
+        with pytest.raises(Exception, match="low, high"):
+            _base_config(
+                committor_source=[[2.0, 1.0], [1.0, 2.0]],  # low > high
+                committor_target=[[1.0, 2.0], [1.0, 2.0]],
+            )
+
+    def test_valid_committor_config_accepted(self):
+        config = _base_config(
+            committor_source=[[-3.0, -2.0], [-3.0, -2.0]],
+            committor_target=[[2.0, 3.0], [2.0, 3.0]],
+        )
+        assert config.spawning.spawn_scheme == "committor"
+        assert config.spawning.committor_cells == 100  # default
+
+
+class TestCoreCommittorWiring:
+    """The core loop must hand the spawner per-walker CV trajectories:
+    transition counting needs walker boundaries, which the pooled point cloud
+    cannot provide (concatenating walkers would inject spurious transitions)."""
+
+    def _dummy_core(self, history):
+        import types
+
+        core_mod = pytest.importorskip("trails_md.core")
+        dummy = types.SimpleNamespace(history=history)
+        dummy._history_window = lambda: None
+        dummy._segment_projection_by_walker = types.MethodType(
+            core_mod.TrailsMDCore._segment_projection_by_walker, dummy
+        )
+        dummy._committor_trajectories = types.MethodType(
+            core_mod.TrailsMDCore._committor_trajectories, dummy
+        )
+        return dummy
+
+    @staticmethod
+    def _records(iteration, n_walkers, n_frames):
+        return [
+            {"iteration": iteration, "walker": w, "frame": f}
+            for w in range(n_walkers)
+            for f in range(n_frames)
+        ]
+
+    def test_segments_history_and_current_iteration_by_walker(self):
+        past = np.arange(8, dtype=float).reshape(-1, 1)  # 2 walkers x 4 frames
+        history = {
+            0: {"projection": past, "frames": self._records(0, 2, 4)},
+        }
+        current = np.arange(100, 106, dtype=float).reshape(-1, 1)  # 2 x 3
+        dummy = self._dummy_core(history)
+
+        trajs = dummy._committor_trajectories(current, self._records(1, 2, 3))
+
+        assert len(trajs) == 4  # 2 history walkers + 2 current walkers
+        np.testing.assert_array_equal(trajs[0].ravel(), [0.0, 1.0, 2.0, 3.0])
+        np.testing.assert_array_equal(trajs[2].ravel(), [100.0, 101.0, 102.0])
+
+    def test_dimension_mismatched_history_is_excluded(self):
+        # e.g. a 2-D physical-CV injection alongside a 1-D current projection
+        history = {
+            0: {
+                "projection": np.zeros((4, 2)),
+                "frames": self._records(0, 1, 4),
+            },
+        }
+        current = np.arange(4, dtype=float).reshape(-1, 1)
+        dummy = self._dummy_core(history)
+
+        trajs = dummy._committor_trajectories(current, self._records(1, 1, 4))
+
+        assert len(trajs) == 1  # only the current walker; 2-D history dropped
+        assert trajs[0].shape == (4, 1)

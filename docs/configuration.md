@@ -44,12 +44,17 @@ at startup. Below, only non-obvious defaults are noted — see
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `spawn_scheme` | `density` | `density` \| `voronoi` \| `lof` \| `fps` \| `we` (weighted ensemble; the [kinetics-mode](modes.md) spawner) \| `msm` (MSM-guided; needs `msm.enabled`). |
+| `spawn_scheme` | `density` | `density` \| `voronoi` \| `lof` \| `fps` \| `we` (weighted ensemble; the [kinetics-mode](modes.md) spawner) \| `msm` (MSM-guided; needs `msm.enabled`) \| `committor` (committor-guided; needs `committor_source`/`committor_target`). |
 | `spawn_type` | `hard` | `hard` or `probabilistic`. |
 | `search_mode` | `explore` | `explore` or `target` (toward `target`). |
 | `walker` / `step` / `stride` | `10` / `10000` / `100` | Walkers per iteration / MD steps / save interval. |
 | `max_workers` | `4` | Concurrent walkers (local backend). |
 | `voronoi_clusters` | `150` | Voronoi cell count (`spawn_scheme: voronoi`). |
+| `committor_source` / `committor_target` | `None` | **Committor spawner.** CV-space boxes of the source (A, `q=0`) and target (B, `q=1`) basins, one `[lo, hi]` per sampling dimension. Both required for `spawn_scheme: committor`; each must be bounded in every dimension. |
+| `committor_cells` | `100` | k-means cells of the tabular committor discretization. |
+| `committor_lag` | `1` | Transition-count lag in saved frames; a burst entering A or B within the lag is absorbed there. |
+| `committor_w_transition` / `committor_w_uncertainty` / `committor_w_novelty` | `1.0` each | Weights of the per-cell search score `w_t*4q(1-q) + w_u*std(q) + w_n/visits`. |
+| `committor_posterior_samples` | `20` | Dirichlet posterior re-solves behind the per-cell committor uncertainty (`0` disables). |
 | `target` | — | CV-space target `[x, y, …]` when `search_mode: target`. |
 | `recent_density_window` | `5` | Bins sampled in the last N iterations are down-weighted (`density`). |
 | `lof_neighbors` | `20` | Neighbours for the LOF spawner. |

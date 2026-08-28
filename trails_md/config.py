@@ -92,6 +92,21 @@ class SpawningConfig(BaseModel):
     voronoi_grid_size: int = 250
     lof_neighbors: int = 20
     we_target_per_bin: int = 4  # weighted-ensemble walkers per occupied bin
+    # Committor-guided spawner (spawn_scheme: committor, SBAM Phase 0). The
+    # source (A) and target (B) basins are CV-space boxes [[lo, hi], ...] with
+    # one pair per sampling dimension (the recycle_target format). Each
+    # iteration a tabular committor between them is re-estimated from the
+    # per-walker CV trajectories, and restart frames are drawn from cells
+    # scored by transition-region proximity 4q(1-q), committor posterior
+    # uncertainty, and novelty (inverse visit count).
+    committor_source: list[list[float]] | None = None
+    committor_target: list[list[float]] | None = None
+    committor_cells: int = 100  # k-means cells for the tabular discretization
+    committor_lag: int = 1  # transition-count lag, in saved frames
+    committor_w_transition: float = 1.0  # weight of the 4q(1-q) term
+    committor_w_uncertainty: float = 1.0  # weight of the posterior-std term
+    committor_w_novelty: float = 1.0  # weight of the 1/visits term
+    committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
     # Kinetics mode. When True, respawned walkers CONTINUE from their parent's
     # endpoint velocities instead of redrawing Maxwell-Boltzmann. This turns
     # weighted ensemble into an unbiased resampling of unperturbed dynamics, so a
@@ -503,6 +518,45 @@ class TrailsMDConfig(BaseModel):
                     f"inflating the flux and biasing the MFPT fast. Give one "
                     f"[low, high] box per dimension."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _committor_requirements(self):
+        """The committor spawner needs both boundary basins, each bounded in
+        every sampling dimension. An unbounded or partially specified box would
+        silently absorb frames from unrelated basins that happen to share the
+        specified coordinates -- the same failure mode recycle_target guards
+        against -- so malformed boxes are hard errors, not warnings."""
+        if self.spawning.spawn_scheme != "committor":
+            return self
+        if self.spawning.committor_source is None:
+            raise ValueError(
+                "spawn_scheme: committor requires spawning.committor_source -- "
+                "the CV-space box [[low, high], ...] of the source basin A."
+            )
+        if self.spawning.committor_target is None:
+            raise ValueError(
+                "spawn_scheme: committor requires spawning.committor_target -- "
+                "the CV-space box [[low, high], ...] of the target basin B."
+            )
+        n_dim = len(self.n_bins)
+        for name, boxes in (
+            ("committor_source", self.spawning.committor_source),
+            ("committor_target", self.spawning.committor_target),
+        ):
+            if len(boxes) != n_dim:
+                raise ValueError(
+                    f"spawning.{name} has {len(boxes)} dimension(s) but the "
+                    f"sampling space has {n_dim} (n_bins={self.n_bins}). The box "
+                    f"must be bounded in EVERY dimension; give one [low, high] "
+                    f"pair per dimension."
+                )
+            for i, box in enumerate(boxes):
+                if len(box) != 2 or box[0] >= box[1]:
+                    raise ValueError(
+                        f"spawning.{name}[{i}] must be [low, high] with "
+                        f"low < high; got {box}."
+                    )
         return self
 
     @model_validator(mode="after")

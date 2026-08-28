@@ -4,6 +4,33 @@ All notable changes to Trails-MD are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`spawn_scheme: committor`** — committor-guided spawning (Phase 0 of the
+  short-burst adaptive mapping design, tabular variant). Each iteration a tabular
+  committor between two configured CV-space basins (`spawning.committor_source`,
+  `spawning.committor_target`) is re-estimated from the per-walker CV trajectories:
+  frames are assigned to k-means cells, transitions are counted at
+  `committor_lag` with **mid-burst absorption** at either basin (a burst that
+  enters a basin and leaves again still counts as absorbed), and the committor is
+  obtained by a direct linear solve of the discrete boundary-value problem — no
+  temporal-difference iteration. Because each transition-matrix row is estimated
+  conditionally on its start cell, adaptive placement of new walkers cannot bias
+  the estimate. Restart frames are drawn from cells scored by
+  `w_t·4q(1−q) + w_u·std(q) + w_n/visits`, where the per-cell uncertainty comes
+  from Dirichlet-posterior re-solves; cells that cannot reach either basin in the
+  counted transitions are reported as undetermined (NaN) rather than given a
+  number. Frames inside either basin are never selected. Per-iteration
+  diagnostics (`committor.npz`: cell centers, committor, posterior variance,
+  visits, scores) are written next to `cvs.npz`. New estimator:
+  `trails_md/msm/committor.py` (`TabularCommittor`), validated against the
+  analytic committor of the symmetric random walk. New settings:
+  `committor_source`, `committor_target`, `committor_cells`, `committor_lag`,
+  `committor_w_transition`, `committor_w_uncertainty`, `committor_w_novelty`,
+  `committor_posterior_samples` (see `docs/configuration.md`).
+
 ## [1.1.0] — 2026-08-16
 
 Adds two features that were previously implicit or absent, and one new analysis
