@@ -1,8 +1,8 @@
-"""SBAM Phase 1 head-to-head: committor-guided spawning vs pure PathGennie.
+"""Head-to-head benchmark: committor-guided spawning vs pure PathGennie.
 
 Both policies integrate identical overdamped Langevin dynamics on the same
 potential with the same step budget; they differ only in how they choose where
-to launch the next segments. Two questions, per the Phase 1 plan:
+to launch the next segments. Two questions:
 
 * SPEED  -- MD steps until the first lineage-connected A->B arrival
             (stride-resolution detection for both policies).
@@ -10,7 +10,7 @@ to launch the next segments. Two questions, per the Phase 1 plan:
             (Wolfe-Quapp only: its two channels are the canonical diversity
             test; Muller-Brown has a single channel).
 
-Usage:  python benchmarks/sbam_toy/run_benchmark.py [--seeds N] [--out FILE]
+Usage:  python benchmarks/committor_toy/run_benchmark.py [--seeds N] [--out FILE]
 """
 
 from __future__ import annotations

@@ -1483,8 +1483,7 @@ class TrailsMDCore:
     def _save_committor_diagnostics(self) -> None:
         """Persist the committor spawner's per-iteration estimate.
 
-        SBAM section 36 makes diagnostics (boundary values, per-cell committor,
-        uncertainty) first-class; ``committor.npz`` in the iteration directory
+        ``committor.npz`` in the iteration directory
         holds the cell centers, committor, posterior variance, visit counts and
         search scores so a campaign's committor convergence can be inspected
         post hoc. No-op for every other spawner.

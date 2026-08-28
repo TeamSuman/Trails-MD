@@ -1,4 +1,4 @@
-"""PathGennie baseline for the SBAM toy benchmarks.
+"""PathGennie baseline for the toy committor benchmarks.
 
 Runs the *actual* PathGennie algorithm -- ``PathGennieDriver`` with its softmax
 selection, tau1 swarm / tau2 commit and target-mode progress metric, imported

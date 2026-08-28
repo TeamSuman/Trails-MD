@@ -1,5 +1,5 @@
-"""Committor diagnostics (SBAM section 36): held-out Bellman residual and
-calibration against direct rollouts.
+"""Committor diagnostics: held-out Bellman residual and calibration against
+direct rollouts.
 
 The tabular solve is exact *in-sample* by construction, so its in-sample
 residual says nothing; both diagnostics here consume data the fit never saw.

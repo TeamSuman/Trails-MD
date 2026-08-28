@@ -1,8 +1,8 @@
-"""Tests for the tabular (Phase 0) committor estimator and spawner.
+"""Tests for the tabular committor estimator and the committor spawner.
 
-Validation strategy per SBAM section 40: the tabular committor on a discretized
-space must reproduce analytically known committors before any adaptive machinery
-is trusted. The symmetric random walk is the canonical exact case: absorbing at
+Validation strategy: the tabular committor on a discretized space must
+reproduce analytically known committors before any adaptive machinery is
+trusted. The symmetric random walk is the canonical exact case: absorbing at
 0 and N, the committor is q(i) = i/N for every interior lattice site.
 """
 
@@ -63,8 +63,8 @@ class TestTabularCommittorRandomWalk:
 class TestMidBurstAbsorption:
     def test_transition_absorbs_at_target_entered_mid_burst(self):
         """A burst that enters B and leaves again before the lag horizon must
-        count as absorbed at B, not as an interior transition to its endpoint
-        (SBAM section 6: inspecting only the endpoint is not sufficient)."""
+        count as absorbed at B, not as an interior transition to its endpoint:
+        inspecting only the window endpoint under-counts basin entries."""
         from trails_md.msm.committor import TabularCommittor
 
         # From site 10 the walk touches site 20 (target) at t+1, then returns.
@@ -346,7 +346,8 @@ def _wiggle_traj(center, amplitude, n, rng, dim=1):
 class TestEscapeFraction:
     def test_dwelling_cell_low_escape_mobile_cell_high(self):
         """escape_fraction[i] = probability a lag-step leaves cell i -- the
-        direct confinement statistic (mobility conflates drift variance)."""
+        direct confinement statistic, immune to drift variation across a
+        cell."""
         from trails_md.msm.committor import TabularCommittor
 
         rng = np.random.default_rng(0)
@@ -369,9 +370,9 @@ class TestEscapeFraction:
 
 
 class TestPeriodicCVs:
-    """Dihedral-like CVs: cell assignment, transition counting, and moments
-    must respect periodicity. Without it, two frames either side of the +-pi
-    cut are treated as maximally distant -- basins split, spurious teleports."""
+    """Dihedral-like CVs: cell assignment and transition counting must
+    respect periodicity. Without it, two frames either side of the +-pi cut
+    are treated as maximally distant -- basins split, spurious teleports."""
 
     RING = np.linspace(-np.pi, np.pi, 20, endpoint=False).reshape(-1, 1)
 
@@ -438,7 +439,7 @@ class TestPeriodicCVs:
 class TestFirstExitCounting:
     """counting="first_exit": each frame contributes one transition to the
     first DIFFERENT cell (or boundary) its trajectory subsequently enters --
-    the embedded-jump-chain estimator of the parallel design. Lag-free."""
+    the embedded-jump-chain estimator. Lag-free."""
 
     def test_random_walk_committor_is_linear(self):
         from trails_md.msm.committor import TabularCommittor

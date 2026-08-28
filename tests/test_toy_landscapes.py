@@ -1,5 +1,5 @@
 """Tests for the toy 2-D landscapes, Langevin propagator, and exact reference
-committor used to validate the tabular committor estimator (SBAM Phase 1).
+committor used to validate the tabular committor estimator.
 """
 
 from __future__ import annotations
@@ -270,17 +270,17 @@ class TestCommittorCampaign:
         assert result.first_hit.total_steps <= result.total_steps
 
 
-class TestPhase1ValidationGates:
-    """SBAM Phase 1 acceptance gates: the tabular committor fitted from a real
-    adaptive campaign's data must match the grid-exact committor on the
-    well-sampled cells (>= 20 transitions): median |dq| < 0.05 and 90th
-    percentile < 0.1. The per-cell MAX is deliberately NOT gated: one or two
-    cells always straddle the steep committor front, where the cell-constant
-    approximation carries an irreducible O(cell * |grad q|) bias (SBAM
-    section 40.4) whose size depends on tessellation luck -- observed max is
-    ~0.08-0.14 across policy variants while median/p90 stay at 0.01-0.05.
-    Front refinement (Phase 2) is the cure, not more counts (the worst cell
-    here has >100 counts and posterior std ~0.03). A regression in the
+class TestAccuracyGates:
+    """Acceptance gates: the tabular committor fitted from a real adaptive
+    campaign's data must match the grid-exact committor on the well-sampled
+    cells (>= 20 transitions): median |dq| < 0.05 and 90th percentile < 0.1.
+    The per-cell MAX is deliberately NOT gated: one or two cells always
+    straddle the steep committor front, where the cell-constant approximation
+    carries an irreducible O(cell * |grad q|) bias whose size depends on
+    tessellation luck -- observed max is ~0.08-0.14 across runs while
+    median/p90 stay at 0.01-0.05, and the worst cell has >100 counts with
+    posterior std ~0.03, so more counts are not the cure (the opt-in
+    isocommittor refinement, refine_rounds, is). A regression in the
     estimator, spawner, or dynamics shows up as a gate failure."""
 
     def _gate(self, potential, source, target, campaign_kwargs, ref_bounds, kT):
@@ -430,14 +430,9 @@ DEADEND_TARGET = [[1.45, 2.5], [-0.5, 0.5]]
 
 class TestEscapeFractionSignal:
     """The escape fraction must discriminate a dead-end trap from the
-    reactive path on realistic campaign dynamics.
-
-    Historical note (so the reasoning is not lost): geometry-derived spawn
-    terms (mobility trap penalty, covariance-anisotropy corridor bonus,
-    frontier bonus) were implemented, benchmarked on landscapes built to
-    favour them, found not to improve the policy, and removed -- see the
-    changelog and commit b05ded7. The escape fraction survives as the
-    validated confinement diagnostic (trap core ~0.02 vs path ~0.50)."""
+    reactive path on realistic campaign dynamics (trap core ~0.02 vs a
+    reactive-path median of ~0.50) -- the property that qualifies it as the
+    per-cell confinement diagnostic reported in committor.npz."""
 
     def test_dead_end_core_has_near_zero_escape_fraction(self):
         from trails_md.msm.committor import TabularCommittor

@@ -97,9 +97,8 @@ class EntropicCorridor:
     as ``k_wall * d^2`` with distance ``d`` outside, so inside the region the
     dynamics are pure diffusion: the A -> B "barrier" is length, not energy.
     The committor is flat/undetermined over most of the channel early in a
-    campaign, which is exactly the regime the anisotropy (corridor) spawn
-    bonus targets -- channel cells have elongated displacement covariance,
-    pocket cells isotropic covariance.
+    campaign, so the landscape stress-tests how a spawn policy explores when
+    its committor terms carry no signal.
     """
 
     LENGTH = 6.0
@@ -135,19 +134,20 @@ class EntropicCorridor:
 
 
 class DeadEndWells:
-    """Two reactive wells (A, B) with a deep, narrow dead-end well (D) off the
-    path: the trap-penalty benchmark.
+    """Two reactive wells (A, B) with a deep, narrow dead-end well (D) off
+    the path.
 
     A and B sit at (-2, 0) and (+2, 0), depth ~5 kT, connected over a ~5 kT
-    saddle near the origin. D sits at (0, -1.2): depth ~10 kT and high
-    curvature, so at kT = 1 a walker spawned inside neither escapes within a
-    segment nor moves much (low mobility) -- restarts placed there are wasted
-    budget, yet its cells stay committor-undetermined (maximum uncertainty)
-    for a long time. That is the vicious cycle the mobility trap penalty is
-    meant to break.
+    saddle near the origin. D hangs under the saddle approach: depth ~10 kT
+    and high curvature, so at kT = 1 a walker spawned inside neither escapes
+    within a segment nor learns anything -- restarts placed there are wasted
+    budget, and its cells stay committor-undetermined for a long time. The
+    landscape stress-tests how a spawn policy budgets around such a trap, and
+    is where the per-cell escape fraction (a trap core reads ~0.02 against a
+    reactive-path median of ~0.5) is validated as the confinement diagnostic.
     """
 
-    #: (depth, curvature, x0, y0) of each Gaussian well. D hangs directly
+    #: (depth, curvature, x0, y0) of each Gaussian well. D sits directly
     #: under the saddle approach: walkers crossing near (0, 0) that dip below
     #: y ~ -0.3 slide into it, so exploration genuinely risks the trap.
     WELLS = (

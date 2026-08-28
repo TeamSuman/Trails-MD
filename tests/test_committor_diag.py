@@ -1,4 +1,4 @@
-"""Tests for SBAM Phase 1 diagnostics: prior-count variance floor, held-out
+"""Tests for the committor diagnostics: prior-count variance floor, held-out
 Bellman residual, and committor calibration against direct rollouts."""
 
 from __future__ import annotations

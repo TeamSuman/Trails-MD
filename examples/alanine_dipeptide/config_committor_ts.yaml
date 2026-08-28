@@ -1,4 +1,4 @@
-# Alanine-dipeptide committor TS-recovery check (SBAM Phase 1, real MD).
+# Alanine-dipeptide committor TS-recovery check (real MD).
 #
 # Vacuum AlaD at 600 K (accelerates the alphaR <-> alphaL crossing to
 # sub-nanosecond, following the standard TS-recovery protocol). The committor

@@ -60,7 +60,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   barrier) and `DeadEndWells` (a ~10 kT dead-end well hanging under the saddle
   approach) in `trails_md/toy/potentials.py` -- each built to present exactly
   the failure mode a geometry-derived spawn term targets. Result of the paired
-  15-seed benchmarks (`benchmarks/sbam_toy/geometry_benchmark.py`):
+  15-seed benchmarks (`benchmarks/committor_toy/geometry_benchmark.py`):
   **none of the auxiliary terms earned a default**, and all three now default
   to 0 (opt-in):
   - the covariance-anisotropy corridor bonus is falsified at mechanism level
@@ -163,7 +163,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   over the two boundary outcomes, so a cell observed once cannot read as
   certain; the point estimate is unchanged, `0` restores the previous
   behaviour. Head-to-head benchmarks against the actual PathGennie driver on
-  identical dynamics live in `benchmarks/sbam_toy/`.
+  identical dynamics live in `benchmarks/committor_toy/`.
 
 - **`spawn_scheme: committor`** — committor-guided spawning (Phase 0 of the
   short-burst adaptive mapping design, tabular variant). Each iteration a tabular

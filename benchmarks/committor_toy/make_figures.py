@@ -1,4 +1,4 @@
-"""Figures for the SBAM Phase 1 validation & benchmark report.
+"""Figures for the committor validation & benchmark report.
 
 Produces (into --outdir, default this directory/figures):
   wq_landscape.png  -- Wolfe-Quapp contours, boxes, exact committor iso-lines,

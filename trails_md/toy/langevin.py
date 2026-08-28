@@ -5,8 +5,8 @@ Euler-Maruyama with the same convention as PathGennie's toy engine
 
     x_{t+1} = x_t - (grad V / gamma) dt + sqrt(2 kT dt / gamma) xi,
 
-so both the Trails-MD committor campaigns and the PathGennie baseline in the
-SBAM benchmarks integrate *identical* dynamics and differ only in policy.
+so the Trails-MD committor campaigns and the PathGennie baseline in the
+benchmarks integrate *identical* dynamics and differ only in policy.
 """
 
 from __future__ import annotations

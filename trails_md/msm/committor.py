@@ -1,21 +1,24 @@
-"""Tabular committor estimation from short-burst trajectory data (SBAM Phase 0).
+"""Tabular committor estimation from short-trajectory data.
 
-Implements the tabular variant of the short-burst committor estimator (SBAM
-section 40): committor values are stored on a discretization of the CV space
-rather than in a parameterized model. Each stored trajectory contributes
-transition counts from the cell containing a frame to the cell containing the
-frame one lag later, **absorbed at the source/target boxes if either is entered
-in between** (SBAM section 6: inspecting only the endpoint under-counts basin
-entries). The committor then solves the discrete boundary-value problem
+The forward committor q(x) = P_x(tau_B < tau_A) -- the probability that
+unbiased dynamics started at x reaches the target basin B before the source
+basin A (E & Vanden-Eijnden, J. Stat. Phys. 123, 503, 2006) -- is estimated on
+a discretization of the CV space rather than in a parameterized model. Each
+stored trajectory contributes transition counts from the cell containing a
+frame to the cell containing the frame one lag later, **absorbed at the
+source/target boxes if either is entered in between** (inspecting only the
+window endpoint would under-count basin entries: a trajectory can enter and
+leave a basin within one lag). The committor then solves the discrete
+boundary-value problem
 
     q_i = sum_j P_ij q_j        (interior cells)
     q   = 0 on the source box, 1 on the target box
 
-by a direct linear solve -- no temporal-difference iteration, no learning rate,
-no target network. Because each transition-matrix row is estimated
-conditionally on its start cell, adaptive placement of new trajectories changes
-only the per-row sample counts, never a row's expectation, so adaptive
-launching is exactly unbiased here (SBAM section 40.3).
+by a direct sparse linear solve -- no temporal-difference iteration, no
+learning rate. Because each transition-matrix row is estimated conditionally
+on its start cell, adaptive placement of new trajectories changes only the
+per-row sample counts, never a row's expectation, so adaptively collected
+data yields an unbiased estimate.
 
 Per-cell uncertainty comes from re-solving under Dirichlet posterior samples of
 each count row, mirroring the Bayesian MSM estimator in this package.
@@ -70,8 +73,8 @@ class CommittorResult:
     #: Per-cell probability that a counted transition LEAVES the cell
     #: (1 - C_ii / sum_j C_ij; NaN where the row has no counts). The direct
     #: confinement statistic: a dead-end well's core reads ~0 while free
-    #: regions read ~0.5+ (displacement mobility conflates drift variance
-    #: across a cell and separates far more weakly).
+    #: regions read ~0.5+ -- unlike displacement statistics, it is not
+    #: inflated by drift variation across a cell.
     escape_fraction: np.ndarray = field(default=None)
 
     @property
@@ -88,8 +91,7 @@ class TabularCommittor:
     n_cells:
         Number of k-means cells when ``cluster_centers`` is not given.
     lag:
-        Lag in frames for the stopped transition counts (``counting="lag"``)
-        and for the local-moments displacements.
+        Lag in frames for the stopped transition counts (``counting="lag"``).
     counting:
         ``"lag"`` (default): stopped fixed-lag transitions with mid-burst
         absorption. ``"first_exit"``: each non-boundary frame contributes one

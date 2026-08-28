@@ -1,7 +1,6 @@
-"""Committor-guided spawner (SBAM Phase 0, tabular variant).
+"""Committor-guided spawner.
 
-Selects restart frames by scoring discretized cells of the CV space with the
-search policy of SBAM section 40.2:
+Selects restart frames by scoring discretized cells of the CV space with
 
     S_i = w_t * 4 q_i (1 - q_i)  +  w_u * std(q_i)  +  w_n / visits_i
 
@@ -78,7 +77,7 @@ class CommittorSpawner(Spawner):
         self.posterior_samples = int(committor_posterior_samples)
         # Posterior-only pseudocount on the two boundary outcomes: without it a
         # cell observed once reads as certain and never attracts uncertainty
-        # budget again (SBAM Phase 1 variance floor).
+        # budget again.
         self.prior_counts = float(committor_prior_counts)
         # Isocommittor refinement (opt-in): split transition-band cells the
         # counts can fund and re-solve. Off by default: this spawner already

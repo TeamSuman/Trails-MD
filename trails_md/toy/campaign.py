@@ -3,7 +3,7 @@
 Drives the production :class:`~trails_md.spawners.committor.CommittorSpawner`
 with overdamped Langevin walkers -- the same adaptive loop as
 ``TrailsMDCore.run_iteration`` (segments -> pooled candidate frames -> spawner
--> next starts) without MD engines or file I/O, so the SBAM Phase 1 validation
+-> next starts) without MD engines or file I/O, so the accuracy validation
 and the PathGennie head-to-head benchmarks exercise the real spawning policy.
 
 Every spawned segment records the global index of the frame it was launched

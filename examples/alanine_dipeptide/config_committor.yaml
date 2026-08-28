@@ -1,4 +1,4 @@
-# Alanine-dipeptide committor-spawner example (SBAM Phase 0, tabular variant).
+# Alanine-dipeptide committor-spawner example.
 #
 # Same self-contained, CPU-only OpenMM system as config.yaml, but walkers are
 # spawned by the committor-guided scheme: a tabular committor between two

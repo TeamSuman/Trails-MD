@@ -92,7 +92,7 @@ class SpawningConfig(BaseModel):
     voronoi_grid_size: int = 250
     lof_neighbors: int = 20
     we_target_per_bin: int = 4  # weighted-ensemble walkers per occupied bin
-    # Committor-guided spawner (spawn_scheme: committor, SBAM Phase 0). The
+    # Committor-guided spawner (spawn_scheme: committor). The
     # source (A) and target (B) basins are CV-space boxes [[lo, hi], ...] with
     # one pair per sampling dimension (the recycle_target format). Each
     # iteration a tabular committor between them is re-estimated from the
