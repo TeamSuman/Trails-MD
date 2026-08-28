@@ -4,6 +4,58 @@ All notable changes to Trails-MD are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`spawn_scheme: committor` — committor-guided adaptive spawning.** Each
+  iteration a tabular estimate of the forward committor `q(x) = P_x(tau_B <
+  tau_A)` between two configured CV-space basins is re-computed from the
+  campaign's own walker segments, and restart frames are drawn from cells
+  scored by `w_t*4q(1-q) + w_u*std(q) + w_n/visits` (transition-region
+  proximity, posterior uncertainty, novelty).
+
+  The estimator (`trails_md/msm/committor.py`, `TabularCommittor`) assigns
+  frames to k-means cells (periodic sin/cos embedding for dihedral CVs, one
+  period per dimension via `committor_periodic`), counts stopped-lag
+  transitions with mid-window absorption at either basin (a trajectory that
+  enters and leaves a basin within one lag still counts as absorbed;
+  vectorized to one O(T) pass per segment; a lag-free `first_exit` counting
+  mode is available but non-default — cell-boundary recrossings bias the jump
+  chain), and solves the discrete boundary-value problem `(I - K) q = p`
+  directly on the cells from which a basin is reachable in the count graph;
+  unreachable or uncounted cells are reported NaN rather than given a number.
+  Because every transition-matrix row is estimated conditionally on its start
+  cell, adaptive walker placement cannot bias the estimate. Per-cell
+  uncertainty comes from Dirichlet-posterior re-solves with a boundary
+  pseudocount (`committor_prior_counts`) so a single observation never reads
+  as certainty; a per-cell escape fraction is reported as a confinement
+  diagnostic; opt-in isocommittor refinement (`committor_refine_rounds`)
+  splits well-funded transition-band cells and re-solves, curing the
+  cell-constant bias of coarse discretizations.
+
+  The spawner receives per-walker CV segments from the core loop (counts
+  never span a respawn), caches k-means centers until the pooled data has
+  doubled (O(log N) clusterings per campaign), never respawns inside a basin,
+  and self-gates: before the target has ever been reached the transition term
+  vanishes and spawning is pure exploration. Per-iteration diagnostics land
+  in `iter_N/committor.npz`; `trails_md/analysis/committor_diag.py` adds a
+  held-out Bellman residual and calibration against direct rollouts.
+
+  Settings: `committor_source`/`committor_target` (required basin boxes, one
+  `[lo, hi]` per CV dimension), `committor_cells`, `committor_lag`,
+  `committor_counting`, `committor_periodic`, `committor_posterior_samples`,
+  `committor_prior_counts`, `committor_refine_rounds`, and the three score
+  weights — see `docs/configuration.md`. Two CPU-only alanine-dipeptide
+  examples included, one of which recovers the known Ramachandran transition
+  state (q = 0.60 at phi ~ 0) from 960 ps of vacuum MD at 600 K.
+
+  Validated in this PR against analytically solvable cases: the symmetric
+  random walk (q(i) = i/N), an exact-committor Metropolis double-well for
+  refinement, and a ring random walk whose walkers cross the periodic cut.
+  Landscape-level validation against grid-exact 2-D references arrives with
+  the companion benchmarks PR.
+
 ## [1.1.0] — 2026-08-16
 
 Adds two features that were previously implicit or absent, and one new analysis

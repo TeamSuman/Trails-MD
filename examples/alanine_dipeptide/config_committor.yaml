@@ -1,0 +1,53 @@
+# Alanine-dipeptide committor-spawner example.
+#
+# Same self-contained, CPU-only OpenMM system as config.yaml, but walkers are
+# spawned by the committor-guided scheme: a tabular committor between two
+# phi/psi basins is re-estimated every iteration and restarts favour
+# transition-region, uncertain, and novel cells. The basins below are the two
+# states the README's path-reconstruction example connects: the beta/C7eq-region
+# start (phi ~ -1.4, psi ~ 2.6) and the alpha-region end (phi ~ -1.4, psi ~ -0.7).
+#
+# Validate:  trails-md --config examples/alanine_dipeptide/config_committor.yaml --check
+# Run:       trails-md --config examples/alanine_dipeptide/config_committor.yaml --iterations 10
+#
+# Per-iteration committor diagnostics land in iter_N/committor.npz
+# (cell centers, q, posterior variance, visit counts, search scores).
+
+system:
+  conf_file: structure.pdb
+  top_file: structure.pdb
+  topology: amber
+  system_file: system.py            # builds the OpenMM System + integrator
+  project_file: project_phi_psi.py  # defines extract_cvs (phi, psi)
+  trajectory_topology_file: structure.pdb
+  feature_selection: "protein and not (type H)"
+
+engine:
+  md_engine: openmm
+  platform_name: CPU                # laptop-friendly; no GPU required
+  temperature: 300.0
+  dt: 0.002
+  npt: false
+
+spawning:
+  spawn_scheme: committor
+  spawn_type: probabilistic         # sample cells by score (hard = top cells)
+  walker: 4
+  step: 1000                        # 2 ps per walker
+  stride: 100
+  max_workers: 2
+  committor_source: [[-2.1, -0.7], [2.0, 3.141592653589793]]   # basin A (q=0)
+  committor_target: [[-2.1, -0.7], [-1.4, 0.0]]                # basin B (q=1)
+  committor_cells: 60               # coarse: the hello-world yields few frames
+  committor_lag: 1
+  committor_posterior_samples: 20
+
+space_mode: fixed
+n_bins: [18, 18]
+min_values: [-3.141592653589793, -3.141592653589793]
+max_values: [3.141592653589793, 3.141592653589793]
+
+outdir: runs/alanine_dipeptide_committor
+random_seed: 42
+checkpoint_freq: 1
+save_features: false

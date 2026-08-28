@@ -92,6 +92,37 @@ class SpawningConfig(BaseModel):
     voronoi_grid_size: int = 250
     lof_neighbors: int = 20
     we_target_per_bin: int = 4  # weighted-ensemble walkers per occupied bin
+    # Committor-guided spawner (spawn_scheme: committor). The
+    # source (A) and target (B) basins are CV-space boxes [[lo, hi], ...] with
+    # one pair per sampling dimension (the recycle_target format). Each
+    # iteration a tabular committor between them is re-estimated from the
+    # per-walker CV trajectories, and restart frames are drawn from cells
+    # scored by transition-region proximity 4q(1-q), committor posterior
+    # uncertainty, and novelty (inverse visit count).
+    committor_source: list[list[float]] | None = None
+    committor_target: list[list[float]] | None = None
+    committor_cells: int = 100  # k-means cells for the tabular discretization
+    committor_lag: int = 1  # transition-count lag, in saved frames
+    committor_w_transition: float = 1.0  # weight of the 4q(1-q) term
+    committor_w_uncertainty: float = 1.0  # weight of the posterior-std term
+    committor_w_novelty: float = 1.0  # weight of the 1/visits term
+    committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
+    committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
+    # Isocommittor refinement passes per fit (opt-in): cells with q in
+    # [0.2, 0.8] and enough counts to fund two children are split and the
+    # committor re-solved (total cells capped at 4x committor_cells). Fixes
+    # the front-straddling bias of COARSE or fixed discretizations (halves
+    # the error in the exact-solve test); default off because the committor
+    # policy already oversamples the front, so k-means concentrates cells
+    # there unaided and the measured in-loop gain is marginal.
+    committor_refine_rounds: int = 0
+    # One entry per CV dimension: the period (e.g. 6.283185307179586 for a
+    # radian dihedral) or null. Clustering/assignment then wrap across the
+    # branch cut and moment displacements use minimum-image differences.
+    committor_periodic: list[float | None] | None = None
+    # "lag" (default): fixed-lag stopped transitions. "first_exit": one count
+    # per frame to the first different cell / boundary entered (lag-free).
+    committor_counting: str = "lag"
     # Kinetics mode. When True, respawned walkers CONTINUE from their parent's
     # endpoint velocities instead of redrawing Maxwell-Boltzmann. This turns
     # weighted ensemble into an unbiased resampling of unperturbed dynamics, so a
@@ -503,6 +534,59 @@ class TrailsMDConfig(BaseModel):
                     f"inflating the flux and biasing the MFPT fast. Give one "
                     f"[low, high] box per dimension."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _committor_requirements(self):
+        """The committor spawner needs both boundary basins, each bounded in
+        every sampling dimension. An unbounded or partially specified box would
+        silently absorb frames from unrelated basins that happen to share the
+        specified coordinates -- the same failure mode recycle_target guards
+        against -- so malformed boxes are hard errors, not warnings."""
+        if self.spawning.spawn_scheme != "committor":
+            return self
+        if self.spawning.committor_source is None:
+            raise ValueError(
+                "spawn_scheme: committor requires spawning.committor_source -- "
+                "the CV-space box [[low, high], ...] of the source basin A."
+            )
+        if self.spawning.committor_target is None:
+            raise ValueError(
+                "spawn_scheme: committor requires spawning.committor_target -- "
+                "the CV-space box [[low, high], ...] of the target basin B."
+            )
+        n_dim = len(self.n_bins)
+        for name, boxes in (
+            ("committor_source", self.spawning.committor_source),
+            ("committor_target", self.spawning.committor_target),
+        ):
+            if len(boxes) != n_dim:
+                raise ValueError(
+                    f"spawning.{name} has {len(boxes)} dimension(s) but the "
+                    f"sampling space has {n_dim} (n_bins={self.n_bins}). The box "
+                    f"must be bounded in EVERY dimension; give one [low, high] "
+                    f"pair per dimension."
+                )
+            for i, box in enumerate(boxes):
+                if len(box) != 2 or box[0] >= box[1]:
+                    raise ValueError(
+                        f"spawning.{name}[{i}] must be [low, high] with "
+                        f"low < high; got {box}."
+                    )
+        if self.spawning.committor_counting not in ("lag", "first_exit"):
+            raise ValueError(
+                "spawning.committor_counting must be 'lag' or 'first_exit'; "
+                f"got {self.spawning.committor_counting!r}."
+            )
+        if self.spawning.committor_periodic is not None and len(
+            self.spawning.committor_periodic
+        ) != len(self.n_bins):
+            raise ValueError(
+                f"spawning.committor_periodic has "
+                f"{len(self.spawning.committor_periodic)} entries but the "
+                f"sampling space has {len(self.n_bins)} dimension(s); give one "
+                f"period (or null) per dimension."
+            )
         return self
 
     @model_validator(mode="after")
