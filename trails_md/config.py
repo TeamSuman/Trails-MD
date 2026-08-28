@@ -107,6 +107,7 @@ class SpawningConfig(BaseModel):
     committor_w_uncertainty: float = 1.0  # weight of the posterior-std term
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
     committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
+    committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
     # Kinetics mode. When True, respawned walkers CONTINUE from their parent's
     # endpoint velocities instead of redrawing Maxwell-Boltzmann. This turns
     # weighted ensemble into an unbiased resampling of unperturbed dynamics, so a

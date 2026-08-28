@@ -86,6 +86,11 @@ class TabularCommittor:
     posterior_samples:
         Dirichlet posterior re-solves used for the per-cell variance
         (0 disables the variance estimate).
+    prior_counts:
+        Pseudocount added to BOTH boundary outcomes (source and target) of every
+        row during posterior sampling only. Without it a row observed going one
+        way exactly once has zero posterior variance -- one observation reads as
+        certainty. The point estimate is never touched.
     cluster_centers:
         Optional fixed cell centers ``(n_cells, d)``; frames are assigned to
         the nearest center. When omitted, centers come from k-means over the
@@ -97,14 +102,18 @@ class TabularCommittor:
         n_cells: int = 100,
         lag: int = 1,
         posterior_samples: int = 20,
+        prior_counts: float = 0.0,
         cluster_centers: np.ndarray | None = None,
         seed: int | None = None,
     ) -> None:
         if lag < 1:
             raise ValueError(f"lag must be >= 1; got {lag}")
+        if prior_counts < 0:
+            raise ValueError(f"prior_counts must be >= 0; got {prior_counts}")
         self.n_cells = int(n_cells)
         self.lag = int(lag)
         self.posterior_samples = int(posterior_samples)
+        self.prior_counts = float(prior_counts)
         self.seed = seed
         self.rng = np.random.default_rng(seed)
         self.centers = (
@@ -158,8 +167,36 @@ class TabularCommittor:
         if self.centers is None:
             self.centers = self._fit_centers(pooled)
             self._tree = None
-        n = len(self.centers)
 
+        counts, visits = self.count_transitions(trajs, source, target)
+
+        q, q_var, solved = self._solve_with_uncertainty(counts)
+        return CommittorResult(
+            centers=self.centers,
+            q=q,
+            q_var=q_var,
+            visits=visits,
+            n_transitions=int(counts.sum()),
+            solved=solved,
+        )
+
+    def count_transitions(
+        self,
+        trajs: list[np.ndarray],
+        source: np.ndarray,
+        target: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Stopped transition counts and per-cell visit counts.
+
+        ``counts`` has shape ``(n_cells, n_cells + 2)``; column ``n_cells`` is
+        absorption at the source box, ``n_cells + 1`` at the target box. Also
+        usable on held-out trajectories for the Bellman-residual diagnostic.
+        """
+        trajs = [
+            t.reshape(-1, 1) if t.ndim == 1 else t
+            for t in (np.asarray(t, dtype=float) for t in trajs)
+        ]
+        n = len(self.centers)
         counts = np.zeros((n, n + 2), dtype=float)  # columns n: source, n+1: target
         visits = np.zeros(n, dtype=float)
         col_source, col_target = n, n + 1
@@ -186,16 +223,7 @@ class TabularCommittor:
                         continue  # truncated window with no boundary hit: no sample
                     stop = cells[t + self.lag]
                 counts[cells[t], stop] += 1.0
-
-        q, q_var, solved = self._solve_with_uncertainty(counts)
-        return CommittorResult(
-            centers=self.centers,
-            q=q,
-            q_var=q_var,
-            visits=visits,
-            n_transitions=int(counts.sum()),
-            solved=solved,
-        )
+        return counts, visits
 
     # ------------------------------------------------------------------ solve
     @staticmethod
@@ -243,14 +271,20 @@ class TabularCommittor:
         q_var = np.full(n, np.nan)
         if self.posterior_samples > 0 and solvable.any():
             samples = []
+            boundary_cols = np.array([n, n + 1])
             for _ in range(self.posterior_samples):
                 perturbed = np.zeros_like(counts)
                 for i in np.flatnonzero(solvable):
                     support = np.flatnonzero(counts[i])
-                    row_total = counts[i, support].sum()
-                    perturbed[i, support] = (
-                        self.rng.dirichlet(counts[i, support]) * row_total
-                    )
+                    alpha = counts[i, support].astype(float)
+                    if self.prior_counts > 0:
+                        # Spread prior mass over both boundary outcomes so a
+                        # single-outcome row cannot sample as certainty.
+                        support = np.union1d(support, boundary_cols)
+                        alpha = counts[i, support] + np.where(
+                            np.isin(support, boundary_cols), self.prior_counts, 0.0
+                        )
+                    perturbed[i, support] = self.rng.dirichlet(alpha)
                 samples.append(self._solve(perturbed, solvable))
             q_var[solvable] = np.var(np.asarray(samples), axis=0)[solvable]
         return q, q_var, solvable

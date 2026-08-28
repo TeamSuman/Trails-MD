@@ -77,6 +77,7 @@ spawning:
   # committor_w_uncertainty: 1.0  # weight of the posterior-std term
   # committor_w_novelty: 1.0      # weight of the 1/visits term
   # committor_posterior_samples: 20  # Dirichlet re-solves for the uncertainty
+  # committor_prior_counts: 0.5     # posterior-only boundary pseudocount (variance floor)
   # ---- Kinetics mode (rate / MFPT): spawn_scheme: we + md_engine: openmm --------
   # inherit_velocities: true                   # continue parent velocities (required for a rate)
   # recycle_target: [[-2.5, -1.0], [2.0, 3.0]] # source->sink sink box, one [lo, hi] per CV dim

@@ -8,6 +8,24 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
+- **SBAM Phase 1: toy-landscape validation of the tabular committor.** New
+  test/benchmark package `trails_md/toy/` -- Muller-Brown and Wolfe-Quapp
+  potentials with analytic gradients (parameters follow PathGennie's MIT-licensed
+  versions), a shared overdamped-Langevin propagator (serial and batched), a
+  grid-exact reference committor (detailed-balance chain discretization, sparse
+  direct solve), and an in-memory committor-guided adaptive campaign with full
+  frame lineage (`run_committor_campaign` / `lineage_path`). Acceptance gates in
+  `tests/test_toy_landscapes.py` hold the campaign-fitted tabular committor to
+  within +-0.1 of the grid-exact committor on every well-sampled cell of both
+  landscapes (measured: median |dq| ~ 0.01, max ~ 0.08). New diagnostics module
+  `trails_md/analysis/committor_diag.py`: held-out Bellman residual and
+  calibration against direct rollouts (SBAM section 36). New estimator/spawner
+  setting `committor_prior_counts` (default `0.5`): a posterior-only pseudocount
+  over the two boundary outcomes, so a cell observed once cannot read as
+  certain; the point estimate is unchanged, `0` restores the previous
+  behaviour. Head-to-head benchmarks against the actual PathGennie driver on
+  identical dynamics live in `benchmarks/sbam_toy/`.
+
 - **`spawn_scheme: committor`** — committor-guided spawning (Phase 0 of the
   short-burst adaptive mapping design, tabular variant). Each iteration a tabular
   committor between two configured CV-space basins (`spawning.committor_source`,

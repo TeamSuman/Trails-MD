@@ -200,6 +200,22 @@ class TestCommittorSpawner:
         )
         assert isinstance(spawner, CommittorSpawner)
 
+    def test_prior_counts_reaches_the_estimator(self):
+        """committor_prior_counts must thread through to TabularCommittor: a
+        single-outcome row then has nonzero posterior variance in last_result."""
+        traj = np.asarray([10.0, 0.0]).reshape(-1, 1)
+        points = traj.copy()
+
+        spawner = _spawner(committor_prior_counts=0.5, committor_posterior_samples=40)
+        spawner.cv_trajectories = [traj]
+        spawner.sample(points, top_n=2, history=None)
+        assert spawner.last_result.q_var[spawner.last_result.q == 0.0].max() > 0.01
+
+        spawner = _spawner(committor_prior_counts=0.0, committor_posterior_samples=40)
+        spawner.cv_trajectories = [traj]
+        spawner.sample(points, top_n=2, history=None)
+        assert np.nanmax(spawner.last_result.q_var) == 0.0
+
     def test_registration_happens_via_package_import(self, monkeypatch):
         """core.py only imports the spawners package; the committor spawner must
         register itself from the package __init__, not require an explicit

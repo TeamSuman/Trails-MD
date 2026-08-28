@@ -55,6 +55,7 @@ at startup. Below, only non-obvious defaults are noted — see
 | `committor_lag` | `1` | Transition-count lag in saved frames; a burst entering A or B within the lag is absorbed there. |
 | `committor_w_transition` / `committor_w_uncertainty` / `committor_w_novelty` | `1.0` each | Weights of the per-cell search score `w_t*4q(1-q) + w_u*std(q) + w_n/visits`. |
 | `committor_posterior_samples` | `20` | Dirichlet posterior re-solves behind the per-cell committor uncertainty (`0` disables). |
+| `committor_prior_counts` | `0.5` | Posterior-only pseudocount spread over both boundary outcomes, so a cell observed once does not read as certain (variance floor). The point estimate is untouched; `0` restores raw-count posteriors. |
 | `target` | — | CV-space target `[x, y, …]` when `search_mode: target`. |
 | `recent_density_window` | `5` | Bins sampled in the last N iterations are down-weighted (`density`). |
 | `lof_neighbors` | `20` | Neighbours for the LOF spawner. |

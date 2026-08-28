@@ -49,6 +49,7 @@ class CommittorSpawner(Spawner):
         committor_w_uncertainty: float = 1.0,
         committor_w_novelty: float = 1.0,
         committor_posterior_samples: int = 20,
+        committor_prior_counts: float = 0.5,
         probabilistic: bool = True,
         history_window: int | None = None,
         **kwargs: Any,
@@ -72,6 +73,10 @@ class CommittorSpawner(Spawner):
         self.w_uncertainty = float(committor_w_uncertainty)
         self.w_novelty = float(committor_w_novelty)
         self.posterior_samples = int(committor_posterior_samples)
+        # Posterior-only pseudocount on the two boundary outcomes: without it a
+        # cell observed once reads as certain and never attracts uncertainty
+        # budget again (SBAM Phase 1 variance floor).
+        self.prior_counts = float(committor_prior_counts)
         self.probabilistic = bool(probabilistic)
         self.history_window = history_window
         # Per-walker CV trajectories for transition counting; set by the core
@@ -96,6 +101,7 @@ class CommittorSpawner(Spawner):
             n_cells=self.n_cells,
             lag=self.lag,
             posterior_samples=self.posterior_samples,
+            prior_counts=self.prior_counts,
             seed=self.seed,
         )
         result = estimator.fit(self.cv_trajectories, self.source, self.target)
