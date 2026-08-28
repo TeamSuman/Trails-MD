@@ -186,9 +186,15 @@ class TabularCommittor:
             points = points.reshape(-1, 1)
         if self.periodic is None:
             return points
+        if len(self.periodic) != points.shape[1]:
+            raise ValueError(
+                f"periodic has {len(self.periodic)} entries but the CV space "
+                f"has {points.shape[1]} dimension(s); give one period (or "
+                f"None) per dimension."
+            )
         columns = []
         for d in range(points.shape[1]):
-            p = self.periodic[d] if d < len(self.periodic) else None
+            p = self.periodic[d]
             if p:
                 angle = 2.0 * np.pi * points[:, d] / p
                 scale = p / (2.0 * np.pi)
@@ -204,7 +210,7 @@ class TabularCommittor:
         centers = np.empty((len(embedded), dim))
         col = 0
         for d in range(dim):
-            p = self.periodic[d] if d < len(self.periodic) else None
+            p = self.periodic[d]
             if p:
                 centers[:, d] = (
                     np.arctan2(embedded[:, col + 1], embedded[:, col]) * p / (2.0 * np.pi)

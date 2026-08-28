@@ -23,8 +23,8 @@ def main(path: str) -> None:
         budget = r["config"][name]["budget"]
         c = [v if v is not None else budget for v in data["committor"]]
         p = [v if v is not None else budget for v in data["pathgennie"]]
-        wins = sum(ci < pi for ci, pi in zip(c, p))
-        ties = sum(ci == pi for ci, pi in zip(c, p))
+        wins = sum(ci < pi for ci, pi in zip(c, p, strict=False))
+        ties = sum(ci == pi for ci, pi in zip(c, p, strict=False))
         n = len(c) - ties
         cen_c = sum(v is None for v in data["committor"])
         cen_p = sum(v is None for v in data["pathgennie"])

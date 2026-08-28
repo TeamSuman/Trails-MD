@@ -388,6 +388,19 @@ class TestPeriodicCVs:
         raw = TabularCommittor(cluster_centers=self.RING, posterior_samples=0)
         assert raw.assign(near_cut)[0] == 19  # unwrapped: stuck on the + side
 
+    def test_periodic_length_mismatch_is_rejected(self):
+        """One period entry per CV dimension, enforced at fit time -- a short
+        list must not silently leave the remaining dimensions unwrapped."""
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = [np.zeros((5, 2))]
+        tc = TabularCommittor(
+            n_cells=4, periodic=[2 * np.pi], posterior_samples=0
+        )
+        with pytest.raises(ValueError, match="periodic"):
+            tc.fit(trajs, source=[[5.0, 6.0], [5.0, 6.0]],
+                   target=[[-6.0, -5.0], [-6.0, -5.0]])
+
     def test_ring_committor_with_cut_crossing_walkers(self):
         """Ring random walk, A at angle -pi/2, B at +pi/2. Both arcs carry
         flux; the back arc passes through the +-pi cut. The committor at the

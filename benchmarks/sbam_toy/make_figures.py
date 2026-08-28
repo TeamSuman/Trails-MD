@@ -31,7 +31,6 @@ from scipy.interpolate import RegularGridInterpolator
 
 from trails_md.msm.committor import TabularCommittor
 from trails_md.toy.campaign import lineage_path, run_committor_campaign
-from trails_md.toy.potentials import MullerBrown, WolfeQuapp
 from trails_md.toy.reference import grid_committor
 
 C_COMMITTOR = "#2e6e9e"
@@ -100,7 +99,7 @@ def landscape_figure(name, potential, source, target, ref_bounds, kT, campaign_k
 
 def validation_figure(campaigns, out):
     fig, axes = plt.subplots(1, 2, figsize=(9.2, 4.4), dpi=150)
-    for ax, (name, (res, ref_bounds, kT, source, target)) in zip(axes, campaigns.items()):
+    for ax, (name, (res, ref_bounds, kT, source, target)) in zip(axes, campaigns.items(), strict=False):
         qref, (xs, ys) = grid_committor(
             SYSTEMS[name]["potential"], bounds=ref_bounds, n_grid=141, kT=kT,
             source=source, target=target)
@@ -127,7 +126,7 @@ def validation_figure(campaigns, out):
 
 def speed_figure(results, out):
     fig, axes = plt.subplots(1, 2, figsize=(9.2, 4.2), dpi=150)
-    for ax, name in zip(axes, results["speed"]):
+    for ax, name in zip(axes, results["speed"], strict=False):
         data = results["speed"][name]
         budget = results["config"][name]["budget"]
         for i, (policy, color) in enumerate(
@@ -137,7 +136,7 @@ def speed_figure(results, out):
             censored = [v is None for v in data[policy]]
             x = np.full(len(vals), i) + np.random.default_rng(0).uniform(-0.13, 0.13, len(vals))
             ax.semilogy(x, vals, "o", ms=6, alpha=0.7, color=color)
-            for xi, v, c in zip(x, vals, censored):
+            for xi, v, c in zip(x, vals, censored, strict=False):
                 if c:
                     ax.annotate("^", (xi, v), ha="center", fontsize=8, color=color)
             med = np.median(vals)
