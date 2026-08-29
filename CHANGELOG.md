@@ -56,6 +56,33 @@ All notable changes to Trails-MD are documented here. The format is based on
   Landscape-level validation against grid-exact 2-D references arrives with
   the companion benchmarks PR.
 
+- **Committor validation landscapes and PathGennie benchmarks.** New package
+  `trails_md/toy/`: four 2-D potentials with analytic gradients
+  (Muller-Brown; Wolfe-Quapp with its two competing saddle channels;
+  an entropic corridor; a dead-end-well landscape), a shared overdamped
+  Langevin propagator (serial and vectorized batch), a grid-exact reference
+  committor (detailed-balance chain discretization, sparse direct solve,
+  overflow-safe on steep walls), and an in-memory campaign harness that
+  drives the production committor spawner with full frame lineage
+  (`lineage_path` reconstructs a connected A->B pathway from any arrival).
+
+  Accuracy gates in CI (`tests/test_toy_landscapes.py::TestAccuracyGates`):
+  the tabular committor fitted from a campaign's own adaptively collected
+  segments must match the grid-exact committor on every well-sampled cell --
+  median |dq| < 0.05 and 90th percentile < 0.1 on both Muller-Brown and
+  Wolfe-Quapp (measured median ~ 0.01).
+
+  Benchmarks against PathGennie (`benchmarks/committor_toy/`, raw per-seed
+  data in `results.json`): identical Langevin dynamics and step budgets, the
+  actual `PathGennieDriver` as baseline under accounting generous to it.
+  Time to the first lineage-connected A->B pathway on Wolfe-Quapp: median
+  16.7k vs 32.3k steps (~1.9x, 13/15 seeds, sign test p = 0.007);
+  Muller-Brown medians favour the committor policy but are not significant
+  at n = 15. Pathway diversity under a fixed 750k-step budget: a median of
+  629 connected A->B paths per committor campaign with both Wolfe-Quapp
+  saddle channels found in every campaign, vs 24 paths (one per restart) for
+  PathGennie -- roughly 26x discovery yield per unit budget.
+
 ## [1.1.0] — 2026-08-16
 
 Adds two features that were previously implicit or absent, and one new analysis

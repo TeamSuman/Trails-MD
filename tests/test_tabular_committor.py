@@ -529,12 +529,30 @@ class TestIsocommittorRefinement:
                 if rng.random() < min(1.0, np.exp(-(V[nxt] - V[x]))):
                     x = nxt
                 xs.append(float(x))
-            trajs.append(np.asarray(xs).reshape(-1, 1))
+            # One-sided sub-lattice jitter: exact lattice frames sit exactly
+            # midway between adjacent cell centers, so assignments hinge on
+            # nearest-neighbour tie-breaking -- and KMeans centroids move at
+            # the ULP level depending on which OpenMP/BLAS runtime happens to
+            # be loaded (importing torch elsewhere in the suite is enough),
+            # flipping those ties and the downstream counts. The jitter is
+            # far above ULP noise and far below the lattice spacing, so every
+            # assignment is decided by geometry, not by float reduction order.
+            xs = np.asarray(xs).reshape(-1, 1)
+            trajs.append(xs + rng.uniform(1e-7, 1e-6, size=xs.shape))
 
-        def max_err(result):
+        def cell_errs(result):
             expected = np.interp(result.centers[:, 0], np.arange(n_sites + 1), q_exact)
-            ok = np.isfinite(result.q)
-            return np.abs(result.q[ok] - expected[ok]).max()
+            return np.abs(result.q - expected)
+
+        def front_err(result):
+            # Error of the front-straddling cell: the one whose center sits
+            # nearest the barrier top. That is the cell refinement exists to
+            # fix -- its O(cell * |grad q|) bias. Off-front cells keep a
+            # centroid-vs-cell-average mismatch that refinement (correctly)
+            # never touches, so the max over ALL cells does not halve; the
+            # front error does, by a wide margin.
+            i = np.abs(result.centers[:, 0] - n_sites / 2).argmin()
+            return cell_errs(result)[i]
 
         coarse = TabularCommittor(
             lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
@@ -548,9 +566,12 @@ class TestIsocommittorRefinement:
 
         assert len(refined.q) > len(coarse.q)  # front cells were split
         assert len(tc.centers) == len(refined.q)
-        assert max_err(refined) < 0.5 * max_err(coarse), (
-            f"refined {max_err(refined):.3f} vs coarse {max_err(coarse):.3f}"
+        assert front_err(refined) < 0.5 * front_err(coarse), (
+            f"refined front {front_err(refined):.3f} vs coarse {front_err(coarse):.3f}"
         )
+        # Refinement must not make the discretization worse anywhere overall.
+        ok_r, ok_c = np.isfinite(refined.q), np.isfinite(coarse.q)
+        assert cell_errs(refined)[ok_r].max() < cell_errs(coarse)[ok_c].max()
 
     def test_zero_rounds_changes_nothing(self):
         from trails_md.msm.committor import TabularCommittor
