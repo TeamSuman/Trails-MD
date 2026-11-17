@@ -1,0 +1,52 @@
+# Alanine-dipeptide committor TS-recovery check (real MD).
+#
+# Vacuum AlaD at 600 K (accelerates the alphaR <-> alphaL crossing to
+# sub-nanosecond, following the standard TS-recovery protocol). The committor
+# spawner runs between the alphaR (A) and alphaL (B) basins in phi/psi space
+# with PERIODIC cell assignment -- without committor_periodic the k-means
+# discretization splits basins at the +-pi branch cut. The known transition
+# state for this crossing sits near phi ~ 0 rad; check_ts_recovery.py asserts
+# the recovered committor puts q ~ 0.5 there.
+#
+# Run:    trails-md --config examples/alanine_dipeptide/config_committor_ts.yaml --iterations 40
+# Check:  python examples/alanine_dipeptide/check_ts_recovery.py
+
+system:
+  conf_file: structure.pdb
+  top_file: structure.pdb
+  topology: amber
+  system_file: system.py
+  project_file: project_phi_psi.py
+  trajectory_topology_file: structure.pdb
+  feature_selection: "protein and not (type H)"
+
+engine:
+  md_engine: openmm
+  platform_name: CPU
+  temperature: 600.0            # accelerate the alphaR <-> alphaL crossing
+  dt: 0.001
+  npt: false
+
+spawning:
+  spawn_scheme: committor
+  spawn_type: probabilistic
+  walker: 8
+  step: 3000                    # 3 ps per walker at dt = 1 fs
+  stride: 100
+  max_workers: 2
+  committor_source: [[-2.4, -0.5], [-1.75, 0.35]]   # alphaR (A)
+  committor_target: [[0.35, 1.75], [0.05, 1.75]]    # alphaL (B)
+  committor_cells: 100
+  committor_lag: 2
+  committor_periodic: [6.283185307179586, 6.283185307179586]
+  committor_posterior_samples: 20
+
+space_mode: fixed
+n_bins: [18, 18]
+min_values: [-3.141592653589793, -3.141592653589793]
+max_values: [3.141592653589793, 3.141592653589793]
+
+outdir: runs/alanine_dipeptide_committor_ts
+random_seed: 42
+checkpoint_freq: 5
+save_features: false

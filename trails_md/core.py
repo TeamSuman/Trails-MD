@@ -86,6 +86,18 @@ class TrailsMDCore:
             target_per_bin=self.config.spawning.we_target_per_bin,
             recycle_target=self.config.spawning.recycle_target,
             recycle_basis_index=self.config.spawning.recycle_basis_index,
+            committor_source=self.config.spawning.committor_source,
+            committor_target=self.config.spawning.committor_target,
+            committor_cells=self.config.spawning.committor_cells,
+            committor_lag=self.config.spawning.committor_lag,
+            committor_w_transition=self.config.spawning.committor_w_transition,
+            committor_w_uncertainty=self.config.spawning.committor_w_uncertainty,
+            committor_w_novelty=self.config.spawning.committor_w_novelty,
+            committor_posterior_samples=self.config.spawning.committor_posterior_samples,
+            committor_prior_counts=self.config.spawning.committor_prior_counts,
+            committor_refine_rounds=self.config.spawning.committor_refine_rounds,
+            committor_periodic=self.config.spawning.committor_periodic,
+            committor_counting=self.config.spawning.committor_counting,
             alpha=self.config.msm.spawn_alpha,
             leverage=self.config.msm.spawn_leverage,
             uncertainty=self.config.msm.spawn_uncertainty,
@@ -343,6 +355,9 @@ class TrailsMDCore:
             try:
                 # the spawner might require history for some things, but mostly just points.
                 # Since history is empty, pass it empty.
+                if hasattr(self.spawner, "cv_trajectories"):
+                    # The initial trajectory is one continuous segment.
+                    self.spawner.cv_trajectories = [np.asarray(points, dtype=float)]
                 spawn_indices = self.spawner.sample(points, n_walkers, history={})
             except Exception as e:
                 logging.warning(f"Spawning scheme failed on initial trajectory: {e}. Falling back to uniform.")
@@ -789,6 +804,13 @@ class TrailsMDCore:
             self.spawner.live_walker_indices = getattr(
                 self, "_live_walker_indices", None
             )
+        # Committor spawner: transition counting needs walker boundaries, which
+        # the pooled point cloud cannot provide; hand it per-walker segments
+        # (same wiring pattern as msm_result above).
+        if hasattr(self.spawner, "cv_trajectories"):
+            self.spawner.cv_trajectories = self._committor_trajectories(
+                points, current_frame_records
+            )
         # Spawners that only ever pick from the CURRENT walkers (weighted ensemble --
         # a historical frame has no well-defined weight) must not be handed the
         # history, and must not have it pooled for index mapping either: pooling costs
@@ -802,6 +824,7 @@ class TrailsMDCore:
             self.config.spawning.walker,
             history=self.history if uses_history else {},
         )
+        self._save_committor_diagnostics()
         # The spawner pooled historical frames matching the current projection
         # dimension; build the trajectory and frame-record lists over the *same*
         # iterations so each spawn index maps to the frame it was scored on.
@@ -1456,6 +1479,69 @@ class TrailsMDCore:
             top_file=self.config.system.top_file,
             conf_file=self.config.system.conf_file,
         )
+
+    def _save_committor_diagnostics(self) -> None:
+        """Persist the committor spawner's per-iteration estimate.
+
+        ``committor.npz`` in the iteration directory
+        holds the cell centers, committor, posterior variance, visit counts and
+        search scores so a campaign's committor convergence can be inspected
+        post hoc. No-op for every other spawner.
+        """
+        result = getattr(self.spawner, "last_result", None)
+        if result is None or not hasattr(self.spawner, "cv_trajectories"):
+            return
+        try:
+            np.savez_compressed(
+                self.outdir / f"iter_{self.iteration}" / "committor.npz",
+                centers=result.centers,
+                q=result.q,
+                q_var=result.q_var,
+                visits=result.visits,
+                scores=self.spawner.last_scores,
+                n_transitions=result.n_transitions,
+                escape_fraction=result.escape_fraction,
+            )
+        except OSError as e:
+            logging.warning(
+                "Iteration %d: failed to save committor diagnostics: %s",
+                self.iteration,
+                e,
+            )
+
+    def _committor_trajectories(
+        self, points: np.ndarray, current_frames: list[dict[str, Any]] | None
+    ) -> list[np.ndarray]:
+        """Per-walker CV trajectories for the committor spawner's counts.
+
+        Covers the pooled history (window- and dimension-filtered exactly like
+        the spawner's candidate pool) plus the current iteration, segmented at
+        walker boundaries via the stored frame records -- concatenated walkers
+        would inject spurious inter-walker transitions, the same failure
+        ``_collect_msm_trajectories`` guards against. Single-frame segments
+        carry no transitions and are dropped.
+        """
+        points = np.asarray(points, dtype=float)
+        if points.ndim == 1:
+            points = points.reshape(-1, 1)
+        target_dim = points.shape[1]
+        trajs: list[np.ndarray] = []
+        for iteration in pooled_history_iterations(
+            self.history, target_dim, self._history_window()
+        ):
+            entry = self.history[iteration]
+            projection = np.asarray(entry["projection"], dtype=float)
+            if projection.ndim == 1:
+                projection = projection.reshape(-1, 1)
+            for segment in self._segment_projection_by_walker(
+                projection, entry.get("frames")
+            ):
+                if len(segment) > 1:
+                    trajs.append(segment)
+        for segment in self._segment_projection_by_walker(points, current_frames):
+            if len(segment) > 1:
+                trajs.append(segment)
+        return trajs
 
     def _collect_msm_trajectories(self) -> list[Any]:
         """Split cumulative history projections into continuous per-walker trajectories.
