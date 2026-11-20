@@ -34,7 +34,7 @@ from trails_md.workflows.parallel import run_iteration_parallel
 class TrailsMDCore:
     """Main orchestrator for the Trails-MD framework."""
 
-    def __init__(self, config_dict: dict[str, Any]):
+    def __init__(self, config_dict: dict[str, Any], resume: bool = False):
         try:
             self.config = TrailsMDConfig(**config_dict)
         except ValidationError as e:
@@ -42,6 +42,14 @@ class TrailsMDCore:
             raise
 
         self.outdir = Path(self.config.outdir)
+        if not resume and self.outdir.is_dir():
+            used = sorted(p.name for p in self.outdir.glob("iter_*") if p.is_dir())
+            if used:
+                raise FileExistsError(
+                    f"outdir {self.outdir} already contains {used[0]} "
+                    f"({len(used)} iteration dir(s)); a fresh run would mix with or "
+                    "overwrite it. Use a new outdir, or --resume to continue the run."
+                )
         self.outdir.mkdir(parents=True, exist_ok=True)
         self.output_log = self.outdir / "output.log"
         self._ensure_output_log_header()
