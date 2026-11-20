@@ -118,16 +118,26 @@ def test_feature_memory_pruning_bounds_growth():
     tmd.config.aggregate_memory = True
     tmd.config.max_adaptive_memory_frames = 100  # Cap at 100 frames
     tmd.feature_memory = []
+    tmd.feature_segment_lengths = []
     # Pruning now draws its middle sample from the instance-bound generator.
     tmd.seed_manager = types.SimpleNamespace(rng=np.random.default_rng(0))
 
     # Suppose each iteration adds 10 frames (so max_iters should be 100 // 10 = 10)
     for i in range(30):
         tmd.feature_memory.append(np.ones((10, 4)) * i)
+        # Tag each entry's segment lengths with its iteration so pairing is checkable.
+        tmd.feature_segment_lengths.append([i, 10 - i] if i <= 10 else [10])
         TrailsMDCore._prune_feature_memory(tmd)
 
     # After 30 additions, length must be bounded by max_iters (10)
     assert len(tmd.feature_memory) == 10
+    # Segment lengths are pruned together with the features they describe.
+    assert len(tmd.feature_segment_lengths) == 10
+    for feats, lengths in zip(
+        tmd.feature_memory, tmd.feature_segment_lengths, strict=True
+    ):
+        i = int(feats[0, 0])
+        assert lengths == ([i, 10 - i] if i <= 10 else [10])
     # Anchor (first iteration, index 0) should be preserved as [0]
     assert np.all(tmd.feature_memory[0] == 0)
     # Most recent iteration (index 29) should be preserved at the end

@@ -1,8 +1,78 @@
+import logging
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 
 from .scalers import TrajectoryScaler
+
+# Space modes whose training objective is built from time-lagged pairs.
+_LAGGED_MODES = ("tvae", "tica", "deep-tica", "vampnet", "spib")
+
+
+def _split(features: np.ndarray, segment_lengths: Sequence[int]) -> list[np.ndarray]:
+    """Split a pooled ``(n_frames, n_features)`` array into per-walker segments.
+
+    ``segment_lengths`` are the real frame counts of the concatenated walker
+    trajectories, in order. They are not constant: GROMACS writes the t=0 frame
+    (``step//stride + 1`` frames), failed walkers are dropped, and memory pruning
+    removes whole iterations. Raises ``ValueError`` unless they tile ``features``
+    exactly, since a mismatch means pairs would straddle two trajectories.
+    """
+    lengths = [int(n) for n in segment_lengths]
+    if any(n < 0 for n in lengths):
+        raise ValueError(f"segment_lengths must be non-negative; got {lengths}")
+    if sum(lengths) != len(features):
+        raise ValueError(
+            f"segment_lengths sum to {sum(lengths)} frames but features has "
+            f"{len(features)} rows; time-lagged pairs would cross segments."
+        )
+    bounds = np.cumsum([0, *lengths])
+    return [features[a:b] for a, b in zip(bounds[:-1], bounds[1:], strict=True)]
+
+
+def lagged_pairs(
+    features: np.ndarray, segment_lengths: Sequence[int], lag: int
+) -> np.ndarray:
+    """All ``(x_t, x_{t+lag})`` pairs formed strictly within each segment.
+
+    Returns an array of shape ``(n_pairs, 2, n_features)``. A segment of ``n``
+    frames contributes ``max(0, n - lag)`` pairs.
+    """
+    lag = int(lag)
+    if lag < 1:
+        raise ValueError(f"lag must be >= 1; got {lag}")
+    features = np.asarray(features)
+    if features.ndim == 1:
+        features = features.reshape(-1, 1)
+    pairs = [
+        np.stack([seg[:-lag], seg[lag:]], axis=1)
+        for seg in _split(features, segment_lengths)
+        if len(seg) > lag
+    ]
+    if not pairs:
+        return np.empty((0, 2, features.shape[1]), dtype=features.dtype)
+    return np.concatenate(pairs)
+
+
+def _lagged_segments(segments: list[np.ndarray], lagtime: int) -> list[np.ndarray]:
+    """Drop segments too short for one lagged pair, warning once if any are."""
+    kept = [seg for seg in segments if len(seg) > lagtime]
+    n_dropped = len(segments) - len(kept)
+    if not kept:
+        raise ValueError(
+            f"No segment is longer than lagtime={lagtime} frames "
+            f"(lengths {[len(s) for s in segments]}); cannot form time-lagged pairs."
+        )
+    if n_dropped:
+        logging.warning(
+            "Dropped %d of %d segment(s) shorter than lagtime + 1 = %d frames "
+            "from the time-lagged fit.",
+            n_dropped,
+            len(segments),
+            lagtime + 1,
+        )
+    return kept
 
 
 def _default_device() -> str:
@@ -101,22 +171,31 @@ class AdaptiveSpaceModel:
         if not hasattr(self, "device"):
             self.device = _default_device()
 
-    def _batch_size(self, n_walkers: int, walker_length: int) -> int:
+    def _batch_size(self, n_frames: int) -> int:
+        """``"auto"`` means one full batch of every frame in the fit."""
         self.ensure_config_defaults()
         if self.batch_size == "auto":
-            return n_walkers * walker_length
+            return int(n_frames)
         return int(self.batch_size)
 
     @staticmethod
     def _torch_features(array: np.ndarray) -> np.ndarray:
         return np.ascontiguousarray(array, dtype=np.float32)
 
-    def fit(self, features: np.ndarray, walker_length: int, n_walkers: int):
+    def fit(self, features: np.ndarray, segment_lengths: Sequence[int]):
         """Fit the ML model on new trajectory features.
-        features: shape (total_frames, n_features)
+
+        features: shape (total_frames, n_features), ordered by walker then time.
+        segment_lengths: real frame count of each concatenated walker segment;
+            must sum to ``len(features)``. Time-lagged pairs are formed within
+            segments only; segments shorter than ``lagtime + 1`` frames are
+            dropped from lagged fits with one warning.
         """
         self.ensure_config_defaults()
         input_size = features.shape[-1]
+        segment_lengths = [int(n) for n in segment_lengths]
+        _split(features, segment_lengths)  # validate before any training work
+        n_frames = len(features)
 
         # Reseed the torch RNG from the configured seed before every fit so that a
         # CV retrained at iteration N is reproducible regardless of the RNG draws
@@ -136,12 +215,19 @@ class AdaptiveSpaceModel:
         if is_adaptive_space(self.type):
             ensure_available(self.type)
 
-        # We need continuous trajectories for deeptime TVAE, so we split them by walker
-        # features array should be ordered by walker, then time
-
         # Scale the features
         self.scaler.fit(features)
         scaled_features = self.scaler.transform(features)
+        if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
+            scaled_features = self._torch_features(scaled_features)
+
+        # Lagged objectives need continuous per-walker trajectories: split by the
+        # recorded segment lengths so no pair straddles two walkers.
+        traj_list: list[np.ndarray] = []
+        if self.type in _LAGGED_MODES:
+            traj_list = _lagged_segments(
+                _split(scaled_features, segment_lengths), self.lagtime
+            )
 
         if self.type == "tvae":
             import torch
@@ -151,12 +237,6 @@ class AdaptiveSpaceModel:
 
             from .tvae import TVAEBottleneckDecoder, TVAEBottleneckEncoder
 
-            scaled_features = self._torch_features(scaled_features)
-            # Reshape to a list of separate trajectory arrays for deeptime.
-            traj_list = [
-                scaled_features[i * walker_length : (i + 1) * walker_length]
-                for i in range(n_walkers)
-            ]
             encoder = TVAEBottleneckEncoder(
                 input_size,
                 self.latent_dim,
@@ -183,7 +263,7 @@ class AdaptiveSpaceModel:
             # Simple dataloader without validation split for brevity
             loader_train = DataLoader(
                 dataset,
-                batch_size=self._batch_size(n_walkers, walker_length),
+                batch_size=self._batch_size(n_frames),
                 shuffle=False,
             )
 
@@ -194,10 +274,6 @@ class AdaptiveSpaceModel:
 
         elif self.type == "tica":
             from deeptime.decomposition import TICA
-            traj_list = [
-                scaled_features[i * walker_length : (i + 1) * walker_length]
-                for i in range(n_walkers)
-            ]
             self.model = TICA(dim=self.latent_dim, lagtime=self.lagtime)
             self.model.fit(traj_list)
 
@@ -209,11 +285,6 @@ class AdaptiveSpaceModel:
         elif self.type == "deep-tica":
             import torch
 
-            scaled_features = self._torch_features(scaled_features)
-            traj_list = [
-                scaled_features[i * walker_length : (i + 1) * walker_length]
-                for i in range(n_walkers)
-            ]
             import lightning as pl
             from mlcolvar.cvs import DeepTICA
             from mlcolvar.data import DictDataset, DictModule
@@ -232,14 +303,13 @@ class AdaptiveSpaceModel:
 
             dataset = DictDataset({k: torch.cat(v) for k, v in data_dict.items()})
             datamodule = DictModule(
-                dataset, batch_size=self._batch_size(n_walkers, walker_length)
+                dataset, batch_size=self._batch_size(n_frames)
             )
 
             self.model = DeepTICA(
                 layers=[input_size, *self.deep_tica_hidden_dims, self.latent_dim]
             )
 
-            import logging
             import warnings
 
             logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
@@ -262,11 +332,6 @@ class AdaptiveSpaceModel:
             from deeptime.util.torch import MLP
             from torch.utils.data import DataLoader
 
-            scaled_features = self._torch_features(scaled_features)
-            traj_list = [
-                scaled_features[i * walker_length : (i + 1) * walker_length]
-                for i in range(n_walkers)
-            ]
             lobe = MLP(
                 units=[input_size, *self.encoder_hidden_dims, self.latent_dim],
                 nonlinearity=torch.nn.SiLU,
@@ -277,7 +342,7 @@ class AdaptiveSpaceModel:
             dataset = TrajectoryDataset.from_trajectories(self.lagtime, traj_list)
             loader_train = DataLoader(
                 dataset,
-                batch_size=self._batch_size(n_walkers, walker_length),
+                batch_size=self._batch_size(n_frames),
                 shuffle=True,
             )
             self.model = vampnet.fit(loader_train, n_epochs=self.epochs).fetch_model()
@@ -286,11 +351,6 @@ class AdaptiveSpaceModel:
         elif self.type == "spib":
             from .spib import train_spib
 
-            scaled_features = self._torch_features(scaled_features)
-            traj_list = [
-                scaled_features[i * walker_length : (i + 1) * walker_length]
-                for i in range(n_walkers)
-            ]
             self.fitted, self.spib_info = train_spib(
                 traj_list,
                 lagtime=self.lagtime,
@@ -298,7 +358,7 @@ class AdaptiveSpaceModel:
                 hidden_dims=self.encoder_hidden_dims,
                 epochs=self.epochs,
                 learning_rate=self.learning_rate,
-                batch_size=self._batch_size(n_walkers, walker_length),
+                batch_size=self._batch_size(n_frames),
                 n_states=self.spib_n_states,
                 beta=self.spib_beta,
                 dropout=self.dropout_rate,
@@ -306,8 +366,6 @@ class AdaptiveSpaceModel:
                 seed=self.seed,
                 refine_rounds=self.spib_refine_rounds,
             )
-            import logging
-
             logging.info(
                 "SPIB: %d refinement round(s), label churn %s, states %d -> %d",
                 self.spib_info["refine_rounds_run"],

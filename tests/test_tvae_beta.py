@@ -44,13 +44,13 @@ def test_tvae_beta_reaches_the_estimator():
     model = AdaptiveSpaceModel(
         space_mode="tvae", tvae_beta=0.25, epochs=1, lagtime=1, latent_dim=2
     )
-    model.fit(_features(), walker_length=24, n_walkers=2)
+    model.fit(_features(), [24, 24])
     assert model.model._beta == pytest.approx(0.25)
 
 
 def test_tvae_default_beta_reaches_the_estimator():
     model = AdaptiveSpaceModel(space_mode="tvae", epochs=1, lagtime=1, latent_dim=2)
-    model.fit(_features(), walker_length=24, n_walkers=2)
+    model.fit(_features(), [24, 24])
     assert model.model._beta == pytest.approx(1.0)
 
 

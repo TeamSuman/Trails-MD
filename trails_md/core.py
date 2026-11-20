@@ -134,6 +134,9 @@ class TrailsMDCore:
         self.scaler = None
         self.space_model = None
         self.feature_memory = []
+        # Per-walker frame counts of each feature_memory entry (parallel list, pruned
+        # together): lagged pairs must never straddle two walkers' trajectories.
+        self.feature_segment_lengths: list[list[int]] = []
         self.adaptive_space_version = 0
         self.walker_parents = []
         self.last_occupied_bins = None
@@ -674,9 +677,21 @@ class TrailsMDCore:
         )
 
         if is_adaptive_space(self.config.space_mode):
+            # Real frame count of each surviving walker's file. Not step//stride:
+            # GROMACS writes the t=0 frame (step//stride + 1), and failed walkers
+            # have already been dropped from ``trajectories``.
+            segment_lengths = [
+                feature_extractor._trajectory_length(path) for path in trajectories
+            ]
             features = self._extract_adaptive_features(
-                feature_extractor, trajectories
+                feature_extractor, trajectories, segment_lengths
             )
+            if sum(segment_lengths) != len(features):
+                raise ValueError(
+                    f"Iteration {self.iteration}: trajectories hold "
+                    f"{sum(segment_lengths)} frames {segment_lengths} but "
+                    f"{len(features)} feature rows were extracted."
+                )
 
             if self.config.save_features:
                 np.savez_compressed(
@@ -686,14 +701,14 @@ class TrailsMDCore:
 
             if self.config.aggregate_memory:
                 self.feature_memory.append(features)
+                self.feature_segment_lengths.append(list(segment_lengths))
                 self._prune_feature_memory()
 
             # Train or update the Space Model (cadence decided by RetrainController)
-            n_frames = self.config.spawning.step // self.config.spawning.stride
             has_model = self.space_model is not None
             current_cv_score = None
             if has_model and self.config.retrain_policy == "vamp_adaptive":
-                current_cv_score = self._cv_vamp_score(features, n_frames, len(walkers))
+                current_cv_score = self._cv_vamp_score(features, segment_lengths)
             do_retrain = self.retrain_controller.should_retrain(
                 self.iteration, has_model, current_cv_score
             )
@@ -718,22 +733,20 @@ class TrailsMDCore:
                 if self.config.aggregate_memory:
                     self._prune_feature_memory()
                     fit_features = np.vstack(self.feature_memory)
-                    total_walkers = len(self.feature_memory) * len(walkers)
+                    fit_lengths = [
+                        n for lengths in self.feature_segment_lengths for n in lengths
+                    ]
                 else:
                     fit_features = features
-                    total_walkers = len(walkers)
+                    fit_lengths = list(segment_lengths)
 
-                self._maybe_select_features(fit_features, n_frames, total_walkers)
-                self.space_model.fit(
-                    self._fs_apply(fit_features),
-                    walker_length=n_frames,
-                    n_walkers=total_walkers,
-                )
+                self._maybe_select_features(fit_features, fit_lengths)
+                self.space_model.fit(self._fs_apply(fit_features), fit_lengths)
                 self.scaler = self.space_model.scaler
                 self.adaptive_space_version += 1
                 self._refresh_adaptive_history_projections()
                 self.retrain_controller.notify_retrained(
-                    self._cv_vamp_score(features, n_frames, len(walkers))
+                    self._cv_vamp_score(features, segment_lengths)
                 )
             else:
                 self.retrain_controller.notify_skipped()
@@ -1115,13 +1128,22 @@ class TrailsMDCore:
         max_frames = getattr(self.config, "max_adaptive_memory_frames", 50000)
         first_len = len(self.feature_memory[0]) if len(self.feature_memory[0]) > 0 else 1
         max_iters = max(5, max_frames // first_len)
-        if len(self.feature_memory) > max_iters:
-            # Keep initial anchor (0), keep recent quarter, randomly sample middle
-            anchor = [self.feature_memory[0]]
+        if len(self.feature_segment_lengths) != len(self.feature_memory):
+            raise RuntimeError(
+                f"feature_segment_lengths ({len(self.feature_segment_lengths)} "
+                f"entries) is out of step with feature_memory "
+                f"({len(self.feature_memory)} entries)."
+            )
+        n_entries = len(self.feature_memory)
+        if n_entries > max_iters:
+            # Keep initial anchor (0), keep recent quarter, randomly sample middle.
+            # Work on entry indices so the segment lengths are pruned identically.
             n_recent = max(1, (max_iters - 1) // 4)
             n_middle = (max_iters - 1) - n_recent
-            recent = self.feature_memory[-n_recent:]
-            middle_candidates = self.feature_memory[1:-n_recent] if n_middle > 0 else []
+            recent = list(range(n_entries - n_recent, n_entries))
+            middle_candidates = (
+                list(range(1, n_entries - n_recent)) if n_middle > 0 else []
+            )
             if len(middle_candidates) > n_middle:
                 # Instance-bound RNG (not the global ``random``) so pruning cannot
                 # be desynchronised by external RNG use; chronological order kept.
@@ -1133,7 +1155,11 @@ class TrailsMDCore:
                 middle = [middle_candidates[i] for i in picks]
             else:
                 middle = middle_candidates
-            self.feature_memory = anchor + middle + recent
+            keep = [0, *middle, *recent]
+            self.feature_memory = [self.feature_memory[i] for i in keep]
+            self.feature_segment_lengths = [
+                self.feature_segment_lengths[i] for i in keep
+            ]
 
     def _restore_feature_memory_from_history(self) -> None:
         """Rebuild adaptive feature memory from checkpointed history when possible."""
@@ -1141,13 +1167,24 @@ class TrailsMDCore:
             return
 
         self.feature_memory = []
+        self.feature_segment_lengths = []
         for iteration in sorted(self.history):
             entry = self.history[iteration]
             if not isinstance(entry, dict):
                 continue
             features = entry.get("features")
             if features is not None:
-                self.feature_memory.append(np.asarray(features, dtype=float))
+                features = np.asarray(features, dtype=float)
+                self.feature_memory.append(features)
+                # The stored frame records carry each walker's real frame count.
+                self.feature_segment_lengths.append(
+                    [
+                        len(segment)
+                        for segment in self._segment_projection_by_walker(
+                            features, entry.get("frames")
+                        )
+                    ]
+                )
         self._prune_feature_memory()
 
         versions = [
@@ -1328,7 +1365,10 @@ class TrailsMDCore:
         return feature_extractor.extract_pairwise_distances(trajectories)
 
     def _extract_adaptive_features(
-        self, feature_extractor: FeatureExtractor, trajectories: list[str]
+        self,
+        feature_extractor: FeatureExtractor,
+        trajectories: list[str],
+        segment_lengths: list[int],
     ) -> np.ndarray:
         """Extract input features, optionally ranking candidate feature *types* by VAMP-2."""
         fs_cfg = getattr(self.config, "feature_selection", None)
@@ -1351,8 +1391,8 @@ class TrailsMDCore:
 
         # Extract every candidate type and rank them by VAMP-2.
         from trails_md.spaces.feature_selection import rank_candidates
+        from trails_md.spaces.model import _split
 
-        n_frames = self.config.spawning.step // self.config.spawning.stride
         extracted: dict[str, np.ndarray] = {}
         for ftype in candidates:
             try:
@@ -1365,11 +1405,7 @@ class TrailsMDCore:
             return self._extract_feature_type(feature_extractor, trajectories, default_type)
 
         candidate_trajs = {
-            ftype: [
-                feats[i * n_frames : (i + 1) * n_frames]
-                for i in range(max(1, len(feats) // max(1, n_frames)))
-            ]
-            for ftype, feats in extracted.items()
+            ftype: _split(feats, segment_lengths) for ftype, feats in extracted.items()
         }
         ranked = rank_candidates(candidate_trajs, fs_cfg.lagtime)
         best = ranked[0][0]
@@ -1385,7 +1421,7 @@ class TrailsMDCore:
         return extracted[best]
 
     def _cv_vamp_score(
-        self, features: np.ndarray, walker_length: int, n_walkers: int
+        self, features: np.ndarray, segment_lengths: list[int]
     ) -> float | None:
         """VAMP-2 score of the current CV's latent projection of ``features``."""
         if self.space_model is None:
@@ -1397,13 +1433,10 @@ class TrailsMDCore:
         if latent.ndim == 1:
             latent = latent.reshape(-1, 1)
         from trails_md.spaces.feature_selection import vamp2_score
+        from trails_md.spaces.model import _split
 
         lag = self.config.adaptive_model.lagtime
-        trajs = [
-            latent[i * walker_length : (i + 1) * walker_length]
-            for i in range(max(1, n_walkers))
-        ]
-        trajs = [t for t in trajs if len(t) > lag]
+        trajs = [t for t in _split(latent, segment_lengths) if len(t) > lag]
         if not trajs:
             return None
         try:
@@ -1412,7 +1445,7 @@ class TrailsMDCore:
             return None
 
     def _maybe_select_features(
-        self, fit_features: np.ndarray, walker_length: int, n_walkers: int
+        self, fit_features: np.ndarray, segment_lengths: list[int]
     ) -> None:
         """(Re)select input-feature columns by VAMP-2 when due (opt-in)."""
         if self.feature_selector is None:
@@ -1424,11 +1457,13 @@ class TrailsMDCore:
         if not due:
             return
 
+        from trails_md.spaces.model import _split
+
         trajs = [
-            np.asarray(fit_features[i * walker_length : (i + 1) * walker_length])
-            for i in range(max(1, n_walkers))
+            t
+            for t in _split(np.asarray(fit_features), segment_lengths)
+            if len(t) > self.feature_selector.lagtime
         ]
-        trajs = [t for t in trajs if len(t) > self.feature_selector.lagtime]
         if not trajs:
             return
         try:
