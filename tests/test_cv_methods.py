@@ -81,7 +81,7 @@ def test_cv_method_trains_and_separates_states(mode):
         batch_size=512,
         encoder_hidden_dims=[32, 16],
     )
-    model.fit(feats, walker_length=len(feats), n_walkers=1)
+    model.fit(feats, [len(feats)])
     proj = model.project(feats)
     assert proj.shape[0] == len(feats)
     # The learned CV should correlate with the true slow state.
@@ -96,4 +96,4 @@ def test_deep_lda_raises_informative_error():
     # Only reaches the NotImplementedError when mlcolvar is installed; otherwise
     # the availability guard raises ImportError first. Either is acceptable.
     with pytest.raises((NotImplementedError, ImportError)):
-        model.fit(feats, walker_length=len(feats), n_walkers=1)
+        model.fit(feats, [len(feats)])

@@ -50,7 +50,7 @@ def test_same_seed_gives_identical_vampnet_projection():
         m = AdaptiveSpaceModel(
             space_mode="vampnet", seed=42, lagtime=2, latent_dim=2, epochs=3
         )
-        m.fit(feats, walker_length=50, n_walkers=2)
+        m.fit(feats, [50, 50])
         return np.asarray(m.project(feats))
 
     np.testing.assert_allclose(project(), project(), rtol=1e-5, atol=1e-5)
