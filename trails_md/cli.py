@@ -98,6 +98,10 @@ def run(
             print(f"Converged: {result.get('convergence_reason')}")
             break
 
+    # With checkpoint_freq > 1 the last iteration is usually not a checkpoint
+    # iteration: checkpoint it so the run ends resumable at its last row.
+    sampler.save_final_checkpoint()
+
     # Persist a machine-readable campaign outcome next to the outputs so tooling
     # (validators, analysis, an HPC benchmarking workflow) does not have
     # to scrape the driver log. Written for every backend since cli.run is the

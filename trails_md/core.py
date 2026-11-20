@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import logging
+import os
 import shutil
 import sys
 import warnings
@@ -143,6 +144,9 @@ class TrailsMDCore:
         self.convergence_stall_count = 0
         self.converged = False
         self.convergence_reason = None
+        # Iteration of the newest checkpoint this process saved or restored; lets
+        # save_final_checkpoint() skip an iteration that is already checkpointed.
+        self._last_checkpoint_iteration: int | None = None
 
         # VAMP-2 input-feature selection (opt-in via config.feature_selection).
         self.feature_selector = None
@@ -264,6 +268,10 @@ class TrailsMDCore:
         self._restore_walker_parents_from_history()
         self._restore_sampler_state(sampler_state)
         self.iteration = iteration + 1
+        self._last_checkpoint_iteration = iteration
+        # Iterations after the checkpoint are re-run: drop their log rows so the
+        # log holds each iteration once (the re-run appends the row again).
+        self._truncate_output_log(iteration)
 
     def latest_checkpoint_iteration(self) -> int:
         return self.checkpoint_manager.latest_iteration()
@@ -979,24 +987,17 @@ class TrailsMDCore:
         self._maybe_build_msm()
 
         current_iteration = self.iteration - 1
-
-        # Save the checkpoint LAST, after occupancy/resolution/convergence and
-        # MSM bookkeeping have run, so a resumed ``iter_N`` reflects the fully
-        # completed iteration N (an adaptive n_bins bump or a convergence flag
-        # set during post-processing would otherwise be lost on resume).
-        if (
+        do_checkpoint = (
             self.config.checkpoint_freq > 0
             and current_iteration % self.config.checkpoint_freq == 0
-        ):
-            self.checkpoint_manager.save(
-                iteration=current_iteration,
-                space_model=self.space_model,
-                scaler=self.scaler,
-                bin_state=self.bin_state,
-                history=self.history,
-                sampler_state=self._checkpoint_state(),
-            )
+        )
 
+        # The log row goes BEFORE the checkpoint. A kill between the two leaves a
+        # row for an iteration newer than the newest complete checkpoint, which
+        # restore_checkpoint() drops (that iteration is re-run). The reverse order
+        # lost the row of an iteration whose checkpoint completed (kill during
+        # prune, after the completion marker): resume then skipped that iteration
+        # and the log had a gap.
         self._append_iteration_log(
             iteration=current_iteration,
             runner_time=runner_time,
@@ -1008,7 +1009,15 @@ class TrailsMDCore:
             cumulative_frames=cumulative_frames,
             spawn_indices=spawn_indices,
             trajectories=trajectories,
+            checkpointed=do_checkpoint,
         )
+
+        # Save the checkpoint LAST, after occupancy/resolution/convergence and
+        # MSM bookkeeping have run, so a resumed ``iter_N`` reflects the fully
+        # completed iteration N (an adaptive n_bins bump or a convergence flag
+        # set during post-processing would otherwise be lost on resume).
+        if do_checkpoint:
+            self._save_checkpoint(current_iteration)
 
         # Informative per-iteration banner (presentation extracted to reporting).
         self.reporter.print_summary(
@@ -1030,6 +1039,37 @@ class TrailsMDCore:
             "converged": self.converged,
             "convergence_reason": self.convergence_reason,
         }
+
+    def _save_checkpoint(self, iteration: int) -> None:
+        self.checkpoint_manager.save(
+            iteration=iteration,
+            space_model=self.space_model,
+            scaler=self.scaler,
+            bin_state=self.bin_state,
+            history=self.history,
+            sampler_state=self._checkpoint_state(),
+        )
+        self._last_checkpoint_iteration = iteration
+
+    def save_final_checkpoint(self) -> bool:
+        """Checkpoint the last completed iteration if it is not checkpointed yet.
+
+        With ``checkpoint_freq > 1`` the iteration a run ends on is usually not a
+        checkpoint iteration; without this a later ``--resume`` would re-run the
+        iterations after the last periodic checkpoint. No-op when checkpointing is
+        disabled, when no iteration has completed, or when the last completed
+        iteration was saved (or restored) by this process. Returns True if saved.
+        """
+        last = self.iteration - 1
+        if (
+            self.config.checkpoint_freq <= 0
+            or last < 0
+            or self._last_checkpoint_iteration == last
+        ):
+            return False
+        self._save_checkpoint(last)
+        logging.info("Saved final checkpoint for iteration %d.", last)
+        return True
 
     def _history_window(self) -> int | None:
         """Configured spawning history window (None = full cumulative history).
@@ -2014,6 +2054,53 @@ class TrailsMDCore:
         ]
         self.output_log.write_text("\n".join(header) + "\n", encoding="utf-8")
 
+    def _truncate_output_log(self, iteration: int) -> None:
+        """Keep header lines and data rows with iteration <= ``iteration``.
+
+        Rewritten atomically (temp file, fsync, rename). Column-agnostic.
+        """
+        if not self.output_log.exists():
+            return
+        kept: list[str] = []
+        dropped: list[int] = []
+        logged: set[int] = set()
+        for line in self.output_log.read_text(encoding="utf-8").splitlines():
+            field = line.split("\t", 1)[0]
+            if field.isdigit():
+                if int(field) > iteration:
+                    dropped.append(int(field))
+                    continue
+                logged.add(int(field))
+            kept.append(line)
+        if iteration not in logged:
+            logging.warning(
+                "output.log has no row for restored checkpoint iteration %d "
+                "(log written by an older version, or edited).",
+                iteration,
+            )
+        if not dropped:
+            return
+        logging.warning(
+            "output.log: dropped rows for iteration(s) %s, newer than restored "
+            "checkpoint iter_%d; they are re-run.",
+            dropped,
+            iteration,
+        )
+        tmp = self.output_log.with_name(self.output_log.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(kept) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, self.output_log)
+        try:
+            dir_fd = os.open(str(self.output_log.parent), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+
     def _append_iteration_log(
         self,
         *,
@@ -2027,6 +2114,7 @@ class TrailsMDCore:
         cumulative_frames: int | None,
         spawn_indices: list[int],
         trajectories: list[str],
+        checkpointed: bool = False,
     ) -> None:
         points_array = np.asarray(points)
         frames_this_iteration = len(points_array)
@@ -2054,10 +2142,15 @@ class TrailsMDCore:
             json.dumps([int(index) for index in spawn_indices]),
             str(iter_dir / "cvs.npz"),
             str(iter_dir),
-            str(checkpoint_dir) if checkpoint_dir.exists() else "NA",
+            # Written before the checkpoint is saved, so name it by intent.
+            str(checkpoint_dir) if checkpointed else "NA",
         ]
         with self.output_log.open("a", encoding="utf-8") as handle:
             handle.write("\t".join(str(value) for value in row) + "\n")
+            # Durable before the checkpoint that follows it (node crash, not
+            # only a process kill).
+            handle.flush()
+            os.fsync(handle.fileno())
 
 
 def _log_value(value: Any) -> Any:
