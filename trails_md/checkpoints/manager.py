@@ -3,6 +3,7 @@ import logging
 import os
 import pickle
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -138,28 +139,27 @@ class CheckpointManager:
         sampler_state: dict[str, Any] | None = None,
     ) -> None:
         """Save a complete state snapshot."""
+        start = time.perf_counter()
         iter_dir = self.checkpoint_dir / f"iter_{iteration}"
         iter_dir.mkdir(exist_ok=True)
 
-        # 1. Save Space Model (TVAE or TICA)
+        # 1. Save Space Model (TVAE or TICA). The pickle holds the whole model,
+        # TICA estimator included; the estimator is no longer written a second
+        # time as ``model.pkl`` (``load`` reads that file only when
+        # ``space_model.pkl`` is absent, so older two-file checkpoints still load).
         if space_model is not None:
             _atomic_pickle(space_model, iter_dir / "space_model.pkl")
 
-        if hasattr(space_model, "type"):
-            if (
-                space_model.type in _TORCH_ENCODER_MODES
-                and getattr(space_model, "fitted", None) is not None
-            ):
-                import torch
+        if (
+            hasattr(space_model, "type")
+            and space_model.type in _TORCH_ENCODER_MODES
+            and getattr(space_model, "fitted", None) is not None
+        ):
+            import torch
 
-                tmp = iter_dir / "model.pt.tmp"
-                torch.save(space_model.fitted.state_dict(), tmp)
-                os.replace(tmp, iter_dir / "model.pt")
-            elif (
-                space_model.type == "tica"
-                and getattr(space_model, "model", None) is not None
-            ):
-                _atomic_pickle(space_model.model, iter_dir / "model.pkl")
+            tmp = iter_dir / "model.pt.tmp"
+            torch.save(space_model.fitted.state_dict(), tmp)
+            os.replace(tmp, iter_dir / "model.pt")
 
         # 2. Save Feature Scaler
         _atomic_pickle(scaler, iter_dir / "scaler.pkl")
@@ -193,6 +193,12 @@ class CheckpointManager:
         tmp = iter_dir / "format_version.tmp"
         tmp.write_text(str(CHECKPOINT_FORMAT_VERSION))
         os.replace(tmp, iter_dir / "format_version")
+        logging.info(
+            "Checkpoint iter_%d saved in %.2f s (%d bytes on disk).",
+            iteration,
+            time.perf_counter() - start,
+            sum(p.stat().st_size for p in iter_dir.iterdir() if p.is_file()),
+        )
 
         if self.keep is not None:
             self.prune(self.keep)
@@ -211,11 +217,14 @@ class CheckpointManager:
         iters = _complete_checkpoint_iters(self.checkpoint_dir)
         if len(iters) <= keep:
             return []
+        start = time.perf_counter()
         kept, doomed = iters[-keep:], iters[:-keep]
         base = kept[0]
 
         full = reconstruct_history(self.checkpoint_dir, base)
-        _atomic_pickle(full, self.checkpoint_dir / f"iter_{base}" / "history.pkl")
+        base_history = self.checkpoint_dir / f"iter_{base}" / "history.pkl"
+        _atomic_pickle(full, base_history)
+        rewritten = base_history.stat().st_size
 
         for it in kept:
             chain_file = self.checkpoint_dir / f"iter_{it}" / "history_chain.json"
@@ -228,6 +237,13 @@ class CheckpointManager:
 
         for it in doomed:
             shutil.rmtree(self.checkpoint_dir / f"iter_{it}")
+        logging.info(
+            "Pruned checkpoints %s in %.2f s (rewrote %d bytes of history into iter_%d).",
+            doomed,
+            time.perf_counter() - start,
+            rewritten,
+            base,
+        )
         return doomed
 
     def load(

@@ -63,6 +63,40 @@ def load_config(config_path: Path) -> dict[str, Any]:
     return resolve_config_paths(config, config_path.parent)
 
 
+RUN_LOCK_NAME = ".run.lock"
+
+
+def acquire_run_lock(outdir: Path) -> int:
+    """Take an exclusive, non-blocking flock on ``<outdir>/.run.lock``.
+
+    Returns the open descriptor; the lock lives as long as it stays open and the
+    kernel drops it when the process exits for any reason. Raises RuntimeError if
+    another process holds it (e.g. a requeued job while the first is still alive),
+    so two heads never write the same iter_* and checkpoints. The file is hidden
+    and is not an ``iter_*`` directory, so it never trips the fresh-run guard.
+    """
+    import fcntl
+
+    path = Path(outdir) / RUN_LOCK_NAME
+    fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise RuntimeError(
+            f"another trails-md process holds {path}: a run is already writing to "
+            f"{outdir}. Refusing to start a second one on the same outdir."
+        ) from None
+    except OSError as exc:  # filesystem without flock support
+        logging.warning(
+            "Could not lock %s (%s); continuing WITHOUT protection against a "
+            "second process on the same outdir.",
+            path,
+            exc,
+        )
+    return fd
+
+
 def run(
     config: dict[str, Any],
     iterations: int,
@@ -72,6 +106,19 @@ def run(
     from trails_md.core import TrailsMDCore
 
     sampler = TrailsMDCore(config, resume=resume is not None)
+    lock_fd = acquire_run_lock(sampler.outdir)
+    try:
+        return _run_locked(sampler, iterations, resume, ignore_missing_history)
+    finally:
+        os.close(lock_fd)
+
+
+def _run_locked(
+    sampler: Any,
+    iterations: int,
+    resume: str | int | None,
+    ignore_missing_history: bool,
+) -> tuple[Path, int]:
     if resume is not None:
         from trails_md.core import refuse_if_compacted
 
@@ -107,6 +154,10 @@ def run(
         if result.get("converged"):
             print(f"Converged: {result.get('convergence_reason')}")
             break
+
+    # With checkpoint_freq > 1 the last iteration is usually not a checkpoint
+    # iteration: checkpoint it so the run ends resumable at its last row.
+    sampler.save_final_checkpoint()
 
     # Persist a machine-readable campaign outcome next to the outputs so tooling
     # (validators, analysis, an HPC benchmarking workflow) does not have
