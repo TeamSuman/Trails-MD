@@ -5,7 +5,7 @@ the full-system files once the compact copy has been verified).
 Usage::
 
     python tools/compact_run.py RUN_DIR --tpr REF_TPR [--keep-selection "protein"]
-        [--merge 5] [--bank-frames FILE] [--delete]
+        [--merge 5] [--bank-frames FILE] [--delete [--allow-incomplete]]
 
 Writes into ``RUN_DIR/compact/``:
 
@@ -31,11 +31,18 @@ iteration the walker count and total frame count equal ``output.log``.
 ``--delete`` (only after a fully successful verification in the SAME invocation)
 removes, for every verified segment except those of the protected iterations (the
 highest ``iter_*`` directory and the highest logged iteration), the source
-``iteration_<k>_<i>.xtc``, its ``.gpu.json`` / ``.endstate.npz`` sidecars and the
-hidden MDAnalysis ``.<name>_offsets.npz``/``.lock`` files; then prunes ``checkpoints/``
-to the last two complete checkpoints through ``CheckpointManager.prune`` (which makes
-the oldest kept checkpoint self-contained). Nothing else is removed: ``cvs.npz``,
-``features.npz``, ``failed_walker_*`` quarantine folders and stray files stay.
+``iteration_<k>_<i>.xtc``, its ``.gpu.json`` sidecar and the hidden MDAnalysis
+``.<name>_offsets.npz``/``.lock`` files; then prunes ``checkpoints/`` to the last two
+complete checkpoints through ``CheckpointManager.prune`` (which makes the oldest kept
+checkpoint self-contained). Nothing else is removed: ``*.endstate.npz`` (full-system
+positions + velocities), ``cvs.npz``, ``features.npz``, ``failed_walker_*`` quarantine
+folders and stray files stay. Before the first source is unlinked, ``RUN_DIR/COMPACTED``
+is written durably; the core refuses to resume a run carrying it.
+
+``--delete`` is refused (exit 1, nothing deleted) when any ``iter_*`` directory has no
+``output.log`` row -- the signature of a run still in progress or crashed mid-iteration
+-- unless ``--allow-incomplete`` is given. It is also refused as a whole when a
+candidate ``iter_*`` directory or source file is a symlink or resolves outside RUN_DIR.
 
 Lineage (parent of each walker) comes from the core's own records in the checkpoint
 history (``walker_parents``/``next_walker_parents``). For iterations no checkpoint
@@ -43,8 +50,10 @@ covers, ``output.log``'s ``spawn_indices`` are decoded against the per-segment f
 counts, but only if that decoding reproduces the checkpoint lineage exactly on every
 iteration both cover; otherwise the parent is written as ``NA``.
 
-Exit status: 0 on success (including a run with nothing left to do), 1 on any
-verification or consistency failure (nothing is deleted), 2 on usage errors.
+Exit status: 0 on success (including a run with nothing left to do); 1 on any
+verification or consistency failure (nothing is deleted), on a refused ``--delete``, or
+when checkpoint pruning fails after a verified deletion; 2 on usage errors (bad
+arguments, missing RUN_DIR or bank file, ``--merge < 1``).
 """
 
 from __future__ import annotations
@@ -68,7 +77,10 @@ MANIFEST_VERSION = 1
 SEG_RE = re.compile(r"^iteration_(\d+)_(\d+)\.xtc$")
 ITER_DIR_RE = re.compile(r"^iter_(\d+)$")
 KEY_RE = re.compile(r"^(-?\d+):(\d+):(\d+)$")
-SIDECAR_SUFFIXES = (".gpu.json", ".endstate.npz")
+# Never ``.endstate.npz``: it holds full-system positions AND velocities that are
+# not in compact/ (needed to continue dynamics), so it is always kept.
+SIDECAR_SUFFIXES = (".gpu.json",)
+COMPACTED_MARKER = "COMPACTED"  # must match trails_md.core.COMPACTED_MARKER
 SEGMENT_COLUMNS = [
     "iteration",
     "walker",
@@ -121,6 +133,14 @@ def _sha256(path: Path) -> str:
 
 
 def _fsync_file(path: Path) -> None:
+    fd = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path: Path) -> None:
     fd = os.open(str(path), os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -614,6 +634,7 @@ def _write_protein_pdb(top: str, sel_idx: np.ndarray, merged: Path, out: Path) -
     u.dimensions = triclinic_box(*(frame.box * 10.0))
     tmp = out.with_name(f".{out.name}.partial.pdb")
     u.atoms[sel_idx].write(str(tmp))
+    _fsync_file(tmp)
     os.replace(tmp, out)
 
 
@@ -641,11 +662,7 @@ def _source_bytes(run_dir: Path) -> int:
 
 
 def compact(args: argparse.Namespace) -> int:
-    run_dir = Path(args.run_dir).resolve()
-    if not run_dir.is_dir():
-        raise CompactError(f"{run_dir} is not a directory")
-    if args.merge < 1:
-        raise CompactError("--merge must be >= 1")
+    run_dir = Path(args.run_dir).resolve()  # resolved ONCE; all paths derive from it
     compact_dir = run_dir / "compact"
     compact_dir.mkdir(exist_ok=True)
     lock_fd = os.open(str(compact_dir / ".compact.lock"), os.O_CREAT | os.O_RDWR, 0o644)
@@ -656,7 +673,7 @@ def compact(args: argparse.Namespace) -> int:
         raise CompactError(f"another compact_run holds {compact_dir}/.compact.lock") from exc
     try:
         return _compact_locked(args, run_dir, compact_dir)
-    except CompactError:
+    except BaseException:  # noqa: BLE001 - any failure leaves compact/ unvouched
         verified = compact_dir / "VERIFIED"
         if verified.exists():
             verified.unlink()
@@ -740,6 +757,13 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
                 "sources of this merged file were already deleted; it cannot be rebuilt. "
                 "Inspect manually."
             )
+        if changed:
+            unlogged = [k for k in g["iterations"] if k not in present]
+            if unlogged:
+                raise CompactError(
+                    f"{g['file']}: sources changed but iteration(s) {unlogged} have no "
+                    "output.log row; cannot rebuild"
+                )
         (rebuild if changed else keep).append(g)
     new_iters = [k for k in completed if k not in prev_iter]
     chunks: list[list[int]] = [list(g["iterations"]) for g in rebuild]
@@ -871,10 +895,13 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
         + "\n",
     )
 
+    _fsync_dir(compact_dir)  # every rename above is durable before anything is unlinked
+
     bytes_before = _source_bytes(run_dir)
     deleted: int = 0
     pruned: Any = []
-    if args.delete:
+    refused_live = bool(args.delete and skipped and not args.allow_incomplete)
+    if args.delete and not refused_live:
         deleted, pruned = _delete(run_dir, compact_dir, groups, protected)
     bytes_after = _source_bytes(run_dir)
     compact_bytes = sum(p.stat().st_size for p in compact_dir.iterdir() if p.is_file())
@@ -896,11 +923,61 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
     if skipped:
         print(f"  WARNING: iteration dirs without output.log row left untouched: {skipped}")
     print("  status: VERIFIED")
+    if refused_live:
+        print(
+            f"compact_run: ERROR: iteration dir(s) {skipped} have no output.log row: the run "
+            "may still be running (or crashed mid-iteration). --delete refused, nothing "
+            "deleted; compact/ is verified. Re-run with --allow-incomplete if the run is "
+            "certainly finished.",
+            file=sys.stderr,
+        )
+        return 1
     if isinstance(pruned, str):
         print(f"compact_run: ERROR: checkpoint pruning {pruned}; trajectories were deleted "
               "as verified, checkpoints/ left as the manager left it.", file=sys.stderr)
         return 1
     return 0
+
+
+def _tool_commit() -> str | None:
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=True,
+        )
+        return out.stdout.strip() or None
+    except Exception:  # noqa: BLE001 - provenance only
+        return None
+
+
+def _write_compacted_marker(run_dir: Path, compact_dir: Path, iterations: list[int]) -> None:
+    """Durably mark RUN_DIR as compacted BEFORE the first source is unlinked: the core
+    refuses to resume such a run (its cumulative spawning pool is gone)."""
+    import datetime
+
+    marker = run_dir / COMPACTED_MARKER
+    previous: list[int] = []
+    if marker.exists():
+        try:
+            previous = [int(k) for k in json.loads(marker.read_text()).get("iterations_deleted", [])]
+        except (ValueError, TypeError, AttributeError):
+            previous = []
+    payload = {
+        "compacted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "tool": "tools/compact_run.py",
+        "tool_commit": _tool_commit(),
+        "iterations_deleted": sorted(set(previous) | set(iterations)),
+        "compact_dir": str(compact_dir),
+    }
+    tmp = marker.with_name(f".{marker.name}.partial")
+    with open(tmp, "w") as handle:
+        handle.write(json.dumps(payload, indent=1) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, marker)
+    _fsync_dir(run_dir)
 
 
 def _delete(
@@ -911,24 +988,36 @@ def _delete(
     if not (compact_dir / "VERIFIED").is_file():
         raise CompactError("VERIFIED missing; refusing to delete")
     plan: list[Path] = []
+    xtc_iters: set[int] = set()
     for g in groups:
         for s in g["segments"]:
             k, w = int(s["iteration"]), int(s["walker"])
             if k in protected:
                 continue
+            iter_dir = run_dir / f"iter_{k}"
             src = run_dir / s["source"]
             m = SEG_RE.match(src.name)
             if (
-                src.parent != run_dir / f"iter_{k}"
+                src.parent != iter_dir
                 or m is None
                 or (int(m.group(1)), int(m.group(2))) != (k, w)
             ):
                 raise CompactError(f"refusing to delete unexpected path {src}")
+            # Never follow links out of RUN_DIR: refuse the whole delete instead.
+            if iter_dir.is_symlink() or src.is_symlink():
+                raise CompactError(f"{iter_dir} or {src} is a symlink; refusing to delete")
+            if iter_dir.exists() and iter_dir.resolve() != iter_dir:
+                raise CompactError(f"{iter_dir} resolves outside RUN_DIR; refusing to delete")
             if src.exists():
+                if src.resolve().parent != iter_dir.resolve():
+                    raise CompactError(f"{src} resolves outside {iter_dir}; refusing to delete")
                 if _stat_sig(src) != (s.get("src_size"), s.get("src_mtime_ns")):
                     raise CompactError(f"{src} changed since verification; refusing to delete")
                 plan.append(src)
+                xtc_iters.add(k)
             plan.extend(p for p in _sidecars(src) if p.exists())
+    if xtc_iters:
+        _write_compacted_marker(run_dir, compact_dir, sorted(xtc_iters))
     for path in plan:
         _unlink(path)
     pruned: list[int] = []
@@ -953,11 +1042,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--merge", type=int, default=5, help="iterations per merged file")
     p.add_argument("--bank-frames", help="TSV (iteration, walker, frame) of full-system frames to keep")
     p.add_argument("--delete", action="store_true", help="delete verified full-system sources")
+    p.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="allow --delete although some iter_* directory has no output.log row "
+        "(i.e. the run may still be running or crashed mid-iteration)",
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.merge < 1:
+        parser.error("--merge must be >= 1")  # exit 2
+    if not Path(args.run_dir).is_dir():
+        parser.error(f"{args.run_dir} is not a directory")
+    if args.bank_frames and not Path(args.bank_frames).is_file():
+        parser.error(f"--bank-frames {args.bank_frames} not found")
     if not logging.getLogger().handlers:
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     try:

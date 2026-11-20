@@ -72,6 +72,10 @@ def run(
     from trails_md.core import TrailsMDCore
 
     sampler = TrailsMDCore(config, resume=resume is not None)
+    if resume is not None:
+        from trails_md.core import refuse_if_compacted
+
+        refuse_if_compacted(sampler.outdir)  # fail before preflight/engine setup
     sampler.validate_preflight()
     sampler.prepare()
 

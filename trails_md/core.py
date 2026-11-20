@@ -30,6 +30,19 @@ from trails_md.spawners.history import pooled_history_iterations, projection_dim
 from trails_md.utils.seeds import SeedManager
 from trails_md.workflows.parallel import run_iteration_parallel
 
+COMPACTED_MARKER = "COMPACTED"  # written by tools/compact_run.py before deleting sources
+
+
+def refuse_if_compacted(outdir: Path) -> None:
+    """Raise if ``outdir`` was compacted: its cumulative spawning pool is gone."""
+    marker = Path(outdir) / COMPACTED_MARKER
+    if marker.exists():
+        raise RuntimeError(
+            f"{outdir} was compacted (see {marker}): its full-system trajectories were "
+            "deleted after protein-only retention, so the run cannot be resumed or "
+            "extended with cumulative-history spawning. Start a new run instead."
+        )
+
 
 class TrailsMDCore:
     """Main orchestrator for the Trails-MD framework."""
@@ -266,6 +279,7 @@ class TrailsMDCore:
 
     def restore_checkpoint(self, iteration: int, ignore_missing_history: bool = False):
         """Restore sampler state from a saved checkpoint and resume at the next iteration."""
+        refuse_if_compacted(self.outdir)
         restored_model = self.space_model
         if restored_model is None and is_adaptive_space(self.config.space_mode):
             from trails_md.spaces import AdaptiveSpaceModel

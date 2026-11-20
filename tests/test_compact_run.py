@@ -89,8 +89,8 @@ def build_run(
     checkpoints=(0, 1, 2),
     spawn_scheme: str = "uniform",
 ) -> tuple[Path, Path]:
-    local = spawn_scheme == "we"  # WE spawn indices are local to the iteration
     """Create a finished synthetic TRAILS-MD run; return (run_dir, topology)."""
+    local = spawn_scheme == "we"  # WE spawn indices are local to the iteration
     frames = frames or [[5, 5], [5, 5], [5, 5]]
     parents = DEFAULT_PARENTS if parents is None else parents
     run = root / "run"
@@ -354,7 +354,12 @@ def test_delete_keeps_last_iteration_and_checkpoints(tmp_path):
     assert run_tool(run, top, "--delete") == 0
     for k in (0, 1):
         names = sorted(p.name for p in (run / f"iter_{k}").iterdir())
-        assert names == sorted(["cvs.npz", "features.npz"] + (["failed_walker_7"] if k == 1 else []))
+        endstates = [f"iteration_{k}_{w}.xtc.endstate.npz" for w in (0, 1)]
+        assert names == sorted(
+            ["cvs.npz", "features.npz", *endstates] + (["failed_walker_7"] if k == 1 else [])
+        )
+    # Endstates hold full-system positions + velocities not in compact/: never deleted.
+    assert (run / "iter_0" / "iteration_0_0.xtc.endstate.npz").exists()
     assert (run / "iter_1" / "failed_walker_7" / "iteration_1_7.xtc").exists()
     # Last iteration untouched, sidecars included.
     assert {p.name: p.read_bytes() for p in (run / "iter_2").iterdir() if p.is_file()} == last_before
@@ -402,7 +407,9 @@ def test_bank_frames_written_full_system(tmp_path):
     assert run_tool(run, top, "--delete") == 0
     # A different bank whose sources are gone cannot be built -> failure, no deletion.
     bank.write_text("iteration\twalker\tframe\n0\t0\t1\n")
-    assert run_tool(run, top, "--bank-frames", str(bank)) != 0
+    src = source_files(run)
+    assert run_tool(run, top, "--bank-frames", str(bank), "--delete") != 0
+    assert source_files(run) == src
 
 
 def test_interrupted_run_then_rerun(tmp_path, monkeypatch):
@@ -445,7 +452,10 @@ def test_interrupted_delete_then_rerun(tmp_path, monkeypatch):
         run_tool(run, top, "--delete")
     monkeypatch.undo()
     assert run_tool(run, top, "--delete") == 0
-    assert sorted(p.name for p in (run / "iter_0").iterdir()) == ["cvs.npz", "features.npz"]
+    assert sorted(p.name for p in (run / "iter_0").iterdir()) == [
+        "cvs.npz", "features.npz",
+        "iteration_0_0.xtc.endstate.npz", "iteration_0_1.xtc.endstate.npz",
+    ]
     assert_compact_matches_sources(run, [[5, 5], [5, 5], [5, 5]])
 
 
@@ -593,3 +603,144 @@ def test_no_delete_when_a_non_sampled_frame_is_wrong(tmp_path, monkeypatch):
     assert run_tool(run, top, "--delete") != 0
     assert source_files(run) == before
     assert not (run / "compact" / "VERIFIED").exists()
+
+
+# ------------------------------------------------------------- fix round 1 tests
+def test_delete_refused_on_possibly_live_run(tmp_path, capsys):
+    run, top = build_run(tmp_path)
+    (run / "iter_3").mkdir()  # in-flight iteration: no output.log row yet
+    write_segment(run / "iter_3" / "iteration_3_0.xtc", 3, 0, 2)
+    before = source_files(run)
+    assert run_tool(run, top, "--delete") == 1
+    assert "--allow-incomplete" in capsys.readouterr().err
+    assert source_files(run) == before
+    assert not (run / "COMPACTED").exists()
+    assert (run / "compact" / "VERIFIED").exists()  # compaction itself is fine
+
+    assert run_tool(run, top, "--delete", "--allow-incomplete") == 0
+    assert not (run / "iter_1" / "iteration_1_0.xtc").exists()
+    # Both the highest logged iteration and the in-flight one are protected.
+    assert (run / "iter_2" / "iteration_2_0.xtc").exists()
+    assert (run / "iter_3" / "iteration_3_0.xtc").exists()
+
+
+def test_symlinked_iter_dir_refuses_delete(tmp_path):
+    run, top = build_run(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (run / "iter_0").rename(outside / "iter_0")
+    (run / "iter_0").symlink_to(outside / "iter_0", target_is_directory=True)
+    outside_before = {p.name: p.read_bytes() for p in (outside / "iter_0").iterdir()}
+    run_before = source_files(run)
+
+    assert run_tool(run, top) == 0  # read-only compaction may follow the link
+    assert run_tool(run, top, "--delete") == 1
+    assert {p.name: p.read_bytes() for p in (outside / "iter_0").iterdir()} == outside_before
+    assert source_files(run) == run_before  # whole delete refused, not just iter_0
+    assert not (run / "COMPACTED").exists()
+
+
+def test_symlinked_segment_file_refuses_delete(tmp_path):
+    run, top = build_run(tmp_path)
+    outside = tmp_path / "elsewhere.xtc"
+    victim = run / "iter_1" / "iteration_1_0.xtc"
+    victim.rename(outside)
+    victim.symlink_to(outside)
+    assert run_tool(run, top, "--delete") == 1
+    assert outside.exists() and victim.is_symlink()
+    assert (run / "iter_0" / "iteration_0_0.xtc").exists()
+
+
+def test_compacted_marker_written_before_unlink(tmp_path, monkeypatch):
+    run, top = build_run(tmp_path)
+    seen = []
+    real = compact_run._unlink
+
+    def spy(path):
+        seen.append((run / "COMPACTED").exists())
+        real(path)
+
+    monkeypatch.setattr(compact_run, "_unlink", spy)
+    assert run_tool(run, top) == 0
+    assert not (run / "COMPACTED").exists()  # nothing deleted -> no marker
+    assert run_tool(run, top, "--delete") == 0
+    assert seen and all(seen)
+    marker = json.loads((run / "COMPACTED").read_text())
+    assert marker["iterations_deleted"] == [0, 1]
+    assert marker["compact_dir"] == str(run / "compact")
+    assert "compacted_at" in marker and "tool_commit" in marker
+    mtime = (run / "COMPACTED").stat().st_mtime_ns
+    assert run_tool(run, top, "--delete") == 0  # no-op rerun leaves the marker alone
+    assert (run / "COMPACTED").stat().st_mtime_ns == mtime
+
+
+def test_any_exception_clears_verified(tmp_path, monkeypatch):
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top) == 0
+
+    def boom(*a, **k):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(compact_run, "derive_lineage", boom)
+    with pytest.raises(RuntimeError):
+        run_tool(run, top)
+    assert not (run / "compact" / "VERIFIED").exists()
+
+
+def test_rebuild_of_unlogged_iteration_is_a_compact_error(tmp_path, capsys):
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top) == 0
+    log_path = run / "output.log"
+    lines = log_path.read_text().splitlines()
+    log_path.write_text("\n".join(ln for ln in lines if not ln.startswith("2\t")) + "\n")
+    os.utime(run / "iter_2" / "iteration_2_0.xtc", ns=(7, 7))  # forces a rebuild
+    assert run_tool(run, top) == 1
+    assert "no output.log row" in capsys.readouterr().err
+
+
+def test_usage_errors_exit_2(tmp_path):
+    run, top = build_run(tmp_path)
+    with pytest.raises(SystemExit) as e:
+        run_tool(run, top, "--merge", "0")
+    assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        compact_run.main([str(tmp_path / "nope"), "--tpr", str(top)])
+    assert e.value.code == 2
+
+
+def _core_config(outdir):
+    return {
+        "system": {"conf_file": "a.gro", "top_file": "a.top"},
+        "engine": {"md_engine": "openmm"},
+        "spawning": {"spawn_scheme": "density"},
+        "outdir": str(outdir),
+    }
+
+
+def test_core_refuses_to_resume_compacted_run(tmp_path, monkeypatch):
+    from trails_md import cli
+    from trails_md.core import TrailsMDCore
+
+    (tmp_path / "iter_0").mkdir()
+    (tmp_path / "COMPACTED").write_text("{}")
+    core = TrailsMDCore(_core_config(tmp_path), resume=True)
+    with pytest.raises(RuntimeError, match="compacted"):
+        core.restore_checkpoint(0)
+
+    def unreachable(self):
+        raise AssertionError("preflight must not run for a compacted resume")
+
+    monkeypatch.setattr(TrailsMDCore, "validate_preflight", unreachable)
+    for resume in ("latest", 0):
+        with pytest.raises(RuntimeError, match="compacted"):
+            cli.run(_core_config(tmp_path), iterations=1, resume=resume)
+
+
+def test_check_config_still_works_on_compacted_run(tmp_path, monkeypatch):
+    from trails_md import cli
+    from trails_md.core import TrailsMDCore
+
+    (tmp_path / "iter_0").mkdir()
+    (tmp_path / "COMPACTED").write_text("{}")
+    monkeypatch.setattr(TrailsMDCore, "validate_preflight", lambda self: None)
+    assert cli.check_config(_core_config(tmp_path)) == tmp_path
