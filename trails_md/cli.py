@@ -65,7 +65,7 @@ def run(
 ) -> tuple[Path, int]:
     from trails_md.core import TrailsMDCore
 
-    sampler = TrailsMDCore(config)
+    sampler = TrailsMDCore(config, resume=resume is not None)
     sampler.validate_preflight()
     sampler.prepare()
 
@@ -125,7 +125,8 @@ def run(
 def check_config(config: dict[str, Any]) -> Path:
     from trails_md.core import TrailsMDCore
 
-    sampler = TrailsMDCore(config)
+    # check-config only validates; it never writes iterations, so a used outdir is fine.
+    sampler = TrailsMDCore(config, resume=True)
     sampler.validate_preflight()
     return sampler.outdir
 
