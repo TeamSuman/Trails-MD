@@ -1,0 +1,595 @@
+"""Tests for ``tools/compact_run.py`` (protein-only retention of finished runs).
+
+The tool is destructive under ``--delete``, so most of these tests are about what it
+must NOT delete: nothing whose content is not verifiably in ``compact/``.
+
+The synthetic run mirrors the on-disk layout TRAILS-MD writes (``trails_md/core.py``):
+``output.log`` with per-iteration rows (``spawn_indices`` = global frame indices into
+the cumulative pool), ``iter_<k>/iteration_<k>_<i>.xtc`` plus sidecars, and
+delta checkpoints written by the real ``CheckpointManager`` whose history carries the
+core's own lineage records (``walker_parents`` / ``next_walker_parents``).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tools import compact_run
+
+mda = pytest.importorskip("MDAnalysis")
+from MDAnalysis.lib.formats.libmdaxdr import XTCFile  # noqa: E402
+
+from trails_md.checkpoints.manager import (  # noqa: E402
+    CheckpointManager,
+    reconstruct_history,
+)
+from trails_md.paths import build_frame_records, frame_key  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+N_PROT, N_WAT = 30, 60
+N_ATOMS = N_PROT + N_WAT
+
+# Parents chosen for the default 3-iteration x 2-walker run:
+# (iteration, walker) -> (parent iteration, parent walker, parent frame)
+DEFAULT_PARENTS = {
+    (1, 0): (0, 1, 2),
+    (1, 1): (0, 0, 4),
+    (2, 0): (0, 0, 1),  # reaches back into history (cumulative pool)
+    (2, 1): (1, 1, 3),
+}
+
+
+# --------------------------------------------------------------------------- helpers
+def write_topology(path: Path) -> Path:
+    n_res = N_PROT // 3 + N_WAT // 3
+    resindex = np.repeat(np.arange(n_res), 3)
+    u = mda.Universe.empty(N_ATOMS, n_residues=n_res, atom_resindex=resindex, trajectory=True)
+    u.add_TopologyAttr("name", ["N", "CA", "C"] * (N_PROT // 3) + ["OW", "HW1", "HW2"] * (N_WAT // 3))
+    u.add_TopologyAttr("type", ["N", "C", "C"] * (N_PROT // 3) + ["O", "H", "H"] * (N_WAT // 3))
+    u.add_TopologyAttr("resname", ["ALA"] * (N_PROT // 3) + ["SOL"] * (N_WAT // 3))
+    u.add_TopologyAttr("resid", np.arange(1, n_res + 1))
+    u.atoms.positions = np.random.default_rng(1).uniform(0, 30, (N_ATOMS, 3))
+    u.dimensions = [30, 30, 30, 90, 90, 90]
+    u.atoms.write(str(path))
+    return path
+
+
+def frame_coords(k: int, w: int, f: int) -> np.ndarray:
+    rng = np.random.default_rng(1000 * k + 100 * w + f)
+    return np.round(rng.uniform(0.0, 3.0, (N_ATOMS, 3)), 3).astype(np.float32)
+
+
+def frame_box(k: int, f: int) -> np.ndarray:
+    return np.diag([3.0 + 0.01 * k + 0.001 * f, 3.1, 3.2]).astype(np.float32)
+
+
+def write_segment(path: Path, k: int, w: int, n: int) -> None:
+    with XTCFile(str(path), "w") as fh:
+        for f in range(n):
+            fh.write(frame_coords(k, w, f), frame_box(k, f), f * 5000, f * 10.0)
+
+
+def read_xtc(path: Path):
+    with XTCFile(str(path)) as fh:
+        n = len(fh.offsets)
+        return [fh.read() for _ in range(n)]
+
+
+def build_run(
+    root: Path,
+    frames=None,
+    parents=None,
+    checkpoints=(0, 1, 2),
+    spawn_scheme: str = "uniform",
+) -> tuple[Path, Path]:
+    local = spawn_scheme == "we"  # WE spawn indices are local to the iteration
+    """Create a finished synthetic TRAILS-MD run; return (run_dir, topology)."""
+    frames = frames or [[5, 5], [5, 5], [5, 5]]
+    parents = DEFAULT_PARENTS if parents is None else parents
+    run = root / "run"
+    run.mkdir(parents=True)
+    top = write_topology(root / "top.pdb")
+    n_iter = len(frames)
+
+    # Global offset of (k, w) in the cumulative pool of iterations 0..K.
+    offsets: dict[tuple[int, int], int] = {}
+    total = 0
+    for k in range(n_iter):
+        for w, n in enumerate(frames[k]):
+            offsets[(k, w)] = total
+            total += n
+
+    history: dict = {}
+    mgr = CheckpointManager(str(run / "checkpoints"))
+    header = [
+        "# Trails-MD run log",
+        f"# outdir={run}",
+        "# md_engine=gromacs",
+        "# space_mode=physical",
+        f"# spawn_scheme={spawn_scheme}",
+        "# walker=2",
+        "iteration\trunner_s\tanalysis_s\ttotal_s\tsuccessful_walkers\tfailed_walkers\t"
+        "frames_this_iteration\tcumulative_frames\toccupied_bins\ttotal_bins\t"
+        "exploration_fraction\tspawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir\tn_failed",
+    ]
+    rows = []
+    cumulative = 0
+    for k in range(n_iter):
+        d = run / f"iter_{k}"
+        d.mkdir()
+        trajs = []
+        for w, n in enumerate(frames[k]):
+            p = d / f"iteration_{k}_{w}.xtc"
+            write_segment(p, k, w, n)
+            Path(f"{p}.gpu.json").write_text("{}")
+            np.savez(f"{p}.endstate.npz", x=np.zeros(3))
+            trajs.append(str(p))
+        n_k = sum(frames[k])
+        cumulative += n_k
+        np.savez_compressed(d / "cvs.npz", cvs=np.zeros((n_k, 2)))
+        np.savez_compressed(d / "features.npz", features=np.zeros((n_k, 4)))
+        walker_parents = [
+            frame_key(*parents[(k, w)]) if (k, w) in parents else None
+            for w in range(len(frames[k]))
+        ]
+        # build_frame_records reads every XTC through MDAnalysis -> creates the hidden
+        # .iteration_k_i.xtc_offsets.npz / .lock sidecars, as a real run does.
+        records = build_frame_records(
+            iteration=k,
+            trajectories=trajs,
+            points=np.zeros((n_k, 2)),
+            walker_parents=walker_parents,
+        )
+        if k + 1 < n_iter:
+            nxt = [parents[(k + 1, w)] for w in range(len(frames[k + 1]))]
+            base = offsets[(k, 0)] if local else 0
+            spawn = [offsets[(pk, pw)] - base + pf for pk, pw, pf in nxt]
+            next_parents = [frame_key(*p) for p in nxt]
+        else:
+            local_idx = [0, 3]
+            base = 0 if local else offsets[(k, 0)]
+            spawn = [base + i for i in local_idx]
+            next_parents = [records[i]["key"] for i in local_idx]
+        history[k] = {
+            "projection": np.zeros((n_k, 2)),
+            "spawning_scheme": spawn_scheme,
+            "trajectories": trajs,
+            "spawn_indices": spawn,
+            "frames": records,
+            "walker_parents": walker_parents,
+            "next_walker_parents": next_parents,
+        }
+        if k in checkpoints:
+            mgr.save(iteration=k, space_model=None, scaler=None, bin_state={}, history=dict(history))
+        rows.append(
+            "\t".join(
+                str(v)
+                for v in [
+                    k, "1.0", "0.1", "1.1", len(frames[k]), 0, n_k, cumulative, 3, 10, "0.3",
+                    json.dumps(spawn), d / "cvs.npz", d, run / "checkpoints" / f"iter_{k}", 0,
+                ]
+            )
+        )
+    (run / "output.log").write_text("\n".join(header + rows) + "\n")
+    return run, top
+
+
+def run_tool(run: Path, top: Path, *extra: str) -> int:
+    return compact_run.main([str(run), "--tpr", str(top), *extra])
+
+
+def source_files(run: Path) -> dict[str, bytes]:
+    """Every file under iter_* (incl. hidden sidecars) and checkpoints/, with content."""
+    out = {}
+    for sub in sorted(run.iterdir()):
+        if sub.name.startswith("iter_") or sub.name == "checkpoints":
+            for p in sorted(sub.rglob("*")):
+                if p.is_file():
+                    out[str(p.relative_to(run))] = p.read_bytes()
+    return out
+
+
+def read_segments(run: Path) -> list[dict[str, str]]:
+    lines = (run / "compact" / "segments.tsv").read_text().splitlines()
+    cols = lines[0].split("\t")
+    return [dict(zip(cols, line.split("\t"), strict=True)) for line in lines[1:]]
+
+
+def assert_compact_matches_sources(run: Path, frames) -> None:
+    """Every frame (not just the sampled ones) of the compact output equals the source."""
+    segs = read_segments(run)
+    merged_cache: dict[str, list] = {}
+    for row in segs:
+        k, w = int(row["iteration"]), int(row["walker"])
+        n, first = int(row["n_frames"]), int(row["first_frame_index"])
+        assert n == frames[k][w]
+        merged = merged_cache.setdefault(row["merged_file"], read_xtc(run / "compact" / row["merged_file"]))
+        for f in range(n):
+            m = merged[first + f]
+            assert m.x.shape == (N_PROT, 3)
+            np.testing.assert_allclose(m.x, frame_coords(k, w, f)[:N_PROT], atol=1e-3)
+            np.testing.assert_allclose(m.box, frame_box(k, f), atol=1e-6)
+            assert m.time == pytest.approx(f * 10.0)
+            assert m.step == f * 5000
+
+
+# --------------------------------------------------------------------------- tests
+def test_merged_frame_counts_and_coords(tmp_path):
+    frames = [[5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames)
+    before = source_files(run)
+
+    assert run_tool(run, top, "--merge", "2") == 0
+
+    compact = run / "compact"
+    assert (compact / "VERIFIED").exists()
+    assert sorted(p.name for p in compact.glob("protein_iter_*.xtc")) == [
+        "protein_iter_0-1.xtc",
+        "protein_iter_2-2.xtc",
+    ]
+    assert len(read_xtc(compact / "protein_iter_0-1.xtc")) == 20
+    assert len(read_xtc(compact / "protein_iter_2-2.xtc")) == 10
+    assert_compact_matches_sources(run, frames)
+    pdb = mda.Universe(str(compact / "protein.pdb"))
+    assert pdb.atoms.n_atoms == N_PROT
+    # Merged files are readable with protein.pdb as topology.
+    u = mda.Universe(str(compact / "protein.pdb"), str(compact / "protein_iter_0-1.xtc"))
+    assert len(u.trajectory) == 20
+    # Without --delete nothing in the run is touched.
+    assert source_files(run) == before
+
+
+def test_segments_table_matches_lineage(tmp_path):
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top, "--merge", "2") == 0
+    segs = read_segments(run)
+    assert list(segs[0]) == [
+        "iteration", "walker", "parent_iteration", "parent_walker", "parent_frame",
+        "n_frames", "merged_file", "first_frame_index",
+    ]
+    order = [(int(r["iteration"]), int(r["walker"])) for r in segs]
+    assert order == [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]
+    firsts = [int(r["first_frame_index"]) for r in segs]
+    assert firsts == [0, 5, 10, 15, 0, 5]
+    for r in segs:
+        key = (int(r["iteration"]), int(r["walker"]))
+        got = (r["parent_iteration"], r["parent_walker"], r["parent_frame"])
+        if key[0] == 0:
+            assert got == ("NA", "NA", "NA")
+        else:
+            assert tuple(int(x) for x in got) == DEFAULT_PARENTS[key]
+
+
+def test_lineage_from_output_log_when_checkpoint_does_not_cover(tmp_path):
+    # Only iteration 0 is checkpointed: it covers walkers of iterations 0 and 1
+    # (next_walker_parents); iteration 2's parents must come from output.log's
+    # spawn_indices, which are validated against the checkpoint on iteration 1.
+    run, top = build_run(tmp_path, checkpoints=(0,))
+    assert run_tool(run, top) == 0
+    for r in read_segments(run):
+        key = (int(r["iteration"]), int(r["walker"]))
+        if key[0] > 0:
+            got = tuple(int(r[c]) for c in ("parent_iteration", "parent_walker", "parent_frame"))
+            assert got == DEFAULT_PARENTS[key]
+    manifest = json.loads((run / "compact" / "manifest.json").read_text())
+    assert manifest["lineage_source"] == {"0": "none", "1": "checkpoint", "2": "output_log"}
+
+
+def test_lineage_not_invented_without_cross_check(tmp_path):
+    # No checkpoint at all: output.log decoding cannot be cross-validated, so the
+    # tool must write NA rather than guess.
+    run, top = build_run(tmp_path, checkpoints=())
+    assert run_tool(run, top) == 0
+    for r in read_segments(run):
+        assert (r["parent_iteration"], r["parent_walker"], r["parent_frame"]) == ("NA", "NA", "NA")
+
+
+def test_unequal_segment_lengths(tmp_path):
+    frames = [[5, 7], [3, 6], [4, 2]]
+    parents = {(1, 0): (0, 1, 6), (1, 1): (0, 0, 0), (2, 0): (1, 1, 5), (2, 1): (0, 1, 3)}
+    run, top = build_run(tmp_path, frames, parents)
+    assert run_tool(run, top, "--merge", "2") == 0
+    segs = read_segments(run)
+    assert [int(r["n_frames"]) for r in segs] == [5, 7, 3, 6, 4, 2]
+    assert [int(r["first_frame_index"]) for r in segs] == [0, 5, 12, 15, 0, 4]
+    assert_compact_matches_sources(run, frames)
+    for r in segs:
+        key = (int(r["iteration"]), int(r["walker"]))
+        if key in parents:
+            assert tuple(int(r[c]) for c in ("parent_iteration", "parent_walker", "parent_frame")) == parents[key]
+
+
+def test_no_delete_without_verified(tmp_path):
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top) == 0
+    merged = run / "compact" / "protein_iter_0-2.xtc"
+    data = bytearray(merged.read_bytes())
+    data[len(data) // 2] ^= 0xFF  # corrupt one byte in the middle of the merged file
+    merged.write_bytes(bytes(data))
+    before = source_files(run)
+
+    assert run_tool(run, top, "--delete") != 0
+    assert source_files(run) == before
+    assert not (run / "compact" / "VERIFIED").exists()
+
+
+def test_no_delete_when_merge_writes_wrong_coordinates(tmp_path, monkeypatch, capsys):
+    # The copy is wrong but self-consistent (checksum taken of the wrong data, as a
+    # mis-read of the source would be): only the comparison against the source,
+    # re-read independently during verification, can catch it.
+    run, top = build_run(tmp_path)
+    before = source_files(run)
+    real = compact_run._frame_digest
+    seen = {"n": 0}
+
+    def misread(h, xyz, frame):
+        if frame.x.shape[0] == N_ATOMS:  # building (source frame), not verifying
+            if seen["n"] == 12:  # iteration 1, walker 0, frame 2 = its middle frame
+                xyz += 0.01  # in place: the same array is then written
+            seen["n"] += 1
+        real(h, xyz, frame)
+
+    monkeypatch.setattr(compact_run, "_frame_digest", misread)
+    assert run_tool(run, top, "--delete") != 0
+    assert "coordinates differ" in capsys.readouterr().err
+    assert source_files(run) == before
+    assert not (run / "compact" / "VERIFIED").exists()
+
+
+def test_delete_keeps_last_iteration_and_checkpoints(tmp_path):
+    frames = [[5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames)
+    # A GROMACS quarantine folder must survive: it is not a verified segment.
+    (run / "iter_1" / "failed_walker_7").mkdir()
+    (run / "iter_1" / "failed_walker_7" / "iteration_1_7.xtc").write_bytes(b"junk")
+    last_before = {p.name: p.read_bytes() for p in (run / "iter_2").iterdir() if p.is_file()}
+
+    assert run_tool(run, top, "--delete") == 0
+    for k in (0, 1):
+        names = sorted(p.name for p in (run / f"iter_{k}").iterdir())
+        assert names == sorted(["cvs.npz", "features.npz"] + (["failed_walker_7"] if k == 1 else []))
+    assert (run / "iter_1" / "failed_walker_7" / "iteration_1_7.xtc").exists()
+    # Last iteration untouched, sidecars included.
+    assert {p.name: p.read_bytes() for p in (run / "iter_2").iterdir() if p.is_file()} == last_before
+    assert any(n.endswith("_offsets.npz") for n in last_before)
+    # Last two complete checkpoints kept; the oldest kept one is self-contained.
+    assert sorted(p.name for p in (run / "checkpoints").iterdir()) == ["iter_1", "iter_2"]
+    assert set(reconstruct_history(run / "checkpoints", 2)) == {0, 1, 2}
+    assert (run / "compact" / "VERIFIED").exists()
+    assert_compact_matches_sources(run, frames)
+
+
+def test_rerun_is_noop(tmp_path):
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top, "--delete") == 0
+    snap = {
+        p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+        for p in (run / "compact").iterdir()
+        if p.is_file() and not p.name.startswith(".")
+    }
+    src = source_files(run)
+    assert run_tool(run, top, "--delete") == 0
+    assert run_tool(run, top) == 0
+    assert {
+        p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+        for p in (run / "compact").iterdir()
+        if p.is_file() and not p.name.startswith(".")
+    } == snap
+    assert source_files(run) == src
+
+
+def test_bank_frames_written_full_system(tmp_path):
+    run, top = build_run(tmp_path)
+    bank = tmp_path / "bank.tsv"
+    rows = [(0, 1, 3), (2, 0, 4), (1, 0, 0)]
+    bank.write_text("iteration\twalker\tframe\n" + "".join(f"{a}\t{b}\t{c}\n" for a, b, c in rows))
+    assert run_tool(run, top, "--bank-frames", str(bank), "--delete") == 0
+    out = read_xtc(run / "compact" / "bank_full.xtc")
+    assert len(out) == len(rows)
+    for fr, (k, w, f) in zip(out, rows, strict=True):
+        assert fr.x.shape == (N_ATOMS, 3)
+        np.testing.assert_allclose(fr.x, frame_coords(k, w, f), atol=1e-3)
+        np.testing.assert_allclose(fr.box, frame_box(k, f), atol=1e-6)
+    assert (run / "compact" / "bank_frames.tsv").read_text() == bank.read_text()
+    # Bank survives (and is re-verified by checksum) on a rerun without --bank-frames.
+    assert run_tool(run, top, "--delete") == 0
+    # A different bank whose sources are gone cannot be built -> failure, no deletion.
+    bank.write_text("iteration\twalker\tframe\n0\t0\t1\n")
+    assert run_tool(run, top, "--bank-frames", str(bank)) != 0
+
+
+def test_interrupted_run_then_rerun(tmp_path, monkeypatch):
+    frames = [[5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames)
+    before = source_files(run)
+
+    def crash(*a, **k):
+        raise KeyboardInterrupt("simulated crash after merging, before VERIFIED")
+
+    monkeypatch.setattr(compact_run, "_verify_group", crash)
+    with pytest.raises(KeyboardInterrupt):
+        run_tool(run, top, "--delete", "--merge", "2")
+    assert list((run / "compact").glob("protein_iter_*.xtc"))  # merge happened
+    assert not (run / "compact" / "VERIFIED").exists()
+    assert source_files(run) == before  # nothing deleted
+
+    monkeypatch.undo()
+    assert run_tool(run, top, "--delete", "--merge", "2") == 0
+    assert (run / "compact" / "VERIFIED").exists()
+    assert not (run / "iter_0" / "iteration_0_0.xtc").exists()
+    assert (run / "iter_2" / "iteration_2_0.xtc").exists()
+    assert_compact_matches_sources(run, frames)
+    assert run_tool(run, top, "--delete", "--merge", "2") == 0
+
+
+def test_interrupted_delete_then_rerun(tmp_path, monkeypatch):
+    run, top = build_run(tmp_path)
+    real_unlink = compact_run._unlink
+    calls = {"n": 0}
+
+    def flaky(path):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise KeyboardInterrupt("crash mid-delete")
+        real_unlink(path)
+
+    monkeypatch.setattr(compact_run, "_unlink", flaky)
+    with pytest.raises(KeyboardInterrupt):
+        run_tool(run, top, "--delete")
+    monkeypatch.undo()
+    assert run_tool(run, top, "--delete") == 0
+    assert sorted(p.name for p in (run / "iter_0").iterdir()) == ["cvs.npz", "features.npz"]
+    assert_compact_matches_sources(run, [[5, 5], [5, 5], [5, 5]])
+
+
+@pytest.mark.parametrize("damage", ["missing", "truncated", "frame_boundary"])
+def test_missing_source_segment_fails_without_delete(tmp_path, damage, capsys):
+    run, top = build_run(tmp_path)
+    victim = run / "iter_1" / "iteration_1_1.xtc"
+    if damage == "missing":
+        victim.unlink()
+    elif damage == "truncated":
+        data = victim.read_bytes()
+        victim.write_bytes(data[: len(data) - 200])
+    else:
+        # A clean cut after 4 complete frames: decodes fine, only the frame count
+        # recorded in output.log can expose it.
+        write_segment(victim, 1, 1, 4)
+    before = source_files(run)
+    assert run_tool(run, top, "--delete") != 0
+    err = capsys.readouterr().err
+    if damage == "missing":
+        assert "missing source segment" in err
+    if damage == "frame_boundary":
+        assert "output.log records" in err
+    assert source_files(run) == before
+    assert not (run / "compact" / "VERIFIED").exists()
+
+
+def test_source_rewritten_after_partial_delete_is_refused(tmp_path, capsys):
+    # Iteration 2 is protected (kept), but it shares a merged file with deleted
+    # iterations; if it is rewritten later the stale compact copy cannot be rebuilt.
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top, "--delete") == 0
+    write_segment(run / "iter_2" / "iteration_2_0.xtc", 9, 0, 5)
+    assert run_tool(run, top, "--delete") != 0
+    assert "cannot be rebuilt" in capsys.readouterr().err
+    assert not (run / "compact" / "VERIFIED").exists()
+    assert (run / "iter_2" / "iteration_2_0.xtc").exists()
+
+
+def test_cli_smoke(tmp_path):
+    run, top = build_run(tmp_path)
+    proc = subprocess.run(
+        [sys.executable, str(REPO / "tools" / "compact_run.py"), str(run), "--tpr", str(top)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+        env={**os.environ, "PYTHONPATH": str(REPO)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "segments" in proc.stdout and "bytes" in proc.stdout
+
+
+def test_source_rewritten_without_delete_is_rebuilt(tmp_path):
+    # All sources still present: a rewritten segment (e.g. an iteration re-run on
+    # resume) is simply recompacted.
+    frames = [[5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames)
+    assert run_tool(run, top) == 0
+    write_segment(run / "iter_2" / "iteration_2_0.xtc", 2, 0, 5)  # same content, new mtime
+    os.utime(run / "iter_2" / "iteration_2_0.xtc", ns=(1, 1))
+    assert run_tool(run, top, "--delete") == 0
+    assert_compact_matches_sources(run, frames)
+
+
+def test_source_changed_between_verification_and_delete(tmp_path, monkeypatch, capsys):
+    run, top = build_run(tmp_path)
+    victim = run / "iter_0" / "iteration_0_1.xtc"
+    real = compact_run._source_bytes
+
+    def tamper(run_dir):  # runs after VERIFIED is written, before the deletion
+        os.utime(victim, ns=(5, 5))
+        return real(run_dir)
+
+    monkeypatch.setattr(compact_run, "_source_bytes", tamper)
+    before = {k: v for k, v in source_files(run).items()}
+    assert run_tool(run, top, "--delete") != 0
+    assert "changed since verification" in capsys.readouterr().err
+    assert source_files(run) == before
+
+
+def test_lineage_from_output_log_weighted_ensemble(tmp_path):
+    parents = {(1, 0): (0, 1, 2), (1, 1): (0, 0, 4), (2, 0): (1, 0, 1), (2, 1): (1, 1, 3)}
+    run, top = build_run(tmp_path, parents=parents, checkpoints=(0,), spawn_scheme="we")
+    assert run_tool(run, top) == 0
+    for r in read_segments(run):
+        key = (int(r["iteration"]), int(r["walker"]))
+        if key[0] > 0:
+            got = tuple(int(r[c]) for c in ("parent_iteration", "parent_walker", "parent_frame"))
+            assert got == parents[key]
+
+
+def extend_run(run: Path, k: int, frames=(5, 5)) -> None:
+    """Append a completed iteration k (files + output.log row) to a synthetic run."""
+    d = run / f"iter_{k}"
+    d.mkdir()
+    for w, n in enumerate(frames):
+        write_segment(d / f"iteration_{k}_{w}.xtc", k, w, n)
+    prev_rows = [ln for ln in (run / "output.log").read_text().splitlines() if ln[:1].isdigit()]
+    cumulative = int(prev_rows[-1].split("\t")[7]) + sum(frames)
+    row = [k, "1", "0", "1", len(frames), 0, sum(frames), cumulative, 3, 10, "0.3",
+           json.dumps([0, 1]), d / "cvs.npz", d, "NA", 0]
+    with (run / "output.log").open("a") as fh:
+        fh.write("\t".join(str(v) for v in row) + "\n")
+
+
+def test_extended_run_crash_invalidates_verified(tmp_path, monkeypatch):
+    frames = [[5, 5], [5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames[:3])
+    assert run_tool(run, top) == 0
+    assert (run / "compact" / "VERIFIED").exists()
+    extend_run(run, 3)
+
+    def crash(*a, **k):
+        raise KeyboardInterrupt("crash while recompacting an extended run")
+
+    monkeypatch.setattr(compact_run, "_verify_group", crash)
+    with pytest.raises(KeyboardInterrupt):
+        run_tool(run, top, "--delete")
+    # compact/ now holds an unverified new file: the old VERIFIED must not vouch for it.
+    assert not (run / "compact" / "VERIFIED").exists()
+    assert (run / "iter_0" / "iteration_0_0.xtc").exists()
+    monkeypatch.undo()
+    assert run_tool(run, top, "--delete") == 0
+    assert sorted(p.name for p in (run / "compact").glob("protein_iter_*.xtc")) == [
+        "protein_iter_0-2.xtc", "protein_iter_3-3.xtc"]
+    assert not (run / "iter_2" / "iteration_2_0.xtc").exists()  # no longer the last
+    assert (run / "iter_3" / "iteration_3_0.xtc").exists()
+    assert_compact_matches_sources(run, frames)
+
+
+def test_no_delete_when_a_non_sampled_frame_is_wrong(tmp_path, monkeypatch):
+    # Frame 11 = iteration 1, walker 0, frame 1: not first/middle/last of its
+    # segment, so the sampled source comparison cannot see it. The per-frame
+    # checksum taken while copying must.
+    run, top = build_run(tmp_path)
+    before = source_files(run)
+    real = compact_run._write_frame
+
+    def bad_write(fh, frame, xyz, n_written):
+        if n_written == 11:
+            xyz = xyz + 0.01
+        real(fh, frame, xyz, n_written)
+
+    monkeypatch.setattr(compact_run, "_write_frame", bad_write)
+    assert run_tool(run, top, "--delete") != 0
+    assert source_files(run) == before
+    assert not (run / "compact" / "VERIFIED").exists()
