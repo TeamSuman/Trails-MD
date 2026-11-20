@@ -1,6 +1,23 @@
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class DensityCheck(BaseModel):
+    """Start-up guard: refuse to run if the start box density is out of range."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    topology: Path
+    min: float
+    max: float
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "DensityCheck":
+        if not 0 < self.min <= self.max:
+            raise ValueError("density_check requires 0 < min <= max (g/cm^3)")
+        return self
 
 
 class SystemConfig(BaseModel):
@@ -14,6 +31,9 @@ class SystemConfig(BaseModel):
     initial_trajectory: str | None = None
     trajectory_topology_file: str | None = None
     feature_selection: str = "protein and not (type H)"
+    # Optional start-up density guard (g/cm^3), computed from `topology` masses
+    # (e.g. a GROMACS .tpr) over the box of `conf_file`.
+    density_check: DensityCheck | None = None
 
 
 class EngineConfig(BaseModel):
@@ -38,6 +58,9 @@ class EngineConfig(BaseModel):
     gromacs_mdrun_ntmpi: int = 1
     gromacs_mdrun_ntomp: int | None = None
     gromacs_mdrun_extra_args: list[str] = []
+    # Command prefix for `gmx mdrun` only (never grompp), e.g. an `srun ...` line
+    # that places one mdrun per node from a multi-node allocation.
+    gromacs_mdrun_launcher: list[str] = []
     # Max grompp warnings tolerated. Default 0 (strict): grompp warnings often
     # flag real problems (net charge, atom/molecule-name or coordinate/topology
     # mismatches). Raise deliberately only if you have vetted the warnings.

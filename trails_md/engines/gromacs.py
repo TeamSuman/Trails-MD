@@ -73,6 +73,7 @@ class GromacsEngine(MDEngine):
         gromacs_mdrun_ntmpi: int = 1,
         gromacs_mdrun_ntomp: int | None = None,
         gromacs_mdrun_extra_args: list[str] | None = None,
+        gromacs_mdrun_launcher: list[str] | None = None,
         gromacs_grompp_maxwarn: int = 0,
         **kwargs,  # absorb OpenMM / Amber specific kwargs
     ):
@@ -90,6 +91,7 @@ class GromacsEngine(MDEngine):
         self.gromacs_mdrun_ntmpi = gromacs_mdrun_ntmpi
         self.gromacs_mdrun_ntomp = gromacs_mdrun_ntomp
         self.gromacs_mdrun_extra_args = list(gromacs_mdrun_extra_args or [])
+        self.gromacs_mdrun_launcher = [str(x) for x in (gromacs_mdrun_launcher or [])]
         self.gromacs_grompp_maxwarn = int(gromacs_grompp_maxwarn)
         self.seed: int | None = kwargs.get("seed", None)
 
@@ -335,6 +337,7 @@ class GromacsEngine(MDEngine):
 
         # ── Step 2: mdrun ─────────────────────────────────────────────────
         mdrun_cmd = [
+            *self.gromacs_mdrun_launcher,  # prefix applies to mdrun only, not grompp
             self.gromacs_executable,
             "mdrun",
             "-s",

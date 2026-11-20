@@ -229,6 +229,35 @@ class TrailsMDCore:
             joined = "\n  - ".join(errors)
             raise RuntimeError(f"Preflight checks failed:\n  - {joined}")
 
+        # Runs on fresh starts and resumes alike, before any MD is launched.
+        self._check_start_density()
+
+    def _check_start_density(self) -> None:
+        """Refuse to start when the start box density is outside the allowed range."""
+        check = self.config.system.density_check
+        if check is None:
+            return
+        from trails_md.preflight import density_g_cm3, box_vectors_nm
+
+        conf = Path(self.config.system.conf_file)
+        density = density_g_cm3(check.topology, conf)
+        logging.info(
+            "Start box vectors (nm) of %s: %s", conf, box_vectors_nm(conf)
+        )
+        logging.info(
+            "Start density of %s: %.4f g/cm3 (allowed [%g, %g])",
+            conf,
+            density,
+            check.min,
+            check.max,
+        )
+        if not check.min <= density <= check.max:
+            raise ValueError(
+                f"Start density {density:.4f} g/cm3 of {conf} is outside the "
+                f"allowed range [{check.min:g}, {check.max:g}] g/cm3 "
+                "(system.density_check); the start box is likely stale or wrong."
+            )
+
     def _adaptive_model_kwargs(self) -> dict:
         kwargs = self.config.adaptive_model.model_dump()
         kwargs["space_mode"] = self.config.space_mode

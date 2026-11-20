@@ -27,6 +27,7 @@ system:
   # project_file: project.py    # required for space_mode: fixed (defines extract_cvs)
   trajectory_topology_file: start.gro
   feature_selection: "protein and not (type H)"   # MDAnalysis atom selection
+  # density_check: {topology: prod.tpr, min: 0.97, max: 1.05}   # refuse to start if conf_file box density (g/cm3, masses from topology) is out of range
 
 # ---- Engine: the MD backend and thermodynamic settings ---------------------
 engine:
@@ -43,6 +44,7 @@ engine:
   # --- GROMACS-only ---
   # gromacs_executable: gmx
   # gromacs_include_dir: /path/to/gromacs/top   # also needed when OpenMM reads a GROMACS .top with force-field includes
+  # gromacs_mdrun_launcher: [srun, --nodes=1, --ntasks=1, --cpus-per-task=48, --exact, --cpu-bind=cores]   # prefix for mdrun only (not grompp)
   # --- Amber-only ---
   # amber_executable: pmemd.cuda
   # amber_input_file: prod.in

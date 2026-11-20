@@ -35,6 +35,12 @@ def resolve_config_paths(config: dict[str, Any], base_dir: Path) -> dict[str, An
         if value and not Path(value).is_absolute():
             system[key] = str((base_dir / value).resolve())
 
+    density_check = system.get("density_check")
+    if isinstance(density_check, dict):
+        value = density_check.get("topology")
+        if value and not Path(value).is_absolute():
+            density_check["topology"] = str((base_dir / value).resolve())
+
     engine = resolved.get("engine", {})
     amber_input = engine.get("amber_input_file")
     if amber_input and not Path(amber_input).is_absolute():
