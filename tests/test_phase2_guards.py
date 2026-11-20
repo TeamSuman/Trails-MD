@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import warnings
-
 import pytest
 from pydantic import ValidationError
-
-warnings.filterwarnings("ignore")
 
 from trails_md.config import TrailsMDConfig  # noqa: E402
 from trails_md.core import TrailsMDCore  # noqa: E402
@@ -45,6 +41,9 @@ def test_fresh_run_refuses_used_outdir(tmp_path):
     (tmp_path / "iter_0").mkdir()
     with pytest.raises(FileExistsError, match="iter_0"):
         make_core(outdir=tmp_path, resume=False)
+    # A refused run must leave the directory untouched.
+    assert not (tmp_path / "output.log").exists()
+    assert not (tmp_path / "checkpoints").exists()
 
 
 def test_resume_allowed_in_used_outdir(tmp_path):
@@ -56,3 +55,33 @@ def test_resume_allowed_in_used_outdir(tmp_path):
 def test_fresh_run_allowed_in_empty_outdir(tmp_path):
     core = make_core(outdir=tmp_path, resume=False)
     assert core.outdir == tmp_path
+
+
+class _Reached(Exception):
+    pass
+
+
+def _stop_after_construction(monkeypatch):
+    def boom(self):
+        raise _Reached
+
+    monkeypatch.setattr(TrailsMDCore, "validate_preflight", boom)
+
+
+def test_cli_run_without_resume_refuses_used_outdir(tmp_path, monkeypatch):
+    from trails_md import cli
+
+    _stop_after_construction(monkeypatch)
+    (tmp_path / "iter_0").mkdir()
+    with pytest.raises(FileExistsError, match="iter_0"):
+        cli.run(minimal_config_dict(tmp_path), iterations=1)
+
+
+def test_cli_run_with_resume_passes_guard(tmp_path, monkeypatch):
+    from trails_md import cli
+
+    _stop_after_construction(monkeypatch)
+    (tmp_path / "iter_0").mkdir()
+    for resume in ("latest", 0):
+        with pytest.raises(_Reached):  # got past the guard into preflight
+            cli.run(minimal_config_dict(tmp_path), iterations=1, resume=resume)
