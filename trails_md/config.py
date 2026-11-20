@@ -461,6 +461,16 @@ class TrailsMDConfig(BaseModel):
     # a few transient node/GPU/integrator failures per iteration do not throw
     # away days of progress; failed walkers are dropped and sampling continues.
     min_success_fraction: float = 1.0
+    # When True ANY failed segment raises RuntimeError (naming iteration and walker)
+    # before a replacement trajectory can be used, and engines that would otherwise
+    # recover a failed segment by a minimised restart (OpenMM) fail the walker
+    # instead. Use for benchmarks, where a silently substituted segment corrupts the
+    # study. Overrides min_success_fraction.
+    strict_failures: bool = False
+    # Keep only the newest N checkpoints/iter_* directories (None = keep all).
+    # Older checkpoints are deleted after each write; the oldest kept one is made
+    # self-contained (full history) so every kept checkpoint stays loadable.
+    checkpoint_keep: int | None = None
     save_features: bool = True
     retrain_freq: int = 1
     # CV-retraining policy: "fixed" (every retrain_freq iters) or "vamp_adaptive"
@@ -553,6 +563,13 @@ class TrailsMDConfig(BaseModel):
             raise ValueError(
                 "checkpoint_freq must be >= 0 (0 disables checkpointing)"
             )
+        return value
+
+    @field_validator("checkpoint_keep")
+    @classmethod
+    def _checkpoint_keep(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError("checkpoint_keep must be >= 1 (or None to keep all)")
         return value
 
     @field_validator("min_success_fraction")

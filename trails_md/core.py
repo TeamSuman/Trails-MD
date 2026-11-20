@@ -59,7 +59,9 @@ class TrailsMDCore:
         self.seed_manager.set_seed()
 
         # Initialize Checkpoint Manager
-        self.checkpoint_manager = CheckpointManager(str(self.outdir / "checkpoints"))
+        self.checkpoint_manager = CheckpointManager(
+            str(self.outdir / "checkpoints"), keep=self.config.checkpoint_keep
+        )
         if self.config.checkpoint_freq == 0:
             logging.warning(
                 "checkpoint_freq=0: checkpointing is DISABLED. A walltime kill or "
@@ -571,6 +573,8 @@ class TrailsMDCore:
         # the next segment can inherit its velocities (continuous WE dynamics).
         if getattr(self.config.spawning, "inherit_velocities", False):
             engine_kwargs["save_endstate"] = True
+        if self.config.strict_failures:
+            engine_kwargs["strict_failures"] = True
         prepare_kwargs = {
             "conf": Path(self.config.system.conf_file),
             "top": Path(self.config.system.top_file),
@@ -597,6 +601,14 @@ class TrailsMDCore:
         n_walkers = len(results)
         n_ok = sum(1 for ok in results if ok)
         min_fraction = getattr(self.config, "min_success_fraction", 1.0)
+        if self.config.strict_failures and n_ok < n_walkers:
+            failed_idx = [idx for idx, ok in enumerate(results) if not ok]
+            raise RuntimeError(
+                f"strict_failures: iteration {self.iteration}: walker(s) "
+                f"{failed_idx} of {n_walkers} failed; refusing to replace or drop "
+                "them. Failed scratch files (GROMACS) are quarantined under "
+                f"iter_{self.iteration}/failed_walker_<i>/."
+            )
         # Abort only when too few walkers succeeded. With the default
         # min_success_fraction=1.0 this fires on any failure (strict legacy
         # behaviour); a lower threshold lets a long HPC campaign shrug off a few
@@ -2004,10 +2016,35 @@ class TrailsMDCore:
                 "iteration\trunner_s\tanalysis_s\ttotal_s\t"
                 "successful_walkers\tfailed_walkers\tframes_this_iteration\t"
                 "cumulative_frames\toccupied_bins\ttotal_bins\texploration_fraction\t"
-                "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir"
+                "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir\tn_failed"
             ),
         ]
         self.output_log.write_text("\n".join(header) + "\n", encoding="utf-8")
+
+    def _log_columns(self) -> list[str]:
+        for line in self.output_log.read_text(encoding="utf-8").splitlines():
+            if line.startswith("iteration\t"):
+                return line.split("\t")
+        return []
+
+    def _log_has_n_failed(self) -> bool:
+        # A log started by an older version has no n_failed column; do not append
+        # a misaligned field to it on resume.
+        return "n_failed" in self._log_columns()
+
+    def _cumulative_failed(self) -> int:
+        """Failed segments recorded so far in this run (survives a resume)."""
+        if getattr(self, "_failed_so_far", None) is None:
+            cols = self._log_columns()
+            total = 0
+            if "failed_walkers" in cols:
+                col = cols.index("failed_walkers")
+                for line in self.output_log.read_text(encoding="utf-8").splitlines():
+                    parts = line.split("\t")
+                    if line[:1].isdigit() and len(parts) > col and parts[col].isdigit():
+                        total += int(parts[col])
+            self._failed_so_far = total
+        return self._failed_so_far
 
     def _append_iteration_log(
         self,
@@ -2027,6 +2064,8 @@ class TrailsMDCore:
         frames_this_iteration = len(points_array)
         successful_walkers = sum(1 for value in success if value)
         failed_walkers = len(success) - successful_walkers
+        n_failed = self._cumulative_failed() + failed_walkers
+        self._failed_so_far = n_failed
         exploration_fraction = (
             occupied_bins / total_bins
             if occupied_bins is not None and total_bins not in (None, 0)
@@ -2051,6 +2090,8 @@ class TrailsMDCore:
             str(iter_dir),
             str(checkpoint_dir) if checkpoint_dir.exists() else "NA",
         ]
+        if self._log_has_n_failed():
+            row.append(n_failed)
         with self.output_log.open("a", encoding="utf-8") as handle:
             handle.write("\t".join(str(value) for value in row) + "\n")
 

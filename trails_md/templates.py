@@ -176,6 +176,8 @@ outdir: runs/my_run
 random_seed: 42                         # base seed; per-walker seeds derive from it deterministically
 checkpoint_freq: 1
 # min_success_fraction: 1.0             # HPC: continue an iteration if >= this fraction of walkers succeed
+# strict_failures: false               # true: any failed segment raises (no replacement/drop); for benchmarks
+# checkpoint_keep: 5                    # keep only the newest N checkpoints (default: all)
 save_features: true
 n_bins: [30, 30]                        # binning for coverage / fixed-space grid
 # min_values: [-3.14159, -3.14159]      # fixed-space bounds (space_mode: fixed)

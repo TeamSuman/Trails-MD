@@ -58,6 +58,7 @@ def write_exploration_log(
                 str(cvs_path),
                 str(iter_dir),
                 str(checkpoint_dir) if checkpoint_dir.exists() else "NA",
+                "NA",
             ]
             handle.write("\t".join(str(value) for value in row) + "\n")
 
@@ -82,7 +83,7 @@ def _write_header(
             "iteration\trunner_s\tanalysis_s\ttotal_s\t"
             "successful_walkers\tfailed_walkers\tframes_this_iteration\t"
             "cumulative_frames\toccupied_bins\ttotal_bins\texploration_fraction\t"
-            "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir"
+            "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir\tn_failed"
         ),
     ]
     handle.write("\n".join(lines) + "\n")

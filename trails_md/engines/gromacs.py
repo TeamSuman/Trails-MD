@@ -152,6 +152,51 @@ class GromacsEngine(MDEngine):
         stride: int,
         device_index: int,
     ) -> bool:
+        """Run one segment; on failure quarantine its scratch files.
+
+        Failed walkers' ``_*_<i>.*`` files are moved to ``<iter_dir>/failed_walker_<i>/``
+        (kept for diagnosis, never left loose in ``iter_k/``). See ``_run_production``.
+        """
+        ok = self._run_production(
+            run_index, start_coords, steps, traj_out, stride, device_index
+        )
+        if not ok:
+            self._quarantine_failed(Path(traj_out), run_index)
+        return ok
+
+    @staticmethod
+    def _quarantine_failed(traj_out: Path, run_index: int) -> None:
+        workdir = traj_out.parent
+        scratch = [
+            p
+            for pattern in (f"_*_{run_index}.*", f"_*_{run_index}_prev.*")
+            for p in workdir.glob(pattern)
+            if p.is_file()
+        ]
+        if traj_out.exists():
+            scratch.append(traj_out)
+        if not scratch:
+            return
+        dest = workdir / f"failed_walker_{run_index}"
+        dest.mkdir(exist_ok=True)
+        for path in scratch:
+            shutil.move(str(path), str(dest / path.name))
+        logging.error(
+            "GromacsEngine: walker %d failed; %d scratch file(s) kept in %s",
+            run_index,
+            len(scratch),
+            dest,
+        )
+
+    def _run_production(
+        self,
+        run_index: int,
+        start_coords,
+        steps: int,
+        traj_out: Path,
+        stride: int,
+        device_index: int,
+    ) -> bool:
         """Execute one grompp + mdrun cycle and write an XTC trajectory.
 
         Parameters

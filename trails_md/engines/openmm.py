@@ -39,6 +39,9 @@ class OpenMMEngine(MDEngine):
         # (velocity inheritance) rather than redraw velocities. Set via engine_kwargs
         # by the orchestrator when spawning.inherit_velocities is on.
         self.save_endstate: bool = bool(kwargs.get("save_endstate", False))
+        # strict_failures: a failed segment fails the walker; never recover it by a
+        # minimised restart (which silently replaces the segment).
+        self.strict_failures: bool = bool(kwargs.get("strict_failures", False))
 
         self.simulation = None
         self.positions = None
@@ -460,12 +463,12 @@ class OpenMMEngine(MDEngine):
             # the kinetics-mode marker. Fail the walker instead and let
             # min_success_fraction decide -- a dropped walker is recoverable, a
             # silently wrong rate is not.
-            if self.save_endstate:
+            if self.save_endstate or self.strict_failures:
                 logging.error(
                     "Walker failed during production (%s). Refusing to recover by "
-                    "minimisation: this is kinetics mode, where recovery would "
-                    "replace the walker's dynamics while keeping its weight and "
-                    "silently bias the flux. Failing the walker instead.",
+                    "minimisation (kinetics mode or strict_failures): recovery would "
+                    "replace the walker's dynamics while keeping its weight, "
+                    "silently biasing the result. Failing the walker instead.",
                     e,
                 )
                 self.simulation.reporters = []

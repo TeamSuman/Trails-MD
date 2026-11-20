@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import pickle
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -120,7 +121,10 @@ def reconstruct_history(
 class CheckpointManager:
     """Handles serialization and reconstruction of the sampler state to allow exact deterministic restarts."""
 
-    def __init__(self, checkpoint_dir: str):
+    def __init__(self, checkpoint_dir: str, keep: int | None = None):
+        if keep is not None and keep < 1:
+            raise ValueError("keep must be >= 1 (or None to keep every checkpoint)")
+        self.keep = keep
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
@@ -189,6 +193,42 @@ class CheckpointManager:
         tmp = iter_dir / "format_version.tmp"
         tmp.write_text(str(CHECKPOINT_FORMAT_VERSION))
         os.replace(tmp, iter_dir / "format_version")
+
+        if self.keep is not None:
+            self.prune(self.keep)
+
+    def prune(self, keep: int) -> list[int]:
+        """Delete all but the newest ``keep`` complete checkpoints; return those deleted.
+
+        History is stored as backward-chaining deltas, so deleting an old checkpoint
+        would break every newer one. To stay safe the OLDEST KEPT checkpoint is first
+        made self-contained: its ``history.pkl`` is rewritten (atomically) to the full
+        history up to it, and every kept checkpoint's ``history_chain.json`` drops the
+        pruned iterations. Only then are the old directories removed. A crash at any
+        point leaves a loadable set (the rewrite is a superset; chains are updated
+        before any deletion). Incomplete directories are never touched.
+        """
+        iters = _complete_checkpoint_iters(self.checkpoint_dir)
+        if len(iters) <= keep:
+            return []
+        kept, doomed = iters[-keep:], iters[:-keep]
+        base = kept[0]
+
+        full = reconstruct_history(self.checkpoint_dir, base)
+        _atomic_pickle(full, self.checkpoint_dir / f"iter_{base}" / "history.pkl")
+
+        for it in kept:
+            chain_file = self.checkpoint_dir / f"iter_{it}" / "history_chain.json"
+            if not chain_file.exists():  # pre-chain checkpoint: nothing to rewrite
+                continue
+            chain = [c for c in json.loads(chain_file.read_text()) if c not in doomed]
+            tmp = chain_file.with_name(chain_file.name + ".tmp")
+            tmp.write_text(json.dumps(chain))
+            os.replace(tmp, chain_file)
+
+        for it in doomed:
+            shutil.rmtree(self.checkpoint_dir / f"iter_{it}")
+        return doomed
 
     def load(
         self,
