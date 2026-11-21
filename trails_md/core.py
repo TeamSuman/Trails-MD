@@ -409,6 +409,7 @@ class TrailsMDCore:
             topology=trajectory_topology,
             selection=self.config.system.feature_selection,
             pbc=self.config.adaptive_feature_pbc,
+            link_fraction=self.config.adaptive_feature_pbc_link_fraction,
         )
         return feature_extractor.extract_positions_by_indices(
             trajectories,
@@ -473,6 +474,7 @@ class TrailsMDCore:
             topology=trajectory_topology,
             selection=self.config.system.feature_selection,
             pbc=self.config.adaptive_feature_pbc,
+            link_fraction=self.config.adaptive_feature_pbc_link_fraction,
         )
         walkers = feature_extractor.extract_positions_by_indices(
             [traj_path], spawn_indices
@@ -658,6 +660,9 @@ class TrailsMDCore:
     def run_iteration(self, walkers: list[Any]):
         """Run a single adaptive sampling iteration."""
 
+        # Before any MD: fail at once if the feature selection cannot be made whole.
+        self._check_feature_selection_whole()
+
         # 1. Run production MD
         import time
 
@@ -787,6 +792,7 @@ class TrailsMDCore:
             topology=trajectory_topology,
             selection=self.config.system.feature_selection,
             pbc=self.config.adaptive_feature_pbc,
+            link_fraction=self.config.adaptive_feature_pbc_link_fraction,
         )
         self._check_segment_frame_counts(feature_extractor, trajectories, ok_indices)
 
@@ -1675,6 +1681,7 @@ class TrailsMDCore:
             # Features in the history were computed under this setting; a resume
             # with a different one would mix two feature definitions.
             "adaptive_feature_pbc": self.config.adaptive_feature_pbc,
+            "adaptive_feature_pbc_link_fraction": self.config.adaptive_feature_pbc_link_fraction,
             "retrain_controller": self.retrain_controller.state_dict(),
             "last_refit_iteration": self._last_refit_iteration,
             "spawner": self.spawner.state_dict()
@@ -1687,16 +1694,47 @@ class TrailsMDCore:
             "seed_manager_rng": self.seed_manager.rng.bit_generator.state,
         }
 
-    def _uses_pbc_sensitive_features(self) -> bool:
-        """True if ``adaptive_feature_pbc`` changes this run's features/CVs."""
+    def _pbc_selections_in_use(self) -> list[str]:
+        """Atom selections whose whole-making ``adaptive_feature_pbc`` affects."""
         if is_adaptive_space(self.config.space_mode):
             fs_cfg = getattr(self.config, "feature_selection", None)
             types = {self.config.adaptive_feature_type, self.selected_feature_type}
             if fs_cfg is not None and fs_cfg.enabled:
                 types.update(fs_cfg.candidate_feature_types or [])
-            return bool(types & {"distances", "fitted_coords"})
-        # Fixed space: the internal Rg/RMSD fallback is affected, a project file is not.
-        return not self.config.system.project_file
+            if types & {"distances", "fitted_coords"}:
+                return [self.config.system.feature_selection or "protein and not (type H)"]
+            return []
+        # Fixed space: the internal Rg/RMSD fallback (on "protein") is affected, a
+        # project file is not.
+        return [] if self.config.system.project_file else ["protein"]
+
+    def _uses_pbc_sensitive_features(self) -> bool:
+        """True if ``adaptive_feature_pbc`` changes this run's features/CVs."""
+        return bool(self._pbc_selections_in_use())
+
+    def _check_feature_selection_whole(self) -> None:
+        """Start-up check: the configured selection(s) can be made whole.
+
+        Runs once per process, before any MD is launched, on the topology/start
+        structure, so a selection that violates the link bound fails at once (naming
+        the link, the bound, the atoms and the config key) rather than at some later
+        iteration.
+        """
+        if getattr(self, "_whole_checked", False):
+            return
+        self._whole_checked = True
+        if self.config.adaptive_feature_pbc != "whole":
+            return
+        selections = self._pbc_selections_in_use()
+        if not selections:
+            return
+        topology = self.config.system.trajectory_topology_file or self.config.system.top_file
+        FeatureExtractor(
+            topology=topology,
+            selection=self.config.system.feature_selection,
+            pbc="whole",
+            link_fraction=self.config.adaptive_feature_pbc_link_fraction,
+        ).check_start_structure(selections, fallback_structure=self.config.system.conf_file)
 
     def _check_feature_pbc_on_resume(self, state: dict[str, Any]) -> None:
         """Refuse to resume under a different ``adaptive_feature_pbc``.
@@ -1707,10 +1745,26 @@ class TrailsMDCore:
         in every real sampler state) used the minimum-image definition: "legacy".
         """
         saved = state.get("adaptive_feature_pbc")
-        if saved is None and "n_bins" in state:
+        # An empty state is a missing sampler_state.pkl (CheckpointManager.load
+        # returns {}): the setting is absent because the file is, so it is an old
+        # checkpoint, not "nothing to compare".
+        if saved is None and ("n_bins" in state or not state):
             saved = "legacy"
         current = self.config.adaptive_feature_pbc
-        if saved is None or saved == current or not self._uses_pbc_sensitive_features():
+        if saved is None or not self._uses_pbc_sensitive_features():
+            return
+        if saved == "whole" and current == "whole":
+            saved_frac = float(state.get("adaptive_feature_pbc_link_fraction", 0.25))
+            cur_frac = self.config.adaptive_feature_pbc_link_fraction
+            if abs(saved_frac - cur_frac) > 1e-12:
+                raise ValueError(
+                    "Checkpoint features were made whole with "
+                    f"adaptive_feature_pbc_link_fraction={saved_frac:g} but the config "
+                    f"says {cur_frac:g}. Resuming would mix two feature definitions in "
+                    f"one history. Set adaptive_feature_pbc_link_fraction: {saved_frac:g} "
+                    "to resume this run, or start a new run."
+                )
+        if saved == current:
             return
         raise ValueError(
             f"Checkpoint features were computed with adaptive_feature_pbc={saved!r} "
@@ -2498,6 +2552,8 @@ class TrailsMDCore:
             f"# max_values={json.dumps(self.config.max_values)}",
             f"# adaptive_feature_type={self.config.adaptive_feature_type}",
             f"# adaptive_feature_pbc={self.config.adaptive_feature_pbc}",
+            "# adaptive_feature_pbc_link_fraction="
+            f"{self.config.adaptive_feature_pbc_link_fraction}",
             (
                 "iteration\trunner_s\tanalysis_s\ttotal_s\t"
                 "successful_walkers\tfailed_walkers\tframes_this_iteration\t"

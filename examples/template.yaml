@@ -75,6 +75,10 @@ adaptive_feature_type: distances        # distances | fitted_coords | phi_psi (A
 # adaptive_feature_pbc: whole           # whole (default): true intramolecular distances,
                                         # selection made whole per frame | legacy: old
                                         # minimum-image distances (reproduce old runs only)
+# adaptive_feature_pbc_link_fraction: 0.25  # 0 < f <= 0.5: consecutive selected atoms must be
+                                        # closer than f x shortest box height. Larger f admits
+                                        # sparser/multi-chain selections but leaves more
+                                        # aliasing undetected
 retrain_freq: 5                         # retrain cadence for retrain_policy: fixed
 retrain_policy: fixed                   # fixed | vamp_adaptive (retrain on VAMP-2 drop)
 # vamp_retrain_tol: 0.1                 # relative VAMP-2 drop that triggers a retrain

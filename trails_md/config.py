@@ -527,6 +527,11 @@ class TrailsMDConfig(BaseModel):
     # bit-for-bit -- minimum-image distances, which fold every pair separated by more
     # than half a box edge onto a periodic copy. Use only to reproduce old runs.
     adaptive_feature_pbc: str = "whole"
+    # Whole-making link bound, as a fraction of the shortest box height: consecutive
+    # selected atoms must be closer than this fraction (0 < f <= 0.5). 0.25 detects
+    # nearly every link that would alias to a periodic image; a larger value accepts
+    # sparser selections or multi-chain ones but leaves more aliasing undetected.
+    adaptive_feature_pbc_link_fraction: float = 0.25
     adaptive_model: AdaptiveModelConfig = Field(default_factory=AdaptiveModelConfig)
 
     @field_validator("retrain_policy")
@@ -641,6 +646,13 @@ class TrailsMDConfig(BaseModel):
         if value not in {"whole", "legacy"}:
             raise ValueError("adaptive_feature_pbc must be 'whole' or 'legacy'")
         return value
+
+    @field_validator("adaptive_feature_pbc_link_fraction", mode="before")
+    @classmethod
+    def _feature_pbc_link_fraction(cls, value):
+        from trails_md.spaces.features import validate_link_fraction
+
+        return validate_link_fraction(value)
 
     @field_validator("adaptive_angle_encoding")
     @classmethod

@@ -359,7 +359,8 @@ def test_checkpoint_without_the_key_counts_as_legacy(tmp_path, rod_topology):
     core = TrailsMDCore(_core_config(tmp_path, rod_topology))
     with pytest.raises(ValueError, match="'legacy'"):
         core._check_feature_pbc_on_resume({"n_bins": [40, 40]})
-    core._check_feature_pbc_on_resume({})  # not a sampler state: nothing to compare
+    with pytest.raises(ValueError, match="legacy"):
+        core._check_feature_pbc_on_resume({})  # missing sampler_state.pkl: old checkpoint
     legacy = TrailsMDCore(
         _core_config(tmp_path, rod_topology, adaptive_feature_pbc="legacy", outdir=str(tmp_path / "l"))
     )
@@ -389,3 +390,242 @@ def test_candidate_type_ranking_does_not_swallow_whole_errors(tmp_path, rod_topo
 
     with pytest.raises(WholeMoleculeError):
         core._extract_adaptive_features(_Extractor(), ["a.xtc", "b.xtc"], [20, 20])
+
+
+# ---------------------------------------------------------------- fix round 1
+# Configurable link bound, start-up check, split REFERENCE structures, missing
+# sampler state.
+
+
+def _strand(n=8, spacing=13.0):
+    """Every-4th-residue strand: straight, 13 A links (3.3 A/residue x 4)."""
+    return _rod(n=n, spacing=spacing)
+
+
+def test_sparse_strand_raises_at_default_and_is_true_at_larger_fraction(tmp_path):
+    whole = _strand()
+    frames = [whole, _wrap_into_box(whole, ORTHO)]
+    top, path = _write_traj(tmp_path, frames, ORTHO)
+    # 13 A links in a 40 A box: 13 > 0.25 * 40 = 10 -> refused, naming the key.
+    with pytest.raises(WholeMoleculeError, match="adaptive_feature_pbc_link_fraction"):
+        FeatureExtractor(str(top), "name CA").extract_pairwise_distances([str(path)])
+    feats = FeatureExtractor(
+        str(top), "name CA", link_fraction=0.4
+    ).extract_pairwise_distances([str(path)])
+    truth = _true_triu(_read_back(top, path)[0])
+    for k in range(2):
+        np.testing.assert_allclose(feats[k], truth, atol=0.02)
+
+
+def test_mid_run_error_names_key_bound_atoms_frame_and_file(tmp_path):
+    top, path = _write_traj(tmp_path, [_strand()], ORTHO, name="mid_run_traj.xtc")
+    with pytest.raises(WholeMoleculeError) as info:
+        FeatureExtractor(str(top), "name CA").extract_pairwise_distances([str(path)])
+    msg = str(info.value)
+    assert "adaptive_feature_pbc_link_fraction" in msg
+    assert "frame 0" in msg and "mid_run_traj.xtc" in msg
+    assert "10.00" in msg and "13.0" in msg  # bound and largest link
+    assert "ALA" in msg  # the two atoms are named
+
+
+def test_fitted_coords_link_fraction_is_passed_through(tmp_path):
+    top, path = _write_traj(tmp_path, [_strand(), _wrap_into_box(_strand(), ORTHO)], ORTHO)
+    with pytest.raises(WholeMoleculeError):
+        FeatureExtractor(str(top), "name CA").extract_fitted_coords([str(path)])
+    out = FeatureExtractor(str(top), "name CA", link_fraction=0.4).extract_fitted_coords(
+        [str(path)]
+    )
+    np.testing.assert_allclose(out[1], out[0], atol=0.05)
+
+
+@pytest.mark.parametrize("bad", [0, 0.0, -0.1, 0.51, 0.6, 1.0, "abc", None, float("nan")])
+def test_invalid_link_fractions_are_rejected(bad):
+    from trails_md.config import TrailsMDConfig
+
+    base = {
+        "system": {"conf_file": "a.pdb", "top_file": "a.pdb"},
+        "engine": {"md_engine": "openmm"},
+        "spawning": {"spawn_scheme": "density", "walker": 2, "step": 10, "stride": 1},
+        "outdir": "unused",
+    }
+    assert TrailsMDConfig(**base).adaptive_feature_pbc_link_fraction == 0.25
+    assert TrailsMDConfig(
+        **base, adaptive_feature_pbc_link_fraction=0.5
+    ).adaptive_feature_pbc_link_fraction == 0.5
+    with pytest.raises(ValueError, match="adaptive_feature_pbc_link_fraction"):
+        TrailsMDConfig(**base, adaptive_feature_pbc_link_fraction=bad)
+
+
+def test_template_documents_link_fraction():
+    from trails_md.templates import DEFAULT_TEMPLATE
+
+    assert "adaptive_feature_pbc_link_fraction" in DEFAULT_TEMPLATE
+    assert "adaptive_feature_pbc_link_fraction" in open("docs/configuration.md").read()
+
+
+def _spy_engine(monkeypatch):
+    import trails_md.core as core_mod
+
+    calls = []
+
+    def spy(**kwargs):
+        calls.append(kwargs)
+        raise AssertionError("engine must not be reached")
+
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", spy)
+    return calls
+
+
+def test_startup_check_raises_before_any_engine_call(tmp_path, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    top = tmp_path / "strand.pdb"
+    _write_pdb(top, _strand(), ORTHO)
+    calls = _spy_engine(monkeypatch)
+    core = TrailsMDCore(_core_config(tmp_path, top))
+    with pytest.raises(WholeMoleculeError) as info:
+        core.run_iteration([None, None])
+    assert calls == []
+    msg = str(info.value)
+    assert "adaptive_feature_pbc_link_fraction" in msg
+    assert "10.00" in msg and "13.0" in msg and "ALA" in msg
+
+
+def test_startup_check_passes_with_larger_fraction_and_reaches_engine(tmp_path, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    top = tmp_path / "strand.pdb"
+    _write_pdb(top, _strand(), ORTHO)
+    calls = _spy_engine(monkeypatch)
+    core = TrailsMDCore(_core_config(tmp_path, top, adaptive_feature_pbc_link_fraction=0.4))
+    with pytest.raises(AssertionError, match="engine must not be reached"):
+        core.run_iteration([None, None])
+    assert len(calls) == 1  # the check passed and MD would have started
+
+
+def test_startup_check_skipped_for_legacy(tmp_path, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    top = tmp_path / "strand.pdb"
+    _write_pdb(top, _strand(), ORTHO)
+    calls = _spy_engine(monkeypatch)
+    core = TrailsMDCore(_core_config(tmp_path, top, adaptive_feature_pbc="legacy"))
+    with pytest.raises(AssertionError):
+        core.run_iteration([None, None])
+    assert len(calls) == 1
+
+
+def test_startup_check_covers_fixed_space_rg_rmsd_selection(tmp_path, monkeypatch):
+    """fixed space without project_file uses the internal Rg/RMSD on 'protein'."""
+    from trails_md.core import TrailsMDCore
+
+    top = tmp_path / "strand.pdb"
+    _write_pdb(top, _strand(), ORTHO)
+    calls = _spy_engine(monkeypatch)
+    cfg = _core_config(tmp_path, top)
+    cfg["space_mode"] = "fixed"
+    cfg.update(n_bins=[10, 10], min_values=[0.0, 0.0], max_values=[10.0, 10.0])
+    core = TrailsMDCore(cfg)
+    with pytest.raises(WholeMoleculeError, match="adaptive_feature_pbc_link_fraction"):
+        core.run_iteration([None, None])
+    assert calls == []
+
+
+def test_link_fraction_recorded_and_enforced_on_resume(tmp_path, rod_topology, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    cfg = _core_config(tmp_path, rod_topology, adaptive_feature_pbc_link_fraction=0.25)
+    core = _run(cfg, monkeypatch, 1)
+    header = (core.outdir / "output.log").read_text().splitlines()
+    assert "# adaptive_feature_pbc_link_fraction=0.25" in header
+    assert core._checkpoint_state()["adaptive_feature_pbc_link_fraction"] == 0.25
+
+    other = dict(cfg, adaptive_feature_pbc_link_fraction=0.4)
+    resumed = TrailsMDCore(other, resume=True)
+    with pytest.raises(ValueError, match="adaptive_feature_pbc_link_fraction"):
+        resumed.restore_checkpoint(resumed.latest_checkpoint_iteration())
+    same = TrailsMDCore(cfg, resume=True)
+    same.restore_checkpoint(same.latest_checkpoint_iteration())
+
+
+def test_link_fraction_irrelevant_for_legacy_checkpoint_and_old_whole(tmp_path, rod_topology):
+    from trails_md.core import TrailsMDCore
+
+    core = TrailsMDCore(_core_config(tmp_path, rod_topology, adaptive_feature_pbc_link_fraction=0.4))
+    # A whole checkpoint that predates the fraction key was written at 0.25.
+    with pytest.raises(ValueError, match="adaptive_feature_pbc_link_fraction"):
+        core._check_feature_pbc_on_resume({"n_bins": [4], "adaptive_feature_pbc": "whole"})
+    core._check_feature_pbc_on_resume(
+        {"n_bins": [4], "adaptive_feature_pbc": "whole", "adaptive_feature_pbc_link_fraction": 0.4}
+    )
+
+
+# ------------------------------------------- split REFERENCE / topology structures
+
+
+def _split_topology(tmp_path, whole_pos, box, name="split_top.pdb"):
+    split = _wrap_into_box(whole_pos, box)
+    assert not np.allclose(split, whole_pos)
+    path = tmp_path / name
+    _write_pdb(path, split, box)
+    return path
+
+
+def test_fitted_coords_reference_stored_split_equals_whole_reference(tmp_path):
+    ref_whole = _rod(n=12, spacing=5.0, bend=2.0)
+    rng = np.random.default_rng(3)
+    frames = [ref_whole + rng.normal(scale=0.4, size=ref_whole.shape) for _ in range(3)]
+    frames = [frames[0], _wrap_into_box(frames[1], ORTHO), frames[2]]
+    whole_top, path = _write_traj(tmp_path, frames, ORTHO)
+    _write_pdb(whole_top, ref_whole, ORTHO)  # topology/reference stores the whole rod
+    split_top = _split_topology(tmp_path, ref_whole, ORTHO)
+
+    want = FeatureExtractor(str(whole_top), "name CA").extract_fitted_coords([str(path)])
+    got = FeatureExtractor(str(split_top), "name CA").extract_fitted_coords([str(path)])
+    np.testing.assert_allclose(got, want, atol=0.05)
+    # The legacy fit against a split reference is wrong: the test is sensitive.
+    bad = FeatureExtractor(str(split_top), "name CA", pbc="legacy").extract_fitted_coords(
+        [str(path)]
+    )
+    assert np.abs(bad - want).max() > 5.0
+
+
+def test_rg_rmsd_reference_stored_split_equals_whole_reference(tmp_path):
+    ref_whole = _rod(n=12, spacing=3.8, bend=2.0)
+    rng = np.random.default_rng(4)
+    frames = [ref_whole + rng.normal(scale=0.3, size=ref_whole.shape) for _ in range(3)]
+    frames = [frames[0], _wrap_into_box(frames[1], ORTHO), frames[2]]
+    whole_top, path = _write_traj(tmp_path, frames, ORTHO)
+    ref_w = tmp_path / "ref_whole.pdb"
+    _write_pdb(ref_w, ref_whole, ORTHO)
+    ref_s = _split_topology(tmp_path, ref_whole, ORTHO, name="ref_split.pdb")
+
+    fe = FeatureExtractor(str(whole_top), "name CA")
+    want = fe.extract_rg_rmsd([str(path)], reference_pdb=str(ref_w))
+    got = fe.extract_rg_rmsd([str(path)], reference_pdb=str(ref_s))
+    np.testing.assert_allclose(got, want, atol=0.02)
+    assert want[:, 1].max() < 2.0  # sane RMSDs for the whole reference
+    bad = FeatureExtractor(str(whole_top), "name CA", pbc="legacy").extract_rg_rmsd(
+        [str(path)], reference_pdb=str(ref_s)
+    )
+    assert bad[:, 1].min() > 5.0
+
+
+# ------------------------------------------- missing sampler_state.pkl
+
+
+def test_missing_sampler_state_counts_as_legacy(tmp_path, rod_topology, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    cfg = _core_config(tmp_path, rod_topology)
+    core = _run(cfg, monkeypatch, 1)
+    state_files = list((core.outdir / "checkpoints").rglob("sampler_state.pkl"))
+    assert state_files
+    for f in state_files:
+        f.unlink()
+    resumed = TrailsMDCore(cfg, resume=True)
+    with pytest.raises(ValueError, match="'legacy'"):
+        resumed.restore_checkpoint(resumed.latest_checkpoint_iteration())
+    # An explicit legacy config accepts the old-style checkpoint.
+    legacy = TrailsMDCore(dict(cfg, adaptive_feature_pbc="legacy"), resume=True)
+    legacy.restore_checkpoint(legacy.latest_checkpoint_iteration())

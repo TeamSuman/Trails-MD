@@ -15,8 +15,22 @@ from trails_md.utils.math import encode_angles_sincos  # noqa: F401
 FEATURE_PBC_MODES = ("whole", "legacy")
 
 #: A consecutive pair of chained atoms must be closer than this fraction of the
-#: shortest box height (see :func:`make_whole_chain`).
+#: shortest box height (see :func:`make_whole_chain`). Default of the config key
+#: ``adaptive_feature_pbc_link_fraction``.
 WHOLE_LINK_FRACTION = 0.25
+
+#: The config key that sets the bound; named in every whole-making error.
+LINK_FRACTION_KEY = "adaptive_feature_pbc_link_fraction"
+
+
+def validate_link_fraction(value) -> float:
+    """``value`` as a float in ``(0, 0.5]`` or ValueError (a bool or non-number is refused)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{LINK_FRACTION_KEY} must be a number in (0, 0.5]; got {value!r}")
+    value = float(value)
+    if not 0.0 < value <= 0.5:  # also False for NaN
+        raise ValueError(f"{LINK_FRACTION_KEY} must be in (0, 0.5]; got {value!r}")
+    return value
 
 
 class WholeMoleculeError(ValueError):
@@ -72,6 +86,7 @@ def make_whole_chain(
     dimensions,
     link_fraction: float = WHOLE_LINK_FRACTION,
     context: str = "",
+    atoms=None,
 ) -> np.ndarray:
     """Make a group of atoms whole across periodic boundaries by walking a chain.
 
@@ -96,8 +111,17 @@ def make_whole_chain(
     wide margin in any box that holds the solvated protein; a selection spanning
     separate molecules or chains with distant consecutive atoms does not.
 
+    The bound is configurable (``adaptive_feature_pbc_link_fraction``, 0 < f <= 0.5,
+    default 0.25). A larger value accepts sparser selections (links up to f x height)
+    and detects true links between 1/4 and 3/4 of a height that a smaller bound
+    would have to refuse, but it leaves a wider band of long true links that alias
+    to a short image undetected: the safe use is the largest value for which the
+    selection's real consecutive links (check them on the start structure) fit.
+
     ``dimensions`` None, zero or non-finite (no periodic box) returns ``positions``
-    unchanged: such coordinates are not periodic.
+    unchanged: such coordinates are not periodic. ``atoms`` (optional MDAnalysis
+    AtomGroup of the same atoms) is only used to name the offending atoms in the
+    error message.
 
     Returns float32 positions, shape ``(n, 3)``.
     """
@@ -115,14 +139,27 @@ def make_whole_chain(
     mic_len = np.linalg.norm(mic, axis=1)
     worst = int(np.argmax(mic_len))
     if mic_len[worst] > bound:
+        names = f"{worst} and {worst + 1}"
+        if atoms is not None:
+            try:
+                names = " and ".join(
+                    f"{atoms[i].resname}{atoms[i].resid}:{atoms[i].name} (index {atoms[i].index})"
+                    for i in (worst, worst + 1)
+                )
+            except Exception:  # noqa: BLE001 - message decoration only
+                pass
         raise WholeMoleculeError(
             f"cannot make the selection whole{context}: consecutive selected atoms "
-            f"{worst} and {worst + 1} (selection order) are {mic_len[worst]:.2f} A apart "
-            f"(minimum image), more than {link_fraction:g} x the shortest box height "
-            f"= {bound:.2f} A (box {np.round(box, 3).tolist()}). Chain whole-making "
-            "assumes consecutive selected atoms are close; use a selection whose "
-            "consecutive atoms are close (one molecule, sequence order), or "
-            "adaptive_feature_pbc: legacy to reproduce old minimum-image features."
+            f"{names} (selection positions {worst} and {worst + 1}) are "
+            f"{mic_len[worst]:.2f} A apart (minimum image), more than the bound "
+            f"{link_fraction:g} x the shortest box height = {bound:.2f} A "
+            f"(box {np.round(box, 3).tolist()}). Chain whole-making assumes "
+            "consecutive selected atoms are close. Either select atoms whose "
+            f"consecutive links are shorter (one molecule, sequence order), or, if "
+            f"the real links are this long, raise {LINK_FRACTION_KEY} (at most 0.5; "
+            "larger values leave more aliasing undetected, see its documentation), "
+            "or set adaptive_feature_pbc: legacy to reproduce old minimum-image "
+            "features."
         )
 
     shift_frac = (mic - links) @ inv
@@ -139,7 +176,9 @@ def make_whole_chain(
     return out
 
 
-def _whole_transformation(atomgroup, link_fraction: float = WHOLE_LINK_FRACTION):
+def _whole_transformation(
+    atomgroup, link_fraction: float = WHOLE_LINK_FRACTION, label: str = ""
+):
     """On-the-fly MDAnalysis transformation making ``atomgroup`` whole per frame."""
     indices = atomgroup.indices.copy()
 
@@ -148,7 +187,8 @@ def _whole_transformation(atomgroup, link_fraction: float = WHOLE_LINK_FRACTION)
             ts.positions[indices],
             ts.dimensions,
             link_fraction=link_fraction,
-            context=f" (frame {ts.frame})",
+            context=f" (frame {ts.frame}{' of ' + label if label else ''})",
+            atoms=atomgroup,
         )
         return ts
 
@@ -172,8 +212,17 @@ def _load_universe(topology: str, trajectories: list[str] | str, **kwargs) -> md
 class FeatureExtractor:
     """Extracts features from MD trajectories for dimensionality reduction."""
 
-    def __init__(self, topology: str, selection: str | None = None, pbc: str = "whole"):
+    def __init__(
+        self,
+        topology: str,
+        selection: str | None = None,
+        pbc: str = "whole",
+        link_fraction: float = WHOLE_LINK_FRACTION,
+    ):
         """``pbc``: ``whole`` (default) or ``legacy``; see :data:`FEATURE_PBC_MODES`.
+
+        ``link_fraction``: the whole-making link bound as a fraction of the shortest
+        box height (config key ``adaptive_feature_pbc_link_fraction``).
 
         It governs the pairwise distances, the fitted coordinates and Rg/RMSD. The
         AIB9 dihedrals are unaffected (each bond vector is a minimum image of a
@@ -185,9 +234,44 @@ class FeatureExtractor:
         self.topology = topology
         self.selection = selection if selection else "protein and not (type H)"
         self.pbc = pbc
+        self.link_fraction = validate_link_fraction(link_fraction)
         # path -> frame count. Written trajectories are immutable, so this is always
         # safe and turns an O(iterations) re-read per spawn step into a dict lookup.
         self._traj_len_cache: dict[str, int] = {}
+
+    def check_start_structure(self, selections, fallback_structure=None) -> None:
+        """Run the whole-making check on the start structure, before any MD.
+
+        Chains each selection in ``selections`` on the topology's coordinates (or, if
+        the topology carries none, on ``fallback_structure``) with the configured
+        link bound; raises :class:`WholeMoleculeError` (naming the largest link, the
+        bound, the two atoms and the config key) for a selection that cannot be
+        chained. A structure that cannot be read, or holds no coordinates, is
+        skipped: that is not this check's concern. No-op for ``pbc="legacy"``.
+        """
+        if self.pbc != "whole":
+            return
+        u = None
+        for structure in (None, fallback_structure):
+            try:
+                u = mda.Universe(self.topology) if structure is None else mda.Universe(
+                    self.topology, str(structure)
+                )
+                u.atoms.positions  # noqa: B018 - raises if the file holds no coordinates
+                break
+            except Exception:  # noqa: BLE001
+                u = None
+        if u is None:
+            return
+        for selection in selections:
+            ag = u.select_atoms(selection)
+            make_whole_chain(
+                ag.positions,
+                u.dimensions,
+                link_fraction=self.link_fraction,
+                context=f" (start structure, selection {selection!r})",
+                atoms=ag,
+            )
 
     def extract_pairwise_distances(self, trajectories: list[str]) -> np.ndarray:
         """Pairwise distances of the selected atoms, ``triu(k=1)`` order, per frame.
@@ -219,7 +303,7 @@ class FeatureExtractor:
             else:
                 triu = np.triu_indices(ag.n_atoms, k=1)
                 for j, ts in enumerate(u.trajectory):
-                    pos = _whole_or_raise(ag, ts, u, j)
+                    pos = _whole_or_raise(ag, ts, u, j, self.link_fraction)
                     # serial: faster than OpenMP for ~100 atoms; same per-pair arithmetic
                     r = distance_array(pos, pos, box=None, backend="serial")
                     dist_list[j] = r[triu]
@@ -246,7 +330,11 @@ class FeatureExtractor:
             # The reference must be the true molecule too (its PDB may carry a box).
             ref_ag = ref.select_atoms(self.selection)
             ref_ag.positions = make_whole_chain(
-                ref_ag.positions, ref.dimensions, context=f" (reference {self.topology})"
+                ref_ag.positions,
+                ref.dimensions,
+                link_fraction=self.link_fraction,
+                context=f" (reference {self.topology})",
+                atoms=ref_ag,
             )
 
         try:
@@ -254,7 +342,7 @@ class FeatureExtractor:
             for j, ts in enumerate(u.trajectory):
                 if whole:
                     # A molecule split across the box would be fitted as a broken body.
-                    ag.positions = _whole_or_raise(ag, ts, u, j)
+                    ag.positions = _whole_or_raise(ag, ts, u, j, self.link_fraction)
                 # Align the current frame in memory to the reference structure
                 align.alignto(u, ref, select=self.selection)
                 # Store the flattened coordinates of the selection
@@ -343,9 +431,15 @@ class FeatureExtractor:
             # Rg and the RMSD fit need the true molecule. On-the-fly transformations
             # apply on every frame read, including the reads rms.RMSD does itself
             # (it re-reads the reference frame, discarding in-memory edits).
-            u.trajectory.add_transformations(_whole_transformation(protein))
+            u.trajectory.add_transformations(
+                _whole_transformation(protein, self.link_fraction, label=", ".join(map(str, trajectories)))
+            )
             ref.trajectory.add_transformations(
-                _whole_transformation(ref.select_atoms("protein"))
+                _whole_transformation(
+                    ref.select_atoms("protein"),
+                    self.link_fraction,
+                    label=f"reference {reference_pdb}",
+                )
             )
 
         try:
@@ -450,10 +544,14 @@ class FeatureExtractor:
         return [states_dict[i] for i in range(len(indices))]
 
 
-def _whole_or_raise(ag, ts, u, j: int) -> np.ndarray:
+def _whole_or_raise(
+    ag, ts, u, j: int, link_fraction: float = WHOLE_LINK_FRACTION
+) -> np.ndarray:
     """``ag`` made whole on the current frame; errors name the frame and file."""
     try:
-        return make_whole_chain(ag.positions, ts.dimensions)
+        return make_whole_chain(
+            ag.positions, ts.dimensions, link_fraction=link_fraction, atoms=ag
+        )
     except WholeMoleculeError as exc:
         try:
             filename = u.trajectory.filename
