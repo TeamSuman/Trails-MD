@@ -181,6 +181,9 @@ def train_spib(
     generator = torch.Generator(device="cpu").manual_seed(seed)
     batch_size = max(1, min(batch_size, x.shape[0]))
 
+    # Last training-batch loss of the final train_once() call (read-only record).
+    last_loss: list[float] = []
+
     def train_once(y_np_local: np.ndarray, n_out: int):
         predictor = SPIBPredictor(latent_dim, n_out).to(device)
         optim = torch.optim.Adam(
@@ -190,6 +193,7 @@ def train_spib(
         n = x.shape[0]
         encoder.train()
         predictor.train()
+        loss = None
         for _ in range(epochs):
             perm = torch.randperm(n, generator=generator).to(device)
             for start in range(0, n, batch_size):
@@ -202,6 +206,8 @@ def train_spib(
                 optim.zero_grad()
                 loss.backward()
                 optim.step()
+        if loss is not None:
+            last_loss[:] = [float(loss.detach())]
         return predictor
 
     predictor = train_once(y_np, n_states_eff)
@@ -242,5 +248,6 @@ def train_spib(
         "n_states_initial": int(n_states),
         "n_states_final": int(len(np.unique(labels_all))),
         "refine_rounds_run": len(label_changes),
+        "loss_final": last_loss[0] if last_loss else None,
     }
     return encoder.to("cpu"), info

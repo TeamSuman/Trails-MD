@@ -166,6 +166,16 @@ class AdaptiveModelConfig(BaseModel):
     # Rounds of self-consistent relabelling. This loop is what makes SPIB
     # 'state predictive'; 0 reproduces the pre-1.1 fixed-k-means behaviour.
     spib_refine_rounds: int = 5
+    # spawn_scheme: entropy only: number of softmax outputs (states) of the
+    # MaxEnt VAMPNet state network (Kleiman & Shukla, JCTC 2023 used 8).
+    vampnet_n_states: int = 8
+
+    @field_validator("vampnet_n_states")
+    @classmethod
+    def validate_n_states(cls, value: int) -> int:
+        if value < 2:
+            raise ValueError("vampnet_n_states must be >= 2 (entropy needs 2+ states)")
+        return value
 
     @field_validator("lagtime", "latent_dim", "epochs")
     @classmethod
@@ -554,6 +564,22 @@ class TrailsMDConfig(BaseModel):
                     f"inflating the flux and biasing the MFPT fast. Give one "
                     f"[low, high] box per dimension."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _entropy_and_random_requirements(self):
+        """MaxEnt seeding needs the VAMPNet state network; the random arm needs a
+        fixed input (its matrix is drawn once for one feature count)."""
+        if self.spawning.spawn_scheme == "entropy" and self.space_mode != "vampnet":
+            raise ValueError(
+                "spawning.spawn_scheme: entropy (MaxEnt VAMPNet seeding) requires "
+                f"space_mode: vampnet; got space_mode: {self.space_mode}."
+            )
+        if self.space_mode == "random" and self.feature_selection.enabled:
+            raise ValueError(
+                "space_mode: random is a fixed projection of a fixed feature set; "
+                "feature_selection.enabled must be false."
+            )
         return self
 
     @model_validator(mode="after")

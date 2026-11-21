@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 import warnings
 from pathlib import Path
 
@@ -67,6 +68,8 @@ class TrailsMDCore:
         self.outdir.mkdir(parents=True, exist_ok=True)
         self.output_log = self.outdir / "output.log"
         self._ensure_output_log_header()
+        # One row per refit of a learned space (see _write_refit_diagnostics).
+        self.refit_log = self.outdir / "refit_log.tsv"
 
         # Initialize SeedManager
         self.seed_manager = SeedManager(self.config.random_seed)
@@ -162,6 +165,14 @@ class TrailsMDCore:
         # Iteration of the newest checkpoint this process saved or restored; lets
         # save_final_checkpoint() skip an iteration that is already checkpointed.
         self._last_checkpoint_iteration: int | None = None
+        # Iteration of the newest refit of the learned space (checkpointed): the
+        # frames that existed then are the reference set of the next refit's
+        # overlap_prev.
+        self._last_refit_iteration: int | None = None
+        # spawn_scheme entropy: per-iteration state probabilities, keyed by
+        # iteration -> (adaptive_space_version, probabilities). Not checkpointed;
+        # rebuilt from history features after a resume.
+        self._state_prob_cache: dict[int, tuple[int, np.ndarray]] = {}
 
         # VAMP-2 input-feature selection (opt-in via config.feature_selection).
         self.feature_selector = None
@@ -279,6 +290,9 @@ class TrailsMDCore:
         kwargs = self.config.adaptive_model.model_dump()
         kwargs["space_mode"] = self.config.space_mode
         kwargs["seed"] = self.config.random_seed  # reproducible CV training
+        # The softmax state network is trained only for MaxEnt seeding; the 2-D
+        # VAMPNet lobe is trained identically either way.
+        kwargs["vampnet_state_head"] = self.config.spawning.spawn_scheme == "entropy"
         return kwargs
 
     def restore_checkpoint(self, iteration: int, ignore_missing_history: bool = False):
@@ -317,6 +331,8 @@ class TrailsMDCore:
         # Iterations after the checkpoint are re-run: drop their log rows so the
         # log holds each iteration once (the re-run appends the row again).
         self._truncate_output_log(iteration)
+        self._truncate_refit_log(iteration)
+        self._state_prob_cache = {}
 
     def latest_checkpoint_iteration(self) -> int:
         return self.checkpoint_manager.latest_iteration()
@@ -804,20 +820,39 @@ class TrailsMDCore:
                     fit_features = features
                     fit_lengths = list(segment_lengths)
 
+                # Old-map projection of the overlap reference set, taken before
+                # feature selection or the fit can change the map.
+                overlap_ref = self._overlap_reference()
+                old_ref_projection = (
+                    self._project_reference(overlap_ref) if has_model else None
+                )
                 self._maybe_select_features(fit_features, fit_lengths)
+                fit_start = time.perf_counter()
                 self.space_model.fit(self._fs_apply(fit_features), fit_lengths)
+                fit_seconds = time.perf_counter() - fit_start
                 self.scaler = self.space_model.scaler
                 self.adaptive_space_version += 1
                 self._refresh_adaptive_history_projections()
                 self.retrain_controller.notify_retrained(
                     self._cv_vamp_score(features, segment_lengths)
                 )
+                refit = {
+                    "fit_features": fit_features,
+                    "fit_lengths": fit_lengths,
+                    "fit_seconds": fit_seconds,
+                    "overlap_ref": overlap_ref,
+                    "old_ref_projection": old_ref_projection,
+                }
             else:
                 self.retrain_controller.notify_skipped()
+                refit = None
 
             # Project onto latent space (project only current iteration features for history tracking)
             logging.info("Projecting features to latent space...")
             points = self.space_model.project(self._fs_apply(features))
+            if refit is not None:
+                self._write_refit_diagnostics(refit, points)
+                self._last_refit_iteration = self.iteration
         else:
             # Physical fixed space
             if self.config.system.project_file:
@@ -882,6 +917,10 @@ class TrailsMDCore:
         # iteration 5 -> 11.1 s at iteration 9), which makes long kinetics runs
         # impossible. Exploration spawners DO reach into history and keep the pooling.
         uses_history = getattr(self.spawner, "uses_history", True)
+        if self.config.spawning.spawn_scheme == "entropy":
+            self.spawner.state_probabilities = self._pooled_state_probabilities(
+                features, projection_dim(points)
+            )
         spawn_indices = self.spawner.sample(
             points,
             self.config.spawning.walker,
@@ -1256,6 +1295,228 @@ class TrailsMDCore:
             )
             entry["space_version"] = self.adaptive_space_version
 
+    # ------------------------------------------------------------------ #
+    # Per-refit diagnostics: refit_log.tsv and refit_<k>_saliency.npz
+    # ------------------------------------------------------------------ #
+
+    def _overlap_reference(self) -> list[tuple[int, np.ndarray]]:
+        """Frames that existed at the previous refit, as ``(iteration, rows)``.
+
+        Every history iteration up to and including the previous refit's that
+        still holds raw features, at most OVERLAP_MAX_FRAMES frames evenly
+        subsampled over their concatenation, in iteration-then-frame order.
+        Empty before the first refit.
+        """
+        from trails_md.spaces.diagnostics import OVERLAP_MAX_FRAMES, even_subsample
+
+        if self._last_refit_iteration is None:
+            return []
+        blocks = [
+            (it, len(self.history[it]["features"]))
+            for it in sorted(self.history)
+            if isinstance(self.history[it], dict)
+            and it <= self._last_refit_iteration
+            and self.history[it].get("features") is not None
+        ]
+        total = sum(n for _, n in blocks)
+        if total == 0:
+            return []
+        chosen = even_subsample(total, OVERLAP_MAX_FRAMES)
+        ref: list[tuple[int, np.ndarray]] = []
+        start = 0
+        for it, n in blocks:
+            local = chosen[(chosen >= start) & (chosen < start + n)] - start
+            if len(local):
+                ref.append((it, local))
+            start += n
+        return ref
+
+    def _project_reference(self, ref: list[tuple[int, np.ndarray]]) -> np.ndarray | None:
+        """Current-map projection of the reference frames (None if there are none)."""
+        if not ref or self.space_model is None:
+            return None
+        parts = [
+            np.asarray(
+                self.space_model.project(
+                    self._fs_apply(
+                        np.asarray(self.history[it]["features"], dtype=float)[rows]
+                    )
+                ),
+                dtype=float,
+            )
+            for it, rows in ref
+        ]
+        return np.vstack([p.reshape(len(p), -1) for p in parts])
+
+    def _write_refit_diagnostics(self, refit: dict[str, Any], points: Any) -> None:
+        """Append this refit's row to refit_log.tsv and write its saliency file.
+
+        Diagnostics never stop a run: a failure is logged and the row is still
+        written, with NA in the columns that could not be computed.
+        """
+        from trails_md.spaces.diagnostics import (
+            format_value,
+            format_vector,
+            mean_canonical_correlation,
+        )
+
+        start = time.perf_counter()
+        iteration = self.iteration
+        row: dict[str, Any] = {
+            "iteration": iteration,
+            "n_frames": len(refit["fit_features"]),
+            "fit_seconds": refit["fit_seconds"],
+            "score_name": "NA",
+            "score": None,
+            "loss_final": None,
+            "overlap_prev": float("nan"),
+            "grid_min": None,
+            "grid_max": None,
+        }
+        try:
+            info = self.space_model.fit_diagnostics(
+                self._fs_apply(refit["fit_features"]), refit["fit_lengths"]
+            )
+            row.update({k: info[k] for k in ("score_name", "score", "loss_final")})
+        except Exception as exc:  # noqa: BLE001 - diagnostics are best-effort
+            logging.warning("refit %d: score/loss diagnostics failed: %s", iteration, exc)
+        if refit["old_ref_projection"] is not None:
+            try:
+                new = self._project_reference(refit["overlap_ref"])
+                row["overlap_prev"] = mean_canonical_correlation(
+                    refit["old_ref_projection"], new
+                )
+            except Exception as exc:  # noqa: BLE001
+                row["overlap_prev"] = None
+                logging.warning("refit %d: overlap_prev failed: %s", iteration, exc)
+        try:
+            dim = projection_dim(points)
+            pool = [
+                np.asarray(self.history[it]["projection"], dtype=float).reshape(-1, dim)
+                for it in pooled_history_iterations(self.history, dim)
+            ]
+            pool.append(np.asarray(points, dtype=float).reshape(-1, dim))
+            pooled = np.vstack(pool)
+            row["grid_min"], row["grid_max"] = pooled.min(axis=0), pooled.max(axis=0)
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("refit %d: grid bounds failed: %s", iteration, exc)
+        try:
+            sal = self.space_model.saliency(self._fs_apply(refit["fit_features"]))
+            indices = np.asarray(sal["indices"])
+            if self.feature_selection_indices is not None:
+                # Report columns of the full feature vector, not of the subset.
+                indices = np.asarray(self.feature_selection_indices)[indices]
+            tmp = self.outdir / f"refit_{iteration}_saliency.tmp.npz"
+            np.savez_compressed(
+                tmp,
+                kind=np.array(sal["kind"]),
+                indices=indices,
+                values=np.asarray(sal["values"]),
+                iteration=np.array(iteration),
+                refit_index=np.array(self.adaptive_space_version),
+                space_mode=np.array(self.config.space_mode),
+                feature_type=np.array(
+                    self.selected_feature_type or self.config.adaptive_feature_type
+                ),
+            )
+            os.replace(tmp, self.outdir / f"refit_{iteration}_saliency.npz")
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("refit %d: saliency failed: %s", iteration, exc)
+
+        if not self.refit_log.exists():
+            from trails_md.spaces.diagnostics import REFIT_LOG_COLUMNS
+
+            self.refit_log.write_text("\t".join(REFIT_LOG_COLUMNS) + "\n", encoding="utf-8")
+        cells = [
+            str(row["iteration"]),
+            str(row["n_frames"]),
+            f"{row['fit_seconds']:.3f}",
+            row["score_name"],
+            format_value(row["score"]),
+            format_value(row["loss_final"]),
+            format_value(row["overlap_prev"]),
+            format_vector(row["grid_min"]),
+            format_vector(row["grid_max"]),
+        ]
+        with self.refit_log.open("a", encoding="utf-8") as handle:
+            handle.write("\t".join(cells) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        logging.info(
+            "refit %d: %s=%s loss_final=%s overlap_prev=%s fit %.2f s, diagnostics %.2f s",
+            iteration,
+            row["score_name"],
+            format_value(row["score"]),
+            format_value(row["loss_final"]),
+            format_value(row["overlap_prev"]),
+            row["fit_seconds"],
+            time.perf_counter() - start,
+        )
+
+    def _truncate_refit_log(self, iteration: int) -> None:
+        """Drop refit_log.tsv rows newer than the restored checkpoint (re-run)."""
+        if not self.refit_log.exists():
+            return
+        lines = self.refit_log.read_text(encoding="utf-8").splitlines()
+        kept = [
+            ln
+            for ln in lines
+            if not (ln.split("\t", 1)[0].isdigit() and int(ln.split("\t", 1)[0]) > iteration)
+        ]
+        if len(kept) == len(lines):
+            return
+        logging.warning(
+            "refit_log.tsv: dropped %d row(s) newer than restored checkpoint iter_%d.",
+            len(lines) - len(kept),
+            iteration,
+        )
+        tmp = self.refit_log.with_name(self.refit_log.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(kept) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, self.refit_log)
+
+    def _pooled_state_probabilities(
+        self, current_features: np.ndarray, target_dim: int
+    ) -> np.ndarray:
+        """State probabilities of every spawning candidate, in pool order.
+
+        The pool is the one the spawner builds (pooled_history_iterations with
+        the configured window, then the current iteration). A pooled history
+        iteration without raw features gets NaN rows, which the entropy spawner
+        never picks before a real frame.
+        """
+        version = self.adaptive_space_version
+        parts = []
+        for it in pooled_history_iterations(
+            self.history, target_dim, self._history_window()
+        ):
+            entry = self.history[it]
+            cached = self._state_prob_cache.get(it)
+            if cached is not None and cached[0] == version:
+                parts.append(cached[1])
+                continue
+            feats = entry.get("features")
+            if feats is None:
+                logging.warning(
+                    "entropy spawner: history iteration %s has no features; its "
+                    "frames are not candidates.",
+                    it,
+                )
+                n = len(np.asarray(entry["projection"]))
+                probs = np.full((n, self.space_model.vampnet_n_states), np.nan)
+            else:
+                probs = self.space_model.state_probabilities(
+                    self._fs_apply(np.asarray(feats, dtype=float))
+                )
+            self._state_prob_cache[it] = (version, probs)
+            parts.append(probs)
+        current = self.space_model.state_probabilities(self._fs_apply(current_features))
+        self._state_prob_cache[self.iteration] = (version, current)
+        parts.append(current)
+        return np.vstack(parts)
+
     def _prune_feature_memory(self) -> None:
         """Cap feature memory size to prevent O(N) memory growth and slow training."""
         if not getattr(self.config, "aggregate_memory", False) or not self.feature_memory:
@@ -1356,6 +1617,7 @@ class TrailsMDCore:
             "feature_selection_indices": self.feature_selection_indices,
             "selected_feature_type": self.selected_feature_type,
             "retrain_controller": self.retrain_controller.state_dict(),
+            "last_refit_iteration": self._last_refit_iteration,
             "spawner": self.spawner.state_dict()
             if hasattr(self.spawner, "state_dict")
             else None,
@@ -1386,6 +1648,7 @@ class TrailsMDCore:
         if state.get("selected_feature_type") is not None:
             self.selected_feature_type = state["selected_feature_type"]
         self.retrain_controller.load_state_dict(state.get("retrain_controller", {}))
+        self._last_refit_iteration = state.get("last_refit_iteration")
         if self.msm_monitor is not None and state.get("msm_monitor"):
             self.msm_monitor.load_state_dict(state["msm_monitor"])
         if state.get("spawner") is not None and hasattr(self.spawner, "load_state_dict"):

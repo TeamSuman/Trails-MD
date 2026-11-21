@@ -105,6 +105,10 @@ class AdaptiveSpaceModel:
         "spib_n_states": 10,
         "spib_beta": 1e-3,
         "spib_refine_rounds": 5,
+        # Softmax state network for spawn_scheme: entropy (vampnet only). Off by
+        # default, so a checkpoint written before it existed restores without one.
+        "vampnet_n_states": 8,
+        "vampnet_state_head": False,
         "seed": 0,
     }
 
@@ -124,6 +128,8 @@ class AdaptiveSpaceModel:
         spib_n_states: int = 10,
         spib_beta: float = 1e-3,
         spib_refine_rounds: int = 5,
+        vampnet_n_states: int = 8,
+        vampnet_state_head: bool = False,
         seed: int = 0,
         **_: Any,
     ):
@@ -144,9 +150,18 @@ class AdaptiveSpaceModel:
         self.spib_n_states = int(spib_n_states)
         self.spib_beta = float(spib_beta)
         self.spib_refine_rounds = int(spib_refine_rounds)
+        self.vampnet_n_states = int(vampnet_n_states)
+        self.vampnet_state_head = bool(vampnet_state_head)
         self.scaler = TrajectoryScaler("minmax")
         self.model = None
         self.fitted = None  # PyTorch model used for projection
+        # space_mode random: (n_features, latent_dim) Gaussian matrix, drawn once.
+        self.random_matrix = None
+        # space_mode vampnet + vampnet_state_head: softmax network over
+        # vampnet_n_states metastable states (MaxEnt VAMPNet seeding).
+        self.state_net = None
+        # Facts of the last fit() that only the training loop knows (loss_final).
+        self.last_fit_info: dict[str, Any] = {}
         self.device = _default_device()
 
     def __setstate__(self, state: dict) -> None:
@@ -170,6 +185,11 @@ class AdaptiveSpaceModel:
                 setattr(self, key, list(value) if isinstance(value, list) else value)
         if not hasattr(self, "device"):
             self.device = _default_device()
+        for key in ("random_matrix", "state_net"):
+            if not hasattr(self, key):
+                setattr(self, key, None)
+        if not hasattr(self, "last_fit_info"):
+            self.last_fit_info = {}
 
     def _batch_size(self, n_frames: int) -> int:
         """``"auto"`` means one full batch of every frame in the fit."""
@@ -196,6 +216,23 @@ class AdaptiveSpaceModel:
         segment_lengths = [int(n) for n in segment_lengths]
         _split(features, segment_lengths)  # validate before any training work
         n_frames = len(features)
+        self.last_fit_info = {}
+
+        if self.type == "random":
+            # A fixed random map: drawn and scaled ONCE. Later refits must not
+            # touch it, or the null arm would change its latent space mid-run.
+            if self.random_matrix is not None:
+                if self.random_matrix.shape[0] != input_size:
+                    raise ValueError(
+                        f"space_mode random was fitted on {self.random_matrix.shape[0]} "
+                        f"features but is refit with {input_size}; the fixed random "
+                        "projection cannot change its input."
+                    )
+                return
+            self.scaler.fit(features)
+            rng = np.random.default_rng(self.seed)
+            self.random_matrix = rng.standard_normal((input_size, self.latent_dim))
+            return
 
         # Reseed the torch RNG from the configured seed before every fit so that a
         # CV retrained at iteration N is reproducible regardless of the RNG draws
@@ -268,6 +305,9 @@ class AdaptiveSpaceModel:
             )
 
             self.model.fit(loader_train, n_epochs=self.epochs)
+            losses = self.model.train_losses
+            if len(losses):
+                self.last_fit_info["loss_final"] = float(losses[-1][1])
 
             fitted = self.model.fetch_model().copy()
             self.fitted = fitted.encoder.eval().to('cpu')
@@ -324,6 +364,11 @@ class AdaptiveSpaceModel:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 trainer.fit(self.model, datamodule)
+            for key in ("train_loss", "train_loss_epoch", "loss"):
+                value = trainer.callback_metrics.get(key)
+                if value is not None:
+                    self.last_fit_info["loss_final"] = float(value)
+                    break
 
         elif self.type == "vampnet":
             import torch
@@ -347,6 +392,17 @@ class AdaptiveSpaceModel:
             )
             self.model = vampnet.fit(loader_train, n_epochs=self.epochs).fetch_model()
             self.fitted = lobe.eval().to("cpu")
+            scores = vampnet.train_scores
+            if len(scores):
+                # deeptime's loss is -VAMP-2 (with the constant 1) on the last batch.
+                self.last_fit_info["loss_final"] = -float(scores[-1][1])
+            # Trained AFTER the 2-D lobe and only on request, so the `vampnet`
+            # arm's lobe sees exactly the RNG stream and data it always did.
+            self.state_net = (
+                self._fit_state_net(input_size, traj_list, n_frames)
+                if self.vampnet_state_head
+                else None
+            )
 
         elif self.type == "spib":
             from .spib import train_spib
@@ -366,6 +422,8 @@ class AdaptiveSpaceModel:
                 seed=self.seed,
                 refine_rounds=self.spib_refine_rounds,
             )
+            if self.spib_info.get("loss_final") is not None:
+                self.last_fit_info["loss_final"] = float(self.spib_info["loss_final"])
             logging.info(
                 "SPIB: %d refinement round(s), label churn %s, states %d -> %d",
                 self.spib_info["refine_rounds_run"],
@@ -389,6 +447,158 @@ class AdaptiveSpaceModel:
             raise ValueError(
                 f"space_mode {self.type!r} has no training implementation."
             )
+
+    def _fit_state_net(self, input_size: int, traj_list, n_frames: int):
+        """Softmax VAMPNet over ``vampnet_n_states`` states (Kleiman & Shukla 2023).
+
+        Same hidden layers, lag, epochs, learning rate and batches as the 2-D lobe;
+        a separate network because the 2-D lobe is a continuous coordinate, not a
+        state assignment. Seeded on its own (``seed + 1``) so it is reproducible.
+        """
+        import torch
+        from deeptime.decomposition.deep import VAMPNet
+        from deeptime.util.data import TrajectoryDataset
+        from deeptime.util.torch import MLP
+        from torch.utils.data import DataLoader
+
+        torch.manual_seed(self.seed + 1)
+        net = torch.nn.Sequential(
+            MLP(
+                units=[input_size, *self.encoder_hidden_dims, self.vampnet_n_states],
+                nonlinearity=torch.nn.SiLU,
+            ),
+            torch.nn.Softmax(dim=1),
+        ).to(self.device)
+        estimator = VAMPNet(lobe=net, learning_rate=self.learning_rate, device=self.device)
+        dataset = TrajectoryDataset.from_trajectories(self.lagtime, traj_list)
+        loader = DataLoader(dataset, batch_size=self._batch_size(n_frames), shuffle=True)
+        estimator.fit(loader, n_epochs=self.epochs)
+        scores = estimator.train_scores
+        if len(scores):
+            self.last_fit_info["state_net_loss_final"] = -float(scores[-1][1])
+        return net.eval().to("cpu")
+
+    def state_probabilities(self, features: np.ndarray) -> np.ndarray:
+        """Soft assignment ``(n_frames, vampnet_n_states)`` of each frame to the
+        states of the softmax VAMPNet. Rows sum to 1."""
+        self.ensure_config_defaults()
+        if self.state_net is None:
+            raise RuntimeError(
+                "No state network: state_probabilities needs space_mode vampnet "
+                "fitted with vampnet_state_head (spawn_scheme: entropy)."
+            )
+        import torch
+
+        scaled = self._torch_features(self.scaler.transform(features))
+        out = []
+        with torch.no_grad():
+            for start in range(0, len(scaled), 20_000):
+                chunk = torch.as_tensor(scaled[start : start + 20_000], dtype=torch.float32)
+                out.append(self.state_net(chunk).numpy())
+        if not out:
+            return np.empty((0, self.vampnet_n_states))
+        return np.concatenate(out).astype(np.float64)
+
+    # ------------------------------------------------------------------ #
+    # Per-refit diagnostics (read-only: they never change the model).
+    # ------------------------------------------------------------------ #
+
+    def fit_diagnostics(
+        self, features: np.ndarray, segment_lengths: Sequence[int]
+    ) -> dict[str, Any]:
+        """``score_name``, ``score`` and ``loss_final`` of the last fit.
+
+        ``score`` is the explained-variance-ratio sum for pca and, for every other
+        method, the VAMP-2 score (sum of squared singular values, no constant 1)
+        of the latent on the training pairs at ``lagtime``. ``loss_final`` is the
+        last training-batch loss of iterative methods (None otherwise).
+        """
+        self.ensure_config_defaults()
+        info = {
+            "score_name": "NA",
+            "score": None,
+            "loss_final": self.last_fit_info.get("loss_final"),
+        }
+        if self.type == "pca":
+            info["score_name"] = "explained_variance_ratio_sum"
+            info["score"] = float(np.sum(self.model.explained_variance_ratio_))
+            return info
+        from .feature_selection import vamp2_score
+
+        latent = np.asarray(self.project(features), dtype=float)
+        if latent.ndim == 1:
+            latent = latent.reshape(-1, 1)
+        trajs = [t for t in _split(latent, segment_lengths) if len(t) > self.lagtime]
+        info["score_name"] = "vamp2_latent"
+        if trajs:
+            try:
+                info["score"] = vamp2_score(trajs, self.lagtime)
+            except (ValueError, np.linalg.LinAlgError):
+                info["score"] = None
+        return info
+
+    def _linear_weights(self) -> np.ndarray | None:
+        """(latent_dim, n_inputs) map from scaled inputs to latent, if linear."""
+        if self.type == "random":
+            return np.asarray(self.random_matrix, dtype=float).T
+        if self.type == "pca":
+            return np.asarray(self.model.components_, dtype=float)
+        if self.type == "tica":
+            coeffs = self.model.fetch_model().instantaneous_coefficients
+            return np.asarray(coeffs[:, : self.latent_dim], dtype=float).T
+        return None
+
+    def _latent_torch(self, tensor):
+        if self.type == "tvae":
+            return self.fitted(tensor)[0]
+        if self.type == "spib":
+            return self.fitted(tensor)[0]
+        if self.type == "vampnet":
+            return self.fitted(tensor)
+        if self.type == "deep-tica":
+            return self.model(tensor)
+        raise ValueError(f"space_mode {self.type!r} has no differentiable latent")
+
+    def saliency(
+        self, features: np.ndarray, top_k: int = 50, max_frames: int = 5000
+    ) -> dict[str, Any]:
+        """Input features that drive each latent coordinate.
+
+        Linear methods (pca, tica, random): the loading of each scaled input.
+        Deep methods: mean absolute gradient of each latent coordinate w.r.t. the
+        scaled inputs over at most ``max_frames`` evenly subsampled frames.
+        Returns ``kind`` and ``(latent_dim, top_k)`` arrays ``indices`` (input
+        columns, sorted by decreasing magnitude) and ``values``.
+        """
+        from .diagnostics import even_subsample, top_k_by_magnitude
+
+        self.ensure_config_defaults()
+        weights = self._linear_weights()
+        if weights is not None:
+            kind = "loading"
+        else:
+            import torch
+
+            rows = even_subsample(len(features), max_frames)
+            scaled = self._torch_features(self.scaler.transform(np.asarray(features)[rows]))
+            net = self.model if self.type == "deep-tica" else self.fitted
+            if hasattr(net, "eval"):
+                net.eval()
+            try:
+                device = next(net.parameters()).device
+            except (StopIteration, AttributeError):
+                device = torch.device("cpu")
+            x = torch.as_tensor(scaled, dtype=torch.float32, device=device)
+            x.requires_grad_(True)
+            z = self._latent_torch(x)
+            grads = []
+            for k in range(z.shape[1]):
+                (g,) = torch.autograd.grad(z[:, k].sum(), x, retain_graph=True)
+                grads.append(g.abs().mean(dim=0).detach().cpu().numpy())
+            weights = np.vstack(grads)
+            kind = "mean_abs_grad"
+        indices, values = top_k_by_magnitude(weights, top_k)
+        return {"kind": kind, "indices": indices, "values": values}
 
     def project(self, features: np.ndarray) -> np.ndarray:
         """Project scaled features into latent space."""
@@ -437,6 +647,8 @@ class AdaptiveSpaceModel:
                 projected = self.model(tensor).detach().cpu().numpy()
         elif self.type == "pca":
             projected = self.model.transform(scaled)
+        elif self.type == "random":
+            projected = np.asarray(scaled, dtype=float) @ self.random_matrix
         elif self.type == "tica":
             # TICA transform takes a list of trajs
             projected = self.model.transform([scaled])[0]

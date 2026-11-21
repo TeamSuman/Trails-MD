@@ -17,6 +17,9 @@ Supported methods
 - ``deep-tica`` : deep (nonlinear) TICA via mlcolvar (optional).
 - ``deep-lda``  : deep linear discriminant analysis, supervised, via mlcolvar
                   (optional; requires state labels).
+- ``random``    : a fixed Gaussian random projection of the min-max scaled
+                  features, drawn once from the run seed and never refit: the
+                  null (unlearned) arm against which learned spaces are compared.
 
 ``space_mode: fixed`` (user-provided CVs through a project file) is handled
 outside this registry.
@@ -74,6 +77,11 @@ _METHODS: dict[str, CVMethod] = {
         "deep-lda", "mlcolvar", False, True, ("mlcolvar", "lightning", "torch"),
         "Deep linear discriminant analysis (supervised) via mlcolvar; needs "
         "per-frame state labels.", True,
+    ),
+    "random": CVMethod(
+        "random", "builtin", False, False, (),
+        "Fixed Gaussian random projection (drawn once from the seed, scaler "
+        "frozen at the first fit; refits are no-ops). Null arm.",
     ),
 }
 
