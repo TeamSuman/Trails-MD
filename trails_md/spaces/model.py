@@ -212,27 +212,37 @@ class AdaptiveSpaceModel:
             return None
         return None
 
-    def _arch_signature(self, input_size: int) -> tuple:
+    def _arch_signature(self, input_size: int, input_key: Any = None) -> tuple:
+        # ``input_key`` names WHICH features feed the network (feature type and
+        # selected columns); equal width alone does not mean equal inputs.
         return (
             self.type,
             int(input_size),
+            input_key,
             self.latent_dim,
             tuple(self.encoder_hidden_dims),
             tuple(self.decoder_hidden_dims),
             tuple(self.deep_tica_hidden_dims),
         )
 
-    def _warm_network(self, input_size: int):
+    def _warm_network(self, input_size: int, input_key: Any = None):
         """The previous fit's network to continue from, or None for a fresh one.
 
         Only when ``warm_start`` is on, the method trained one before and its
         input width still matches (a changed feature set cannot reuse it).
         The hidden widths must match too, or the configured architecture would
-        silently be ignored.
+        silently be ignored, and so must ``input_key`` (which features: feature
+        type and selected columns), or weights trained on one set of inputs would
+        be reused on another of the same width.
+
+        What warm start does NOT carry over: the min-max scaler is refit on every
+        call, so warm weights see inputs rescaled to the current data's range; and
+        deep-tica keeps mlcolvar's input ``Normalization`` statistics from the
+        first fit (mlcolvar does not re-initialise them).
         """
         if not self.warm_start:
             return None
-        if getattr(self, "_warm_signature", None) != self._arch_signature(input_size):
+        if getattr(self, "_warm_signature", None) != self._arch_signature(input_size, input_key):
             return None
         if self.type == "vampnet":
             net = self.fitted
@@ -261,7 +271,12 @@ class AdaptiveSpaceModel:
     def _torch_features(array: np.ndarray) -> np.ndarray:
         return np.ascontiguousarray(array, dtype=np.float32)
 
-    def fit(self, features: np.ndarray, segment_lengths: Sequence[int]):
+    def fit(
+        self,
+        features: np.ndarray,
+        segment_lengths: Sequence[int],
+        input_key: Any = None,
+    ):
         """Fit the ML model on new trajectory features.
 
         features: shape (total_frames, n_features), ordered by walker then time.
@@ -269,6 +284,8 @@ class AdaptiveSpaceModel:
             must sum to ``len(features)``. Time-lagged pairs are formed within
             segments only; segments shorter than ``lagtime + 1`` frames are
             dropped from lagged fits with one warning.
+        input_key: hashable identity of the inputs (e.g. feature type and selected
+            columns). Used only by ``warm_start``: a change forces a fresh network.
         """
         self.ensure_config_defaults()
         input_size = features.shape[-1]
@@ -312,7 +329,7 @@ class AdaptiveSpaceModel:
         if is_adaptive_space(self.type):
             ensure_available(self.type)
 
-        warm_net = self._warm_network(input_size)
+        warm_net = self._warm_network(input_size, input_key)
         if self.warm_start and self.type in ("tvae", "deep-tica", "vampnet", "spib"):
             self.last_fit_info["warm_started"] = warm_net is not None
 
@@ -533,7 +550,7 @@ class AdaptiveSpaceModel:
 
         if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
             # What a later warm-started refit may continue from.
-            self._warm_signature = self._arch_signature(input_size)
+            self._warm_signature = self._arch_signature(input_size, input_key)
 
     def _fit_state_net(self, input_size: int, traj_list, n_frames: int):
         """Softmax VAMPNet over ``vampnet_n_states`` states (Kleiman & Shukla 2023).

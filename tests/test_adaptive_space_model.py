@@ -90,3 +90,52 @@ def test_warm_start_config_default_off():
     assert AdaptiveModelConfig().warm_start is False
     assert AdaptiveModelConfig(warm_start=True).warm_start is True
     assert AdaptiveSpaceModel(space_mode="vampnet").warm_start is False
+
+
+@pytest.mark.parametrize("mode", DEEP)
+def test_warm_start_refuses_changed_input_identity(mode):
+    """Same width, different features (feature selection or feature type changed):
+    the old weights must not be reused."""
+    if not is_available(mode):
+        pytest.skip(f"{mode} backend not installed")
+    x, lengths = _data()
+    m = _model(mode, True)
+    m.fit(x, lengths, input_key=("distances", (0, 1, 2, 3, 4, 5)))
+    before = np.asarray(m.project(x), dtype=float)
+    m.epochs = 0
+    m.fit(x, lengths, input_key=("distances", (0, 1, 2, 3, 4, 6)))     # other columns, same width
+    assert m.last_fit_info.get("warm_started") is False
+    assert not np.allclose(np.asarray(m.project(x), dtype=float), before, atol=1e-3)
+    m.fit(x, lengths, input_key=("dihedrals", (0, 1, 2, 3, 4, 6)))     # other feature type
+    assert m.last_fit_info.get("warm_started") is False
+    # unchanged key: warm start proceeds
+    m.fit(x, lengths, input_key=("dihedrals", (0, 1, 2, 3, 4, 6)))
+    assert m.last_fit_info.get("warm_started") is True
+
+
+def test_core_input_key_tracks_selection_and_type():
+    from types import SimpleNamespace
+
+    from trails_md.core import TrailsMDCore
+
+    ns = SimpleNamespace(config=SimpleNamespace(adaptive_feature_type="distances"),
+                         selected_feature_type=None, feature_selection_indices=None)
+    k0 = TrailsMDCore._adaptive_input_key(ns)
+    ns.feature_selection_indices = [0, 2, 5]
+    k1 = TrailsMDCore._adaptive_input_key(ns)
+    ns.selected_feature_type = "dihedrals"
+    k2 = TrailsMDCore._adaptive_input_key(ns)
+    assert len({k0, k1, k2}) == 3
+    assert k1 == ("distances", (0, 2, 5))
+    hash(k2)
+
+
+def test_core_passes_input_key_only_with_warm_start():
+    """core.py builds the fit call with input_key exactly when warm start is on."""
+    import inspect
+
+    from trails_md import core
+
+    src = inspect.getsource(core.TrailsMDCore)
+    assert '{"input_key": self._adaptive_input_key()}' in src
+    assert 'getattr(self.space_model, "warm_start", False)' in src

@@ -171,7 +171,11 @@ class AdaptiveModelConfig(BaseModel):
     vampnet_n_states: int = 8
     # Deep methods (tvae, deep-tica, vampnet, spib, and the MaxEnt state network):
     # a refit continues from the previous network weights instead of a fresh
-    # network, provided the input width and architecture are unchanged.
+    # network, provided the inputs (feature type, selected columns, width) and the
+    # architecture are unchanged; otherwise it starts fresh. Not carried over: the
+    # min-max scaler is refit every time (warm weights see rescaled inputs), and
+    # deep-tica keeps its first-fit input normalisation. On resume the value
+    # pickled with the model wins over the config, as for every adaptive_model key.
     warm_start: bool = False
 
     @field_validator("vampnet_n_states")

@@ -868,7 +868,16 @@ class TrailsMDCore:
                 )
                 self._maybe_select_features(fit_features, fit_lengths)
                 fit_start = time.perf_counter()
-                self.space_model.fit(self._fs_apply(fit_features), fit_lengths)
+                # The input identity matters only to a warm-started refit; with
+                # warm start off the call is exactly the historical one.
+                fit_kwargs = (
+                    {"input_key": self._adaptive_input_key()}
+                    if getattr(self.space_model, "warm_start", False)
+                    else {}
+                )
+                self.space_model.fit(
+                    self._fs_apply(fit_features), fit_lengths, **fit_kwargs
+                )
                 fit_seconds = time.perf_counter() - fit_start
                 self.scaler = self.space_model.scaler
                 # A no-op refit (space_mode random after its first fit) leaves the
@@ -1885,6 +1894,17 @@ class TrailsMDCore:
                 iteration,
                 "; ".join(problems[:5]),
             )
+
+    def _adaptive_input_key(self) -> tuple:
+        """Which features feed the adaptive model: (feature type, selected columns).
+
+        Passed to ``AdaptiveSpaceModel.fit`` so a warm-started refit falls back to
+        a fresh network when feature selection or the feature type changed the
+        inputs, even at an unchanged width.
+        """
+        ftype = self.selected_feature_type or self.config.adaptive_feature_type
+        cols = self.feature_selection_indices
+        return (ftype, None if cols is None else tuple(int(c) for c in cols))
 
     def _fs_apply(self, features: np.ndarray) -> np.ndarray:
         """Restrict features to the VAMP-selected columns (no-op if disabled)."""
