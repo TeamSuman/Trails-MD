@@ -154,6 +154,7 @@ fault-tolerance guidance.
 | `save_features` | `true` | Write the extracted input features (`features.npz`) per iteration. |
 | `system.initial_trajectory` | `None` | Seed the sampling history from an existing trajectory instead of the single input structure. |
 | `adaptive_angle_encoding` | `raw` | `raw` or `sincos`. Use `sincos` for periodicity-safe dihedral (`phi_psi`) features — strongly recommended whenever an angle can cross ±π. |
+| `adaptive_feature_pbc` | `whole` | `whole` or `legacy`. `whole`: the feature selection (and, for the internal Rg/RMSD space, the protein) is made whole per frame by chaining consecutive selected atoms, then true intramolecular distances / fits are computed; a frame whose consecutive selected atoms are more than a quarter of the shortest box height apart raises instead of returning wrong numbers. `legacy`: the pre-fix minimum-image distances (and raw-frame fit, Rg, RMSD), bit-for-bit; these fold every pair farther apart than half a box edge onto a periodic copy, so use it only to reproduce old runs. Written to `output.log` and the checkpoint; a resume with a different value is refused. |
 | `n_bins` / `min_values` / `max_values` | `[30,30]` / — / — | Binning for coverage / fixed-space bounds. |
 
 !!! tip "GROMACS grompp strictness"

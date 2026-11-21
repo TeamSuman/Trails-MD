@@ -520,6 +520,13 @@ class TrailsMDConfig(BaseModel):
     # periodicity-safe [sin, cos] embedding (strongly recommended whenever a
     # dihedral CV can cross ±pi — e.g. the AIB9 phi/psi workflow).
     adaptive_angle_encoding: str = "raw"
+    # Periodic-boundary treatment of the coordinate features (pairwise distances,
+    # fitted coordinates, internal Rg/RMSD). "whole" (default): the selection is made
+    # whole per frame and TRUE intramolecular quantities are computed; a frame that
+    # breaks the whole-making assumption raises. "legacy": the pre-fix behaviour,
+    # bit-for-bit -- minimum-image distances, which fold every pair separated by more
+    # than half a box edge onto a periodic copy. Use only to reproduce old runs.
+    adaptive_feature_pbc: str = "whole"
     adaptive_model: AdaptiveModelConfig = Field(default_factory=AdaptiveModelConfig)
 
     @field_validator("retrain_policy")
@@ -626,6 +633,13 @@ class TrailsMDConfig(BaseModel):
     def _min_success_fraction(cls, value: float) -> float:
         if not 0.0 < value <= 1.0:
             raise ValueError("min_success_fraction must be in (0, 1]")
+        return value
+
+    @field_validator("adaptive_feature_pbc")
+    @classmethod
+    def _feature_pbc(cls, value: str) -> str:
+        if value not in {"whole", "legacy"}:
+            raise ValueError("adaptive_feature_pbc must be 'whole' or 'legacy'")
         return value
 
     @field_validator("adaptive_angle_encoding")

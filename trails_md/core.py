@@ -408,6 +408,7 @@ class TrailsMDCore:
         feature_extractor = FeatureExtractor(
             topology=trajectory_topology,
             selection=self.config.system.feature_selection,
+            pbc=self.config.adaptive_feature_pbc,
         )
         return feature_extractor.extract_positions_by_indices(
             trajectories,
@@ -471,6 +472,7 @@ class TrailsMDCore:
         feature_extractor = FeatureExtractor(
             topology=trajectory_topology,
             selection=self.config.system.feature_selection,
+            pbc=self.config.adaptive_feature_pbc,
         )
         walkers = feature_extractor.extract_positions_by_indices(
             [traj_path], spawn_indices
@@ -782,7 +784,9 @@ class TrailsMDCore:
             self.config.system.trajectory_topology_file or self.config.system.top_file
         )
         feature_extractor = FeatureExtractor(
-            topology=trajectory_topology, selection=self.config.system.feature_selection
+            topology=trajectory_topology,
+            selection=self.config.system.feature_selection,
+            pbc=self.config.adaptive_feature_pbc,
         )
         self._check_segment_frame_counts(feature_extractor, trajectories, ok_indices)
 
@@ -1668,6 +1672,9 @@ class TrailsMDCore:
             else None,
             "feature_selection_indices": self.feature_selection_indices,
             "selected_feature_type": self.selected_feature_type,
+            # Features in the history were computed under this setting; a resume
+            # with a different one would mix two feature definitions.
+            "adaptive_feature_pbc": self.config.adaptive_feature_pbc,
             "retrain_controller": self.retrain_controller.state_dict(),
             "last_refit_iteration": self._last_refit_iteration,
             "spawner": self.spawner.state_dict()
@@ -1680,8 +1687,41 @@ class TrailsMDCore:
             "seed_manager_rng": self.seed_manager.rng.bit_generator.state,
         }
 
+    def _uses_pbc_sensitive_features(self) -> bool:
+        """True if ``adaptive_feature_pbc`` changes this run's features/CVs."""
+        if is_adaptive_space(self.config.space_mode):
+            fs_cfg = getattr(self.config, "feature_selection", None)
+            types = {self.config.adaptive_feature_type, self.selected_feature_type}
+            if fs_cfg is not None and fs_cfg.enabled:
+                types.update(fs_cfg.candidate_feature_types or [])
+            return bool(types & {"distances", "fitted_coords"})
+        # Fixed space: the internal Rg/RMSD fallback is affected, a project file is not.
+        return not self.config.system.project_file
+
+    def _check_feature_pbc_on_resume(self, state: dict[str, Any]) -> None:
+        """Refuse to resume under a different ``adaptive_feature_pbc``.
+
+        The history holds features computed under the checkpointed setting; mixing
+        them with features computed under another would silently change the CV
+        inputs mid-run. Checkpoints written before the setting existed ("n_bins" is
+        in every real sampler state) used the minimum-image definition: "legacy".
+        """
+        saved = state.get("adaptive_feature_pbc")
+        if saved is None and "n_bins" in state:
+            saved = "legacy"
+        current = self.config.adaptive_feature_pbc
+        if saved is None or saved == current or not self._uses_pbc_sensitive_features():
+            return
+        raise ValueError(
+            f"Checkpoint features were computed with adaptive_feature_pbc={saved!r} "
+            f"but the config says {current!r}. Resuming would mix two feature "
+            f"definitions in one history. Set adaptive_feature_pbc: {saved} to resume "
+            "this run, or start a new run."
+        )
+
     def _restore_sampler_state(self, state: dict[str, Any] | None) -> None:
         state = state or {}
+        self._check_feature_pbc_on_resume(state)
         if "n_bins" in state:
             self.config.n_bins = list(state["n_bins"])
             if hasattr(self.spawner, "n_bins"):
@@ -1843,12 +1883,18 @@ class TrailsMDCore:
         from trails_md.spaces.feature_selection import rank_candidates
         from trails_md.spaces.model import _split
 
+        from trails_md.spaces.features import WholeMoleculeError
+
         extracted: dict[str, np.ndarray] = {}
         for ftype in candidates:
             try:
                 extracted[ftype] = self._extract_feature_type(
                     feature_extractor, trajectories, ftype
                 )
+            except WholeMoleculeError:
+                # A frame the extractor cannot make whole is a data error, not an
+                # incompatible feature type: never fall back to another type silently.
+                raise
             except Exception as exc:  # noqa: BLE001 - skip system-incompatible types
                 logging.warning("Skipping feature type %r: %s", ftype, exc)
         if not extracted:
@@ -2450,6 +2496,8 @@ class TrailsMDCore:
             f"# n_bins={json.dumps(self.config.n_bins)}",
             f"# min_values={json.dumps(self.config.min_values)}",
             f"# max_values={json.dumps(self.config.max_values)}",
+            f"# adaptive_feature_type={self.config.adaptive_feature_type}",
+            f"# adaptive_feature_pbc={self.config.adaptive_feature_pbc}",
             (
                 "iteration\trunner_s\tanalysis_s\ttotal_s\t"
                 "successful_walkers\tfailed_walkers\tframes_this_iteration\t"
