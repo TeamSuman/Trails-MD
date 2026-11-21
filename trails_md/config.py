@@ -169,6 +169,10 @@ class AdaptiveModelConfig(BaseModel):
     # spawn_scheme: entropy only: number of softmax outputs (states) of the
     # MaxEnt VAMPNet state network (Kleiman & Shukla, JCTC 2023 used 8).
     vampnet_n_states: int = 8
+    # Deep methods (tvae, deep-tica, vampnet, spib, and the MaxEnt state network):
+    # a refit continues from the previous network weights instead of a fresh
+    # network, provided the input width and architecture are unchanged.
+    warm_start: bool = False
 
     @field_validator("vampnet_n_states")
     @classmethod

@@ -112,6 +112,7 @@ def train_spib(
     seed: int = 42,
     refine_rounds: int = 5,
     refine_tol: float = 0.01,
+    encoder: SPIBEncoder | None = None,
 ) -> tuple[SPIBEncoder, dict]:
     """Train SPIB and return ``(encoder, info)``.
 
@@ -142,6 +143,10 @@ def train_spib(
         existed.
     refine_tol:
         Stop early once fewer than this fraction of frames change label in a round.
+    encoder:
+        Warm start: continue training this encoder (from a previous fit, same input
+        width and architecture) instead of a freshly initialised one. The initial
+        k-means labels and the predictor are still built anew from the current data.
     """
     torch.manual_seed(seed)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -176,7 +181,10 @@ def train_spib(
     x = torch.from_numpy(x_np).to(device)
     x_all = torch.from_numpy(stacked).to(device)
 
-    encoder = SPIBEncoder(input_size, latent_dim, hidden_dims, dropout).to(device)
+    if encoder is None:
+        encoder = SPIBEncoder(input_size, latent_dim, hidden_dims, dropout).to(device)
+    else:
+        encoder = encoder.to(device)
     ce = nn.CrossEntropyLoss()
     generator = torch.Generator(device="cpu").manual_seed(seed)
     batch_size = max(1, min(batch_size, x.shape[0]))

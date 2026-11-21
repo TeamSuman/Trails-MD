@@ -109,6 +109,10 @@ class AdaptiveSpaceModel:
         # default, so a checkpoint written before it existed restores without one.
         "vampnet_n_states": 8,
         "vampnet_state_head": False,
+        # Refits continue from the previous network weights (same architecture and
+        # input size) instead of a fresh network. Off by default, so a checkpoint
+        # written before it existed refits exactly as it always did.
+        "warm_start": False,
         "seed": 0,
     }
 
@@ -130,6 +134,7 @@ class AdaptiveSpaceModel:
         spib_refine_rounds: int = 5,
         vampnet_n_states: int = 8,
         vampnet_state_head: bool = False,
+        warm_start: bool = False,
         seed: int = 0,
         **_: Any,
     ):
@@ -152,6 +157,7 @@ class AdaptiveSpaceModel:
         self.spib_refine_rounds = int(spib_refine_rounds)
         self.vampnet_n_states = int(vampnet_n_states)
         self.vampnet_state_head = bool(vampnet_state_head)
+        self.warm_start = bool(warm_start)
         self.scaler = TrajectoryScaler("minmax")
         self.model = None
         self.fitted = None  # PyTorch model used for projection
@@ -190,6 +196,59 @@ class AdaptiveSpaceModel:
                 setattr(self, key, None)
         if not hasattr(self, "last_fit_info"):
             self.last_fit_info = {}
+
+    @staticmethod
+    def _first_in_features(net) -> int | None:
+        """Input width of the first Linear layer of ``net`` (None if none)."""
+        if net is None:
+            return None
+        try:
+            import torch
+
+            for layer in net.modules():
+                if isinstance(layer, torch.nn.Linear):
+                    return int(layer.in_features)
+        except ModuleNotFoundError:
+            return None
+        return None
+
+    def _arch_signature(self, input_size: int) -> tuple:
+        return (
+            self.type,
+            int(input_size),
+            self.latent_dim,
+            tuple(self.encoder_hidden_dims),
+            tuple(self.decoder_hidden_dims),
+            tuple(self.deep_tica_hidden_dims),
+        )
+
+    def _warm_network(self, input_size: int):
+        """The previous fit's network to continue from, or None for a fresh one.
+
+        Only when ``warm_start`` is on, the method trained one before and its
+        input width still matches (a changed feature set cannot reuse it).
+        The hidden widths must match too, or the configured architecture would
+        silently be ignored.
+        """
+        if not self.warm_start:
+            return None
+        if getattr(self, "_warm_signature", None) != self._arch_signature(input_size):
+            return None
+        if self.type == "vampnet":
+            net = self.fitted
+        elif self.type == "tvae":
+            net = getattr(self.model, "_encoder", None)
+        elif self.type == "deep-tica":
+            net = self.model
+        elif self.type == "spib":
+            net = self.fitted
+        else:
+            return None
+        if net is None:
+            return None
+        if self.type != "deep-tica" and self._first_in_features(net) != int(input_size):
+            return None
+        return net
 
     def _batch_size(self, n_frames: int) -> int:
         """``"auto"`` means one full batch of every frame in the fit."""
@@ -253,6 +312,10 @@ class AdaptiveSpaceModel:
         if is_adaptive_space(self.type):
             ensure_available(self.type)
 
+        warm_net = self._warm_network(input_size)
+        if self.warm_start and self.type in ("tvae", "deep-tica", "vampnet", "spib"):
+            self.last_fit_info["warm_started"] = warm_net is not None
+
         # Scale the features
         self.scaler.fit(features)
         scaled_features = self.scaler.transform(features)
@@ -275,18 +338,22 @@ class AdaptiveSpaceModel:
 
             from .tvae import TVAEBottleneckDecoder, TVAEBottleneckEncoder
 
-            encoder = TVAEBottleneckEncoder(
-                input_size,
-                self.latent_dim,
-                hidden_dims=self.encoder_hidden_dims,
-                dropout_rate=self.dropout_rate,
-            ).to(self.device)
-            decoder = TVAEBottleneckDecoder(
-                self.latent_dim,
-                input_size,
-                hidden_dims=self.decoder_hidden_dims,
-                dropout_rate=self.dropout_rate,
-            ).to(self.device)
+            if warm_net is not None:
+                encoder = self.model._encoder.to(self.device)
+                decoder = self.model._decoder.to(self.device)
+            else:
+                encoder = TVAEBottleneckEncoder(
+                    input_size,
+                    self.latent_dim,
+                    hidden_dims=self.encoder_hidden_dims,
+                    dropout_rate=self.dropout_rate,
+                ).to(self.device)
+                decoder = TVAEBottleneckDecoder(
+                    self.latent_dim,
+                    input_size,
+                    hidden_dims=self.decoder_hidden_dims,
+                    dropout_rate=self.dropout_rate,
+                ).to(self.device)
             # beta weights the KL term: loss = mse + beta * kld / n_features.
             self.model = TVAE(
                 encoder,
@@ -347,9 +414,10 @@ class AdaptiveSpaceModel:
                 dataset, batch_size=self._batch_size(n_frames)
             )
 
-            self.model = DeepTICA(
-                layers=[input_size, *self.deep_tica_hidden_dims, self.latent_dim]
-            )
+            if warm_net is None:
+                self.model = DeepTICA(
+                    layers=[input_size, *self.deep_tica_hidden_dims, self.latent_dim]
+                )
 
             import warnings
 
@@ -362,6 +430,13 @@ class AdaptiveSpaceModel:
                 enable_progress_bar=False,
                 enable_model_summary=False,
             )
+            if self.warm_start:
+                # The train/validation split and batch order must not depend on
+                # whether a network was just initialised (which draws from the
+                # RNG): reseed so a warm and a cold fit see the same split.
+                # (mlcolvar re-estimates the closed-form TICA head on the
+                # validation split, so a different split alone moves the map.)
+                torch.manual_seed(self.seed)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 trainer.fit(self.model, datamodule)
@@ -378,10 +453,13 @@ class AdaptiveSpaceModel:
             from deeptime.util.torch import MLP
             from torch.utils.data import DataLoader
 
-            lobe = MLP(
-                units=[input_size, *self.encoder_hidden_dims, self.latent_dim],
-                nonlinearity=torch.nn.SiLU,
-            ).to(self.device)
+            if warm_net is not None:
+                lobe = warm_net.train().to(self.device)
+            else:
+                lobe = MLP(
+                    units=[input_size, *self.encoder_hidden_dims, self.latent_dim],
+                    nonlinearity=torch.nn.SiLU,
+                ).to(self.device)
             vampnet = VAMPNet(
                 lobe=lobe, learning_rate=self.learning_rate, device=self.device
             )
@@ -391,6 +469,9 @@ class AdaptiveSpaceModel:
                 batch_size=self._batch_size(n_frames),
                 shuffle=True,
             )
+            if self.warm_start:
+                # Batch order independent of whether a lobe was just initialised.
+                torch.manual_seed(self.seed)
             self.model = vampnet.fit(loader_train, n_epochs=self.epochs).fetch_model()
             self.fitted = lobe.eval().to("cpu")
             scores = vampnet.train_scores
@@ -422,6 +503,7 @@ class AdaptiveSpaceModel:
                 device=self.device,
                 seed=self.seed,
                 refine_rounds=self.spib_refine_rounds,
+                encoder=warm_net,
             )
             if self.spib_info.get("loss_final") is not None:
                 self.last_fit_info["loss_final"] = float(self.spib_info["loss_final"])
@@ -449,6 +531,10 @@ class AdaptiveSpaceModel:
                 f"space_mode {self.type!r} has no training implementation."
             )
 
+        if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
+            # What a later warm-started refit may continue from.
+            self._warm_signature = self._arch_signature(input_size)
+
     def _fit_state_net(self, input_size: int, traj_list, n_frames: int):
         """Softmax VAMPNet over ``vampnet_n_states`` states (Kleiman & Shukla 2023).
 
@@ -466,13 +552,22 @@ class AdaptiveSpaceModel:
 
         start = time.perf_counter()
         torch.manual_seed(self.seed + 1)
-        net = torch.nn.Sequential(
-            MLP(
-                units=[input_size, *self.encoder_hidden_dims, self.vampnet_n_states],
-                nonlinearity=torch.nn.SiLU,
-            ),
-            torch.nn.Softmax(dim=1),
-        ).to(self.device)
+        previous = self.state_net
+        if (
+            self.warm_start
+            and previous is not None
+            and self.last_fit_info.get("warm_started")
+            and self._first_in_features(previous) == int(input_size)
+        ):
+            net = previous.train().to(self.device)
+        else:
+            net = torch.nn.Sequential(
+                MLP(
+                    units=[input_size, *self.encoder_hidden_dims, self.vampnet_n_states],
+                    nonlinearity=torch.nn.SiLU,
+                ),
+                torch.nn.Softmax(dim=1),
+            ).to(self.device)
         estimator = VAMPNet(lobe=net, learning_rate=self.learning_rate, device=self.device)
         dataset = TrajectoryDataset.from_trajectories(self.lagtime, traj_list)
         loader = DataLoader(dataset, batch_size=self._batch_size(n_frames), shuffle=True)
