@@ -184,3 +184,59 @@ def test_deep_method_saliency_is_gradient(tmp_path, topology, monkeypatch):
     sal = np.load(core.outdir / "refit_1_saliency.npz")
     assert str(sal["kind"]) == "mean_abs_grad"
     assert np.all(sal["values"] >= 0)
+
+
+def test_refit_log_torn_row_dropped_on_restore(tmp_path, topology, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    cfg = _config(tmp_path, topology, checkpoint_freq=1)
+    _use_runner(monkeypatch, _runner(topology, [21, 21, 21]))
+    core = TrailsMDCore(cfg)
+    _run(core, 3)
+    log = core.outdir / "refit_log.tsv"
+    # A kill mid-write leaves a partial last line (no newline, too few fields).
+    with log.open("a") as handle:
+        handle.write("2\t153\t0.1")
+    resumed = TrailsMDCore(cfg, resume=True)
+    resumed.restore_checkpoint(2)
+    assert [int(r["iteration"]) for r in _refit_rows(core.outdir)] == [0, 1, 2]
+    _run(resumed, 1)
+    assert [int(r["iteration"]) for r in _refit_rows(core.outdir)] == [0, 1, 2, 3]
+
+
+def test_grid_bounds_follow_history_window(tmp_path, topology, monkeypatch):
+    from trails_md.core import TrailsMDCore
+
+    cfg = _config(tmp_path, topology, retrain_freq=1)
+    cfg["spawning"] = dict(cfg["spawning"], history_window=0)
+    _use_runner(monkeypatch, _runner(topology, [21, 21, 21]))
+    core = TrailsMDCore(cfg)
+    _run(core, 3)
+    row = _refit_rows(core.outdir)[-1]
+    current = np.asarray(core.history[2]["projection"])  # window 0: current only
+    np.testing.assert_allclose(
+        [float(x) for x in row["grid_min"].split(",")], current.min(axis=0), rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        [float(x) for x in row["grid_max"].split(",")], current.max(axis=0), rtol=1e-6
+    )
+
+
+def test_deep_tica_loss_final_is_finite():
+    pytest.importorskip("mlcolvar")
+    pytest.importorskip("lightning")
+    from trails_md.spaces.model import AdaptiveSpaceModel
+
+    rng = np.random.default_rng(0)
+    x = np.cumsum(rng.normal(size=(150, 6)), axis=0)
+    m = AdaptiveSpaceModel(
+        space_mode="deep-tica", lagtime=2, latent_dim=2, epochs=2,
+        deep_tica_hidden_dims=[8], seed=0,
+    )
+    m.fit(x, [50, 50, 50])
+    assert "loss_final" in m.last_fit_info, "Lightning loss key not found"
+    info = m.fit_diagnostics(x, [50, 50, 50])
+    assert np.isfinite(info["loss_final"])
+    assert info["score_name"] == "vamp2_latent"
+    sal = m.saliency(x)
+    assert sal["kind"] == "mean_abs_grad" and sal["indices"].shape == (2, 6)

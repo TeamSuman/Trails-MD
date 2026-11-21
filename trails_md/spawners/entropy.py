@@ -44,8 +44,9 @@ def select_max_entropy(probabilities: np.ndarray, top_n: int) -> np.ndarray:
 
     Exact ties are broken by frame order (stable sort). With fewer candidate
     frames than walkers every frame is used once and the ranked list is then
-    reused from the top (sampling with replacement in entropy order), so the
-    walker count is kept.
+    reused cyclically from the top (``np.resize``), so the walker count is kept.
+    This fallback is deterministic cyclic reuse in entropy order, NOT a random
+    draw with replacement; no RNG is consumed.
     """
     h = shannon_entropy(probabilities)
     if len(h) == 0:

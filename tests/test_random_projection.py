@@ -80,6 +80,9 @@ def test_random_projection_refit_log_overlap_is_one(tmp_path, topology, monkeypa
 
     rows = _refit_rows(core.outdir)
     assert [int(r["iteration"]) for r in rows] == [0, 1, 2, 3]
+    # Later refits are no-ops: no new space version, the history keeps its map.
+    assert core.adaptive_space_version == 1
+    assert {e["space_version"] for e in core.history.values()} == {1}
     assert rows[0]["overlap_prev"] == "nan"
     for row in rows[1:]:
         assert abs(float(row["overlap_prev"]) - 1.0) < 1e-6, row

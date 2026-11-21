@@ -228,6 +228,7 @@ class AdaptiveSpaceModel:
                         f"features but is refit with {input_size}; the fixed random "
                         "projection cannot change its input."
                     )
+                self.last_fit_info = {"noop": True}
                 return
             self.scaler.fit(features)
             rng = np.random.default_rng(self.seed)
@@ -461,6 +462,9 @@ class AdaptiveSpaceModel:
         from deeptime.util.torch import MLP
         from torch.utils.data import DataLoader
 
+        import time
+
+        start = time.perf_counter()
         torch.manual_seed(self.seed + 1)
         net = torch.nn.Sequential(
             MLP(
@@ -476,6 +480,7 @@ class AdaptiveSpaceModel:
         scores = estimator.train_scores
         if len(scores):
             self.last_fit_info["state_net_loss_final"] = -float(scores[-1][1])
+        self.last_fit_info["state_net_seconds"] = time.perf_counter() - start
         return net.eval().to("cpu")
 
     def state_probabilities(self, features: np.ndarray) -> np.ndarray:
