@@ -17,11 +17,15 @@ This module exposes the network pieces plus :func:`train_spib`, which the
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Sequence
 
 import numpy as np
 import torch
 from torch import nn
+
+from trails_md.utils.threads import preserve_thread_counts
 
 
 def _make_mlp(input_size: int, hidden_dims: Sequence[int], dropout: float) -> nn.Sequential:
@@ -86,10 +90,13 @@ def _state_labels(features: np.ndarray, n_states: int, seed: int) -> np.ndarray:
     try:
         from deeptime.clustering import KMeans
 
-        model = KMeans(
-            n_clusters=n_states, max_iter=100, fixed_seed=seed, progress=None
-        ).fit_fetch(features)
-        return np.asarray(model.transform(features), dtype=np.int64)
+        # deeptime's kernels set the OpenMP default to n_jobs (1); without this the
+        # rest of the run (every later SPIB training, every projection) is 1-thread.
+        with preserve_thread_counts():
+            model = KMeans(
+                n_clusters=n_states, max_iter=100, fixed_seed=seed, progress=None
+            ).fit_fetch(features)
+            return np.asarray(model.transform(features), dtype=np.int64)
     except Exception:  # noqa: BLE001
         from sklearn.cluster import KMeans as SKMeans
 
@@ -153,7 +160,13 @@ def train_spib(
 
     stacked = np.vstack([np.asarray(t, dtype=np.float32) for t in traj_list])
     input_size = stacked.shape[1]
+    # Timing record (logged once at the end; read-only, changes nothing).
+    t_fit, cpu_fit = time.perf_counter(), time.process_time()
+    threads_kmeans = torch.get_num_threads()
     labels_all = _state_labels(stacked, n_states, seed)
+    kmeans_s = time.perf_counter() - t_fit
+    train_s: list[float] = []
+    train_threads: list[int] = []
     n_states_eff = int(labels_all.max()) + 1
 
     def lagged_pairs(labels: np.ndarray):
@@ -193,6 +206,8 @@ def train_spib(
     last_loss: list[float] = []
 
     def train_once(y_np_local: np.ndarray, n_out: int):
+        t0 = time.perf_counter()
+        train_threads.append(torch.get_num_threads())
         predictor = SPIBPredictor(latent_dim, n_out).to(device)
         optim = torch.optim.Adam(
             list(encoder.parameters()) + list(predictor.parameters()), lr=learning_rate
@@ -216,6 +231,7 @@ def train_spib(
                 optim.step()
         if loss is not None:
             last_loss[:] = [float(loss.detach())]
+        train_s.append(time.perf_counter() - t0)
         return predictor
 
     predictor = train_once(y_np, n_states_eff)
@@ -251,6 +267,14 @@ def train_spib(
             break
 
     encoder.eval()
+    wall = time.perf_counter() - t_fit
+    logging.info(
+        "SPIB timing: %d frames, k-means %.2f s (torch threads %d before it), "
+        "trainings %s s, torch threads at each training %s, after %d; "
+        "fit %.2f s wall, %.1f s CPU",
+        len(stacked), kmeans_s, threads_kmeans, [f"{t:.2f}" for t in train_s],
+        train_threads, torch.get_num_threads(), wall, time.process_time() - cpu_fit,
+    )
     info = {
         "label_changes": label_changes,
         "n_states_initial": int(n_states),
