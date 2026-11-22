@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..utils.threads import preserve_thread_counts
 from .base import Spawner, SpawnerFactory
 from .density import _cumulative_points
 
@@ -124,7 +125,8 @@ class MSMSpawner(Spawner):
         if T is None or pi is None or counts is None or symbols is None:
             return None
         try:
-            micro = np.asarray(model.transform(cumulative), dtype=int)
+            with preserve_thread_counts():  # deeptime's assign resets the OpenMP default
+                micro = np.asarray(model.transform(cumulative), dtype=int)
         except Exception:  # noqa: BLE001 - clustering mismatch → fall back
             return None
 
@@ -186,10 +188,11 @@ class MSMSpawner(Spawner):
         try:
             from deeptime.clustering import KMeans
 
-            model = KMeans(
-                n_clusters=n_states, max_iter=100, fixed_seed=self.seed, progress=None
-            ).fit_fetch(cumulative)
-            assignments = np.asarray(model.transform(cumulative), dtype=int)
+            with preserve_thread_counts():  # deeptime resets the OpenMP default
+                model = KMeans(
+                    n_clusters=n_states, max_iter=100, fixed_seed=self.seed, progress=None
+                ).fit_fetch(cumulative)
+                assignments = np.asarray(model.transform(cumulative), dtype=int)
             return assignments, n_states
         except Exception:  # noqa: BLE001 - fall back to scikit-learn / numpy
             pass
