@@ -9,9 +9,16 @@ decided at every iteration:
 
 - the spawn indices and the parent frame keys of the next walkers;
 - sha256 of the extracted start structures (positions and box, float64 bytes);
+- ``counts``: walker success flags, per-walker segment lengths and the frame
+  counts of the feature memory (integers);
+- ``projection`` / ``history_projection``: per-dimension n, mean, std, min, max of
+  this iteration's latent coordinates and of the pooled history the spawner
+  scored (model output, compared to a tolerance by the test);
 - the ``output.log`` and ``refit_log.tsv`` rows, by column name, minus timing
   columns (``*_s``, ``*_seconds``) and with the run directory replaced by
   ``<outdir>``.
+
+Fields under ``diag`` and ``info`` are not compared by the equivalence test.
 
 The fake engine: five C-alpha atoms in a 60 A cubic box, placed across the
 boundary so that the written (wrapped) frames need whole-making; each walker
@@ -25,18 +32,24 @@ the run.
 
 Configurations (``CONFIGS``): density+pca, density+tica, MaxEnt (entropy)+vampnet,
 density+spib. MaxEnt seeding requires ``space_mode: vampnet`` in TRAILS-MD, so the
-plan's "maxent+spib" is recorded as two configurations. Each runs three variants:
+plan's "maxent+spib" is recorded as two configurations. Each runs four variants:
 
-- ``uninterrupted``: iterations 0-6 in one core, then the final checkpoint;
+- ``uninterrupted``: iterations 0-8 in one core, then the final checkpoint;
 - ``resume_ckpt3``: iterations 0-3 and the final checkpoint (clean stop), then a
-  new core restores checkpoint 3 and runs iterations 4-6;
+  new core restores checkpoint 3 and runs iterations 4-8;
 - ``resume_ckpt2_rerun3``: iterations 0-3 with no final checkpoint (killed after
   iteration 3's log row), then a new core restores the latest checkpoint (2) and
-  re-runs iterations 3-6.
+  re-runs iterations 3-8;
+- ``resume_ckpt6``: iterations 0-6 (checkpoint 6 is periodic), then a new core
+  restores checkpoint 6 and runs iterations 7-8. Feature-memory pruning draws
+  from ``seed_manager.rng`` from iteration 5 on, so this is the variant that sees
+  whether that generator's state survives a resume.
 
 Determinism: the threads of every numerical backend are pinned to 1 and
-``PYTHONHASHSEED=0``; the script re-executes itself when the interpreter was
-started without it. Run it in a fresh process (the equivalence test does).
+``PYTHONHASHSEED=0``. Run as a script, it re-executes itself when the interpreter
+was started without them; ``main()`` also limits the BLAS/OpenMP pools
+(threadpoolctl) and torch to 1 thread, so an importing caller is pinned too
+(``PYTHONHASHSEED`` cannot be changed after start-up; the header records it).
 
 Usage::
 
@@ -78,10 +91,11 @@ from typing import Any  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 SEED = 2026
-N_ITERATIONS = 7  # 0-6: the refit at 6 is the first on pruned feature memory
+N_ITERATIONS = 9  # 0-8: pruning from 5; refits at 6 and 8 fit pruned memory
 RESUME_ITERATION = 3
+LATE_RESUME_ITERATION = 6  # after pruning has drawn from seed_manager.rng
 N_WALKERS = 4
 STEP, STRIDE = 200, 10  # OpenMM writes step // stride = 20 frames
 FRAME_COUNTS = [21, 13, 20, 17]  # ragged on purpose; rotated by iteration
@@ -275,6 +289,31 @@ def _array_sha256(values: Any) -> str:
     return hashlib.sha256(str(arr.shape).encode() + arr.tobytes()).hexdigest()
 
 
+def projection_summary(points: Any) -> dict[str, Any]:
+    """Per-dimension statistics of latent coordinates (full float precision)."""
+    arr = np.asarray(points, dtype=np.float64)
+    arr = arr.reshape(len(arr), -1)
+    return {
+        "n": int(arr.shape[0]),
+        "mean": [float(v) for v in arr.mean(axis=0)],
+        "std": [float(v) for v in arr.std(axis=0)],
+        "min": [float(v) for v in arr.min(axis=0)],
+        "max": [float(v) for v in arr.max(axis=0)],
+    }
+
+
+def history_projection(core: Any, points: Any) -> dict[str, Any]:
+    """Summary of the pooled history projection the spawner scored at this step."""
+    from trails_md.spawners.history import pooled_history_iterations, projection_dim
+
+    dim = projection_dim(points)
+    pool = [
+        np.asarray(core.history[it]["projection"], dtype=np.float64).reshape(-1, dim)
+        for it in pooled_history_iterations(core.history, dim, core._history_window())
+    ]
+    return projection_summary(np.vstack(pool))
+
+
 def iteration_record(core: Any, iteration: int, result: dict[str, Any]) -> dict[str, Any]:
     entry = core.history[iteration]
     frames = entry.get("frames") or []
@@ -286,13 +325,15 @@ def iteration_record(core: Any, iteration: int, result: dict[str, Any]) -> dict[
         "spawn_indices": [int(i) for i in result["spawn_indices"]],
         "next_walker_parents": [str(p) for p in entry["next_walker_parents"]],
         "walker_sha256": [walker_sha256(w) for w in result["walkers"]],
-        # Not compared by the equivalence test; for locating a difference.
-        "diag": {
+        "counts": {
             "success": [bool(s) for s in result["success"]],
             "segment_lengths": [lengths[k] for k in sorted(lengths)],
-            "projection_sha256": _array_sha256(result["projection"]),
             "feature_memory_frames": [len(f) for f in core.feature_memory],
         },
+        "projection": projection_summary(result["projection"]),
+        "history_projection": history_projection(core, result["projection"]),
+        # Not compared by the equivalence test; for locating a difference.
+        "diag": {"projection_sha256": _array_sha256(result["projection"])},
     }
 
 
@@ -366,13 +407,17 @@ def run_variant(name: str, variant: str, work: Path) -> dict[str, Any]:
         core.save_final_checkpoint()
         return {"iterations": records, **logs_record(core)}
 
+    stop_after = LATE_RESUME_ITERATION if variant == "resume_ckpt6" else RESUME_ITERATION
     first = _new_core(cfg, topology, resume=False)
-    _, first_records = _run(first, initial, RESUME_ITERATION + 1)
+    _, first_records = _run(first, initial, stop_after + 1)
     if variant == "resume_ckpt3":
         first.save_final_checkpoint()  # clean stop: checkpoint at iteration 3
         restore_from = RESUME_ITERATION
     elif variant == "resume_ckpt2_rerun3":
         restore_from = None  # killed after iteration 3's log row: latest is 2
+    elif variant == "resume_ckpt6":
+        first.save_final_checkpoint()  # no-op: 6 is a periodic checkpoint
+        restore_from = LATE_RESUME_ITERATION
     else:
         raise ValueError(variant)
     del first
@@ -397,12 +442,16 @@ def run_variant(name: str, variant: str, work: Path) -> dict[str, Any]:
     }
 
 
-VARIANTS = ("uninterrupted", "resume_ckpt3", "resume_ckpt2_rerun3")
+VARIANTS = ("uninterrupted", "resume_ckpt3", "resume_ckpt2_rerun3", "resume_ckpt6")
 COMPARED = ("spawn_indices", "next_walker_parents", "walker_sha256")
 
 
 def resume_agreement(variants: dict[str, Any]) -> dict[str, Any]:
-    """Does each resumed run continue exactly as the uninterrupted one? (by design?)"""
+    """Does each resumed run continue exactly as the uninterrupted one? (by design?)
+
+    Informational (``info``): exact equality, not compared by the test, which
+    compares every variant's own record instead.
+    """
     ref = {r["iteration"]: r for r in variants["uninterrupted"]["iterations"]}
     out: dict[str, Any] = {}
     for variant in VARIANTS[1:]:
@@ -428,7 +477,7 @@ def record_config(name: str, work: Path) -> dict[str, Any]:
     return {
         "config": CONFIGS[name],
         "variants": variants,
-        "resume_agreement": resume_agreement(variants),
+        "info": {"resume_agreement": resume_agreement(variants)},
     }
 
 
@@ -462,7 +511,14 @@ def _source_header() -> dict[str, Any]:
             return None
 
     dirty = git("status", "--porcelain", "--", "trails_md")
+    recorder = Path(__file__).resolve()
+    recorder_status = git("status", "--porcelain", "--", str(recorder))
     return {
+        # This file (CONFIGS, fake engine, recorded fields): the test pins it.
+        "recorder_sha1": hashlib.sha1(recorder.read_bytes()).hexdigest(),
+        # Git status of the recorder in the tree used ("" clean, "?? ..." untracked
+        # when it was copied into a checkout of the source commit; None no git).
+        "recorder_git_status": recorder_status,
         "trails_md_file": str(Path(trails_md.__file__).resolve()),
         "trails_md_version": trails_md.__version__,
         "source_commit": git("rev-parse", "HEAD"),
@@ -487,10 +543,34 @@ def _env_header() -> dict[str, Any]:
         threads["torch_num_interop_threads"] = torch.get_num_interop_threads()
     except Exception:  # noqa: BLE001
         pass
-    return {"versions": versions, "threads": threads, "host": platform.node()}
+    threads["hash_randomization"] = sys.flags.hash_randomization
+    return {
+        "versions": versions,
+        "threads": threads,
+        "host": platform.node(),
+        "cpu_model": cpu_model(),
+    }
 
 
-def _pin_torch() -> None:
+def cpu_model() -> str | None:
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or None
+
+
+def _pin_threads() -> Any:
+    """Limit BLAS/OpenMP pools and torch to one thread; returns the limiter to keep."""
+    limiter = None
+    try:
+        from threadpoolctl import threadpool_limits
+
+        limiter = threadpool_limits(limits=1)
+    except Exception:  # noqa: BLE001 - threadpoolctl absent: env pinning only
+        pass
     try:
         import torch
 
@@ -498,6 +578,7 @@ def _pin_torch() -> None:
         torch.set_num_interop_threads(1)
     except Exception:  # noqa: BLE001 - torch absent, or interop already fixed
         pass
+    return limiter
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -508,7 +589,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep", action="store_true", help="keep the run directories")
     args = parser.parse_args(argv)
 
-    _pin_torch()
+    limiter = _pin_threads()  # noqa: F841 - kept alive for the whole recording
+    if os.environ.get("PYTHONHASHSEED") != "0":
+        print("WARNING: PYTHONHASHSEED is not 0; run as a script to fix it.", flush=True)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     import trails_md
 
@@ -527,13 +610,13 @@ def main(argv: list[str] | None = None) -> int:
                 "seed": SEED,
                 "n_iterations": N_ITERATIONS,
                 "resume_iteration": RESUME_ITERATION,
+                "late_resume_iteration": LATE_RESUME_ITERATION,
                 "walkers": N_WALKERS,
                 "step": STEP,
                 "stride": STRIDE,
                 "frame_counts": FRAME_COUNTS,
                 "failed_walkers": sorted([list(f) for f in FAILED]),
                 "box_A": BOX_A,
-                "compared_fields": list(COMPARED),
                 "timing_columns_excluded": sorted(TIMING_COLUMNS) + ["*_s", "*_seconds"],
             },
         },
