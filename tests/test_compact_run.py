@@ -139,14 +139,19 @@ def build_run(
             frame_key(*parents[(k, w)]) if (k, w) in parents else None
             for w in range(len(frames[k]))
         ]
-        # build_frame_records reads every XTC through MDAnalysis -> creates the hidden
-        # .iteration_k_i.xtc_offsets.npz / .lock sidecars, as a real run does.
         records = build_frame_records(
             iteration=k,
             trajectories=trajs,
             points=np.zeros((n_k, 2)),
             walker_parents=walker_parents,
         )
+        # A 1.1.x run left MDAnalysis' hidden .iteration_k_i.xtc_offsets.npz / .lock
+        # sidecars beside every XTC. 1.2.0 writes none, but compact_run must still
+        # handle runs that have them: open each XTC with MDAnalysis' own reader.
+        from MDAnalysis.coordinates.XTC import XTCReader
+
+        for p in trajs:
+            XTCReader(p).close()
         if k + 1 < n_iter:
             nxt = [parents[(k + 1, w)] for w in range(len(frames[k + 1]))]
             base = offsets[(k, 0)] if local else 0

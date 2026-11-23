@@ -10,6 +10,32 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Performance
 
+- **Trajectory lengths are kept for the whole run.** Mapping a spawn index to its
+  frame needs the length of every pooled trajectory. 1.1 rebuilt the length cache
+  every iteration, so each spawn step re-opened every history file: O(N²) over a run,
+  ~300 s per iteration by iteration 560 of the AdK 100 ps pilot. The core now holds
+  one `path -> (frames, size, mtime)` table for the run, passes it to every
+  `FeatureExtractor` and saves it in the checkpoint (`sampler_state["traj_lengths"]`;
+  a 1.1 checkpoint without it starts empty and fills on first use). An entry is used
+  only while the file's size and mtime are unchanged, so a file rewritten after it
+  was cached is read again. Measured on a compute node (rbcn038, job 259123) by
+  replaying the spawn step of iteration 624 over a copy of the compacted tica_seg100
+  history (10,000 protein-only files, 210,000 frames): 1.1 code 52.8–53.6 s per
+  iteration (5.3 ms per file; 69.8 s on the first pass, which also wrote the offset
+  files); 1.2.0 0.18–0.19 s with the iteration's 16 new files unread (~290×); 7.6 s
+  for the first pass on an empty table (a resume from a 1.1 checkpoint). The
+  extracted start structures are identical (sha256). Production files cost more per
+  open (30–80 ms in the pilot, larger solvated files under shared Lustre load), so
+  the absolute saving there is larger than in this replay.
+- **No MDAnalysis offset or lock files beside trajectories.** MDAnalysis 2.x writes a
+  hidden `.<name>_offsets.npz` and rewrites `.<name>_offsets.lock` twice on every
+  XTC/TRR open; with the history sweep that was ~9,000 lock rewrites per iteration on
+  the shared metadata server. Trajectories are now read with the offsets kept in
+  memory (a reader subclass passed as MDAnalysis' documented `format=` reader class;
+  frame counts via the XDR file without the offset cache). Files written by 1.1 runs
+  are ignored, not deleted. In the replay above, the 1.2.0 passes wrote or touched
+  none of the 19,998 sidecar files (count and newest mtime unchanged).
+
 ### Added
 
 ### Behaviour

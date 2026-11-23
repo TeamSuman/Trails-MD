@@ -88,6 +88,11 @@ class TrailsMDCore:
         # Terminal progress reporter (presentation only).
         self.reporter = IterationReporter()
 
+        # Trajectory path -> (frames, size, mtime) for the whole run, handed to every
+        # FeatureExtractor and checkpointed: mapping a spawn index to its frame then
+        # reads only new or changed files, not the whole history each iteration.
+        self._traj_lengths: dict[str, tuple[int, int, float]] = {}
+
         # Initialize Engine
         _engine_kwargs = {
             k: v for k, v in self.config.engine.model_dump().items() if k != "md_engine"
@@ -410,6 +415,7 @@ class TrailsMDCore:
             selection=self.config.system.feature_selection,
             pbc=self.config.adaptive_feature_pbc,
             link_fraction=self.config.adaptive_feature_pbc_link_fraction,
+            length_cache=self._traj_lengths,
         )
         return feature_extractor.extract_positions_by_indices(
             trajectories,
@@ -475,6 +481,7 @@ class TrailsMDCore:
             selection=self.config.system.feature_selection,
             pbc=self.config.adaptive_feature_pbc,
             link_fraction=self.config.adaptive_feature_pbc_link_fraction,
+            length_cache=self._traj_lengths,
         )
         walkers = feature_extractor.extract_positions_by_indices(
             [traj_path], spawn_indices
@@ -793,6 +800,7 @@ class TrailsMDCore:
             selection=self.config.system.feature_selection,
             pbc=self.config.adaptive_feature_pbc,
             link_fraction=self.config.adaptive_feature_pbc_link_fraction,
+            length_cache=self._traj_lengths,
         )
         self._check_segment_frame_counts(feature_extractor, trajectories, ok_indices)
 
@@ -1701,6 +1709,12 @@ class TrailsMDCore:
             # Instance-bound sampling generator (initial-walker replication,
             # feature-memory pruning); separate from the global RNG stream above.
             "seed_manager_rng": self.seed_manager.rng.bit_generator.state,
+            # Trajectory lengths by (size, mtime), so a resume does not re-read
+            # every history file; entries are re-checked against the files on use.
+            "traj_lengths": {
+                path: (int(n), int(size), float(mtime))
+                for path, (n, size, mtime) in self._traj_lengths.items()
+            },
         }
 
     def _pbc_selections_in_use(self) -> list[str]:
@@ -1808,6 +1822,16 @@ class TrailsMDCore:
             self.msm_monitor.load_state_dict(state["msm_monitor"])
         if state.get("spawner") is not None and hasattr(self.spawner, "load_state_dict"):
             self.spawner.load_state_dict(state["spawner"])
+        # In place: extractors hold this dict. A checkpoint without the key (1.1)
+        # starts empty; each entry is still checked against its file's size and
+        # mtime before use, so a file rewritten since the checkpoint is re-read.
+        self._traj_lengths.clear()
+        self._traj_lengths.update(
+            {
+                str(path): (int(entry[0]), int(entry[1]), float(entry[2]))
+                for path, entry in (state.get("traj_lengths") or {}).items()
+            }
+        )
         # Restore the RNG stream last so it overrides the base seed set in
         # __init__ — resumed spawn/training draws then match an uninterrupted run.
         if state.get("rng_state") is not None:

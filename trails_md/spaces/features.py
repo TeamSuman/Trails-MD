@@ -1,6 +1,10 @@
 
+import os
+
 import MDAnalysis as mda  # type: ignore
 import numpy as np
+from MDAnalysis.coordinates.TRR import TRRReader  # type: ignore
+from MDAnalysis.coordinates.XTC import XTCReader  # type: ignore
 from MDAnalysis.lib.distances import distance_array, minimize_vectors  # type: ignore
 from MDAnalysis.lib.mdamath import triclinic_vectors  # type: ignore
 
@@ -195,8 +199,66 @@ def _whole_transformation(
     return transform
 
 
+# MDAnalysis' XDR (XTC/TRR) readers keep frame offsets in a hidden
+# ``.<name>_offsets.npz`` beside the trajectory and take a ``.<name>_offsets.lock``
+# (filelock) twice on every open, even when the npz is current (MDAnalysis 2.10
+# ``coordinates/XDR.py``, ``XDRBaseReader._load_offsets``). ``refresh_offsets=True``
+# skips the lock but still writes the npz (``_read_offsets(store=True)``); there is
+# no switch to keep offsets in memory only. ``Universe(..., format=<Reader class>)``
+# is the documented way to use a custom reader (``Universe.load_new``: "Can also
+# pass a subclass of ProtoReader"; ``core._get_readers.get_reader_for`` returns a
+# class unchanged), so these subclasses compute the offsets in memory, exactly as
+# MDAnalysis does when the trajectory's directory is not writable, and write
+# nothing beside the source. They define no ``format`` of their own, so they are
+# not registered and MDAnalysis' own XTC/TRR readers are unchanged.
+
+
+class _InMemoryOffsetsXTCReader(XTCReader):
+    """XTCReader that never writes ``.offsets.npz``/``.offsets.lock`` files."""
+
+    def _load_offsets(self):
+        self._read_offsets(store=False)
+
+
+class _InMemoryOffsetsTRRReader(TRRReader):
+    """TRRReader that never writes ``.offsets.npz``/``.offsets.lock`` files."""
+
+    def _load_offsets(self):
+        self._read_offsets(store=False)
+
+
+_IN_MEMORY_OFFSET_READERS = {
+    ".xtc": _InMemoryOffsetsXTCReader,
+    ".trr": _InMemoryOffsetsTRRReader,
+}
+
+
+def _in_memory_offsets_reader(path) -> type | None:
+    """The offset-file-free reader for an XTC/TRR path, else None."""
+    return _IN_MEMORY_OFFSET_READERS.get(os.path.splitext(str(path))[1].lower())
+
+
+def xdr_frame_count(path) -> int | None:
+    """Frame count of an XTC/TRR file without MDAnalysis' offset files, else None.
+
+    Opens the file through the reader's own XDR file class (``XTCReader._file``),
+    whose length is computed by scanning the frame headers in memory: no
+    ``.offsets.npz`` is read or written and no lock file is taken.
+    """
+    reader = _in_memory_offsets_reader(path)
+    if reader is None:
+        return None
+    with reader._file(str(path)) as fh:
+        return int(len(fh))
+
+
 def _load_universe(topology: str, trajectories: list[str] | str, **kwargs) -> mda.Universe:
-    """Helper to load an MDAnalysis Universe, automatically passing format="TRJ" for Amber ASCII trajectories."""
+    """Helper to load an MDAnalysis Universe, automatically passing format="TRJ" for Amber ASCII trajectories.
+
+    XTC/TRR trajectories are read with offsets kept in memory (see
+    :class:`_InMemoryOffsetsXTCReader`): no offset or lock file is written beside
+    them. A caller's explicit ``format`` is left alone.
+    """
     first_traj = None
     if isinstance(trajectories, list):
         if len(trajectories) > 0:
@@ -206,6 +268,15 @@ def _load_universe(topology: str, trajectories: list[str] | str, **kwargs) -> md
 
     if first_traj and str(first_traj).endswith((".crd", ".mdcrd", ".trj")):
         kwargs.setdefault("format", "TRJ")
+    if "format" not in kwargs:
+        if isinstance(trajectories, list):
+            # ChainReader takes (filename, format) pairs per member.
+            trajectories = [
+                (t, reader) if (reader := _in_memory_offsets_reader(t)) else t
+                for t in trajectories
+            ]
+        elif (reader := _in_memory_offsets_reader(trajectories)) is not None:
+            kwargs["format"] = reader
     return mda.Universe(topology, trajectories, **kwargs)
 
 
@@ -218,8 +289,14 @@ class FeatureExtractor:
         selection: str | None = None,
         pbc: str = "whole",
         link_fraction: float = WHOLE_LINK_FRACTION,
+        length_cache: dict[str, tuple[int, int, float]] | None = None,
     ):
         """``pbc``: ``whole`` (default) or ``legacy``; see :data:`FEATURE_PBC_MODES`.
+
+        ``length_cache``: path -> (frames, size, mtime), shared and updated in place.
+        The core passes one dict for the whole run (and checkpoints it), so a
+        trajectory's length is read once per run, not once per iteration; see
+        :meth:`_trajectory_length`. None: a private, empty cache.
 
         ``link_fraction``: the whole-making link bound as a fraction of the shortest
         box height (config key ``adaptive_feature_pbc_link_fraction``).
@@ -235,9 +312,10 @@ class FeatureExtractor:
         self.selection = selection if selection else "protein and not (type H)"
         self.pbc = pbc
         self.link_fraction = validate_link_fraction(link_fraction)
-        # path -> frame count. Written trajectories are immutable, so this is always
-        # safe and turns an O(iterations) re-read per spawn step into a dict lookup.
-        self._traj_len_cache: dict[str, int] = {}
+        # path -> (frames, size, mtime); see _trajectory_length.
+        self._traj_lengths: dict[str, tuple[int, int, float]] = (
+            length_cache if length_cache is not None else {}
+        )
 
     def check_start_structure(self, selections, fallback_structure=None) -> None:
         """Run the whole-making check on the start structure, before any MD.
@@ -462,32 +540,36 @@ class FeatureExtractor:
         return np.column_stack((rg_values, rmsd_values))
 
     def _trajectory_length(self, path: str) -> int:
-        """Frame count of a written trajectory, cached.
+        """Frame count of a written trajectory, cached by (size, mtime).
 
-        Mapping a global spawn index to (trajectory, frame) needs each trajectory's
-        length. Reading it back from disk every time is pure waste: a written
-        trajectory is IMMUTABLE, so its frame count can never change. Without the
-        cache this opens every pooled trajectory on every spawn step -- O(iterations)
-        file opens per iteration, hence O(iterations^2) over a run -- which is what
-        made the per-iteration overhead grow without bound (+0.8 s per iteration,
-        unbounded) and put long campaigns out of reach. Exploration spawners
-        (density/FPS/LOF/Voronoi/MSM) genuinely need the history, so they cannot
-        avoid the mapping; they just should not pay for it twice.
+        Mapping a global spawn index to (trajectory, frame) needs each pooled
+        trajectory's length. Re-reading it from disk on every spawn step opens every
+        history file: O(files) opens per iteration, O(N^2) over a run (~300 s per
+        iteration at ~9000 files in the AdK pilot). The cache is the run's
+        (``length_cache``), so a length is read once per run.
+
+        An entry is used only while the file's size and mtime equal the recorded
+        ones (one ``stat``, no open); otherwise the file is read again. That covers
+        a file rewritten after it was cached: a re-run iteration after a resume,
+        compaction to a smaller selection, a restored checkpoint whose files have
+        since changed. The stat is taken before the read, so a file that changes
+        during the read is re-read next time. Lustre keeps mtime to the second, so a
+        rewrite within the same second to the same byte size would go unnoticed;
+        an XTC with a different frame count practically always differs in size.
         """
-        cached = self._traj_len_cache.get(path)
-        if cached is not None:
-            return cached
-        if str(path).endswith(".xtc"):
-            from MDAnalysis.coordinates.XTC import XTCReader  # type: ignore
-
-            with XTCReader(path) as reader:
-                length = int(reader.n_frames)
-        else:
-            u_temp = _load_universe(self.topology, path)
+        key = str(path)
+        st = os.stat(key)
+        size, mtime = int(st.st_size), float(st.st_mtime)
+        cached = self._traj_lengths.get(key)
+        if cached is not None and cached[1] == size and cached[2] == mtime:
+            return int(cached[0])
+        length = xdr_frame_count(key)
+        if length is None:
+            u_temp = _load_universe(self.topology, key)
             length = int(u_temp.trajectory.n_frames)
             u_temp.trajectory.close()
-        self._traj_len_cache[path] = length
-        return length
+        self._traj_lengths[key] = (int(length), size, mtime)
+        return int(length)
 
     def extract_positions_by_indices(self, trajectories: list[str], indices: list[int]) -> list:
         """Return full-system OpenMM positions for selected global frame indices."""
@@ -510,8 +592,8 @@ class FeatureExtractor:
                     if traj_idx >= len(trajectories):
                         raise IndexError(f"Spawn frame index {target_index} is outside trajectory range.")
 
-                    # Cached: a written trajectory's length never changes, and
-                    # re-reading it here is what made the cost quadratic.
+                    # Cached for the run (by size and mtime): re-reading every
+                    # pooled length here is what made the cost quadratic.
                     traj_length = self._trajectory_length(trajectories[traj_idx])
 
                     if target_index < current_global_frame + traj_length:
@@ -521,7 +603,12 @@ class FeatureExtractor:
                             if u is None:
                                 u = _load_universe(self.topology, trajectories[traj_idx])
                             else:
-                                u.load_new(trajectories[traj_idx], format="TRJ" if is_crd else None)
+                                u.load_new(
+                                    trajectories[traj_idx],
+                                    format="TRJ"
+                                    if is_crd
+                                    else _in_memory_offsets_reader(trajectories[traj_idx]),
+                                )
                             u._current_traj_idx = traj_idx
 
                         local_index = target_index - current_global_frame
