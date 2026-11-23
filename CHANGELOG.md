@@ -4,6 +4,16 @@ All notable changes to Trails-MD are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — unreleased
+
+### Fixed
+
+### Performance
+
+### Added
+
+### Behaviour
+
 ## [1.1.0] — 2026-08-16
 
 Adds two features that were previously implicit or absent, and one new analysis

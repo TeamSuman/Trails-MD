@@ -1,0 +1,6323 @@
+{
+ "configs": {
+  "density_pca": {
+   "config": {
+    "adaptive_model": {
+     "lagtime": 2,
+     "latent_dim": 2
+    },
+    "space_mode": "pca"
+   },
+   "resume_agreement": {
+    "resume_ckpt2_rerun3": {
+     "iterations_equal": {
+      "3": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    },
+    "resume_ckpt3": {
+     "iterations_equal": {
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    }
+   },
+   "variants": {
+    "resume_ckpt2_rerun3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "eee854aae5231eaf9aa84a99cb39e50bfc09837df32b50824d9ab8cea76a4180",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:0:8",
+        "0:1:8",
+        "0:0:9",
+        "0:0:17"
+       ],
+       "spawn_indices": [
+        8,
+        29,
+        9,
+        17
+       ],
+       "walker_sha256": [
+        "a2aa1b7b971d2ef83e2892c521d561c3a8b313ef9272b0dbac6fdeb5d4c9aa8a",
+        "7242328b7894c833b8bd3d29663423d3b546d26eab2867281ed73891f031e4ee",
+        "a20cd6d07aaa53fb155d3118c934646f3ddb3f77f713ed2b324c0f12fda0bef0",
+        "5d40b0350bbd3567fc668da7a51b132cd2434ec787f11fe93a8f2b04e66e655e"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "be0df6738f835d97c12eff70804bd8f956e1ff9e641064b6e3c040164e00f1c6",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "0:0:6",
+        "0:3:2",
+        "0:0:7",
+        "1:2:15"
+       ],
+       "spawn_indices": [
+        6,
+        56,
+        7,
+        119
+       ],
+       "walker_sha256": [
+        "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "21e309cdee4695197820c8867a884a9c5edb76e56178865d8106eadc4d5fab7c",
+        "d16bd0bc4ec9832b26f9f1476433fb6f7c65a6a75d2d0eab278e3e3198f11222"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "d7ea57f843f2ae8d712f9cd2dbff6f3efab06acba1ae21cb2d466abf1928a87b",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "1:0:8",
+        "2:1:4",
+        "1:2:20",
+        "1:0:5"
+       ],
+       "spawn_indices": [
+        79,
+        149,
+        124,
+        76
+       ],
+       "walker_sha256": [
+        "e59d4adb1855e86461477e10c64cabde426fe23de2a9439780c0039468822e49",
+        "de0ce8cd5d1d7e8894e60ea1c2ff2debc14e46c1c509da95b3320f73ba8c686a",
+        "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+        "06076d3c7b9845573f35c215d6fd30c443b497bcaf0ebb19eb56bf3e5f776020"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "2bf287c1bdee57731678bc67d9318c4513bf07e15bddee112283cb519b44145d",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "0:3:2",
+        "3:2:10",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        234,
+        56,
+        244,
+        200
+       ],
+       "walker_sha256": [
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "fd34a0156c9d36a470ddee88c6a3c43f479d2dccecc0acf19f46b9c2576fd4ea",
+        "ba92428ec2e34256a233e5f57d61f3c693f879aebf6dc06ee64097034a4766e6"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "2bf287c1bdee57731678bc67d9318c4513bf07e15bddee112283cb519b44145d",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "0:3:2",
+        "3:2:10",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        234,
+        56,
+        244,
+        200
+       ],
+       "walker_sha256": [
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "fd34a0156c9d36a470ddee88c6a3c43f479d2dccecc0acf19f46b9c2576fd4ea",
+        "ba92428ec2e34256a233e5f57d61f3c693f879aebf6dc06ee64097034a4766e6"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "2518d152122f000ed172c4d2d50facb68713a3ada0945b4a463d20741bd4e163",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "1:2:8",
+        "3:2:0",
+        "1:2:20",
+        "2:3:5"
+       ],
+       "spawn_indices": [
+        112,
+        234,
+        124,
+        188
+       ],
+       "walker_sha256": [
+        "f776a4b616d8a2f2960490fdb2d0d0dba1e7cd97b0056ccc2239924e6f63883b",
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+        "4640f18b0c0fe69f5243f8bd8925e69158f73c4a9169fad9b1aed45c888bd4e0"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "798f28ec6c833b2d3f1a52f8e2bdff4c743639125299021feacae70f93606c65",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "5:1:3",
+        "3:1:2",
+        "3:1:20",
+        "1:2:8"
+       ],
+       "spawn_indices": [
+        333,
+        215,
+        233,
+        112
+       ],
+       "walker_sha256": [
+        "1ba35b9e9dc8b0dc1c729eb47ecc3ca25a0d09a8d27b3b984751f68ea58476db",
+        "b3a4365978b4b168e0b80838bf0b7a6f578d57a1b9ef3aa5cf65e538faa0eb9b",
+        "7fa76dc316bb2126e614d02aa7c7d7e3bced62bd3e914d880d2df096314f93db",
+        "f776a4b616d8a2f2960490fdb2d0d0dba1e7cd97b0056ccc2239924e6f63883b"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "c00a04b9dff0441191fe2a0b14d8c9c131dc7237032a1e70fc67a0ed1866f403",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:2:11",
+        "4:2:16",
+        "2:1:11",
+        "6:2:10"
+       ],
+       "spawn_indices": [
+        436,
+        316,
+        156,
+        435
+       ],
+       "walker_sha256": [
+        "ea6c0d588f7c7a4e63264c9bebe4a9490a10397657f53cc6f723b45446aee3c5",
+        "9d703b04463f63539e670aaa6fef6b196a1c73de6fa98e186171a3273c1cda4c",
+        "04e35989f3509bb92f4450545360339ff0e1516dfa18f3ca0baaaa2f017cfda7",
+        "dbf098fbcad84314af2b6b5dfe32543a15eefaf6d2394e1addc8bc9b5bf28a46"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.45312500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "29",
+        "spawn_indices": "[8, 29, 9, 17]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.51562500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "33",
+        "spawn_indices": "[6, 56, 7, 119]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "39",
+        "spawn_indices": "[79, 149, 124, 76]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "37",
+        "spawn_indices": "[234, 56, 244, 200]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.65625000",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "42",
+        "spawn_indices": "[112, 234, 124, 188]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[333, 215, 233, 112]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[436, 316, 156, 435]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "1.14435291,0.787334681",
+        "grid_min": "-0.805816531,-0.87127763",
+        "iteration": "0",
+        "loss_final": "NA",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "0.655311763",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.927156448,0.616645813",
+        "grid_min": "-0.973065495,-0.77077609",
+        "iteration": "2",
+        "loss_final": "NA",
+        "n_frames": "196",
+        "overlap_prev": "0.784972155",
+        "score": "0.645915985",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.835124955,0.737170645",
+        "grid_min": "-0.857845905,-0.882520401",
+        "iteration": "4",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.990585904",
+        "score": "0.688498802",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.900524705,0.949286577",
+        "grid_min": "-0.925547787,-0.886742647",
+        "iteration": "6",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.878475805",
+        "score": "0.659637972",
+        "score_name": "explained_variance_ratio_sum"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 3,
+      "restored_checkpoint": 2,
+      "walker_sha256": [
+       "e59d4adb1855e86461477e10c64cabde426fe23de2a9439780c0039468822e49",
+       "de0ce8cd5d1d7e8894e60ea1c2ff2debc14e46c1c509da95b3320f73ba8c686a",
+       "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+       "06076d3c7b9845573f35c215d6fd30c443b497bcaf0ebb19eb56bf3e5f776020"
+      ]
+     }
+    },
+    "resume_ckpt3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "eee854aae5231eaf9aa84a99cb39e50bfc09837df32b50824d9ab8cea76a4180",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:0:8",
+        "0:1:8",
+        "0:0:9",
+        "0:0:17"
+       ],
+       "spawn_indices": [
+        8,
+        29,
+        9,
+        17
+       ],
+       "walker_sha256": [
+        "a2aa1b7b971d2ef83e2892c521d561c3a8b313ef9272b0dbac6fdeb5d4c9aa8a",
+        "7242328b7894c833b8bd3d29663423d3b546d26eab2867281ed73891f031e4ee",
+        "a20cd6d07aaa53fb155d3118c934646f3ddb3f77f713ed2b324c0f12fda0bef0",
+        "5d40b0350bbd3567fc668da7a51b132cd2434ec787f11fe93a8f2b04e66e655e"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "be0df6738f835d97c12eff70804bd8f956e1ff9e641064b6e3c040164e00f1c6",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "0:0:6",
+        "0:3:2",
+        "0:0:7",
+        "1:2:15"
+       ],
+       "spawn_indices": [
+        6,
+        56,
+        7,
+        119
+       ],
+       "walker_sha256": [
+        "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "21e309cdee4695197820c8867a884a9c5edb76e56178865d8106eadc4d5fab7c",
+        "d16bd0bc4ec9832b26f9f1476433fb6f7c65a6a75d2d0eab278e3e3198f11222"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "d7ea57f843f2ae8d712f9cd2dbff6f3efab06acba1ae21cb2d466abf1928a87b",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "1:0:8",
+        "2:1:4",
+        "1:2:20",
+        "1:0:5"
+       ],
+       "spawn_indices": [
+        79,
+        149,
+        124,
+        76
+       ],
+       "walker_sha256": [
+        "e59d4adb1855e86461477e10c64cabde426fe23de2a9439780c0039468822e49",
+        "de0ce8cd5d1d7e8894e60ea1c2ff2debc14e46c1c509da95b3320f73ba8c686a",
+        "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+        "06076d3c7b9845573f35c215d6fd30c443b497bcaf0ebb19eb56bf3e5f776020"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "2bf287c1bdee57731678bc67d9318c4513bf07e15bddee112283cb519b44145d",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "0:3:2",
+        "3:2:10",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        234,
+        56,
+        244,
+        200
+       ],
+       "walker_sha256": [
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "fd34a0156c9d36a470ddee88c6a3c43f479d2dccecc0acf19f46b9c2576fd4ea",
+        "ba92428ec2e34256a233e5f57d61f3c693f879aebf6dc06ee64097034a4766e6"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "2518d152122f000ed172c4d2d50facb68713a3ada0945b4a463d20741bd4e163",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "1:2:8",
+        "3:2:0",
+        "1:2:20",
+        "2:3:5"
+       ],
+       "spawn_indices": [
+        112,
+        234,
+        124,
+        188
+       ],
+       "walker_sha256": [
+        "f776a4b616d8a2f2960490fdb2d0d0dba1e7cd97b0056ccc2239924e6f63883b",
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+        "4640f18b0c0fe69f5243f8bd8925e69158f73c4a9169fad9b1aed45c888bd4e0"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "798f28ec6c833b2d3f1a52f8e2bdff4c743639125299021feacae70f93606c65",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "5:1:3",
+        "3:1:2",
+        "3:1:20",
+        "1:2:8"
+       ],
+       "spawn_indices": [
+        333,
+        215,
+        233,
+        112
+       ],
+       "walker_sha256": [
+        "1ba35b9e9dc8b0dc1c729eb47ecc3ca25a0d09a8d27b3b984751f68ea58476db",
+        "b3a4365978b4b168e0b80838bf0b7a6f578d57a1b9ef3aa5cf65e538faa0eb9b",
+        "7fa76dc316bb2126e614d02aa7c7d7e3bced62bd3e914d880d2df096314f93db",
+        "f776a4b616d8a2f2960490fdb2d0d0dba1e7cd97b0056ccc2239924e6f63883b"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "c00a04b9dff0441191fe2a0b14d8c9c131dc7237032a1e70fc67a0ed1866f403",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:2:11",
+        "4:2:16",
+        "2:1:11",
+        "6:2:10"
+       ],
+       "spawn_indices": [
+        436,
+        316,
+        156,
+        435
+       ],
+       "walker_sha256": [
+        "ea6c0d588f7c7a4e63264c9bebe4a9490a10397657f53cc6f723b45446aee3c5",
+        "9d703b04463f63539e670aaa6fef6b196a1c73de6fa98e186171a3273c1cda4c",
+        "04e35989f3509bb92f4450545360339ff0e1516dfa18f3ca0baaaa2f017cfda7",
+        "dbf098fbcad84314af2b6b5dfe32543a15eefaf6d2394e1addc8bc9b5bf28a46"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.45312500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "29",
+        "spawn_indices": "[8, 29, 9, 17]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.51562500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "33",
+        "spawn_indices": "[6, 56, 7, 119]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "39",
+        "spawn_indices": "[79, 149, 124, 76]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "37",
+        "spawn_indices": "[234, 56, 244, 200]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.65625000",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "42",
+        "spawn_indices": "[112, 234, 124, 188]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[333, 215, 233, 112]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[436, 316, 156, 435]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "1.14435291,0.787334681",
+        "grid_min": "-0.805816531,-0.87127763",
+        "iteration": "0",
+        "loss_final": "NA",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "0.655311763",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.927156448,0.616645813",
+        "grid_min": "-0.973065495,-0.77077609",
+        "iteration": "2",
+        "loss_final": "NA",
+        "n_frames": "196",
+        "overlap_prev": "0.784972155",
+        "score": "0.645915985",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.835124955,0.737170645",
+        "grid_min": "-0.857845905,-0.882520401",
+        "iteration": "4",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.990585904",
+        "score": "0.688498802",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.900524705,0.949286577",
+        "grid_min": "-0.925547787,-0.886742647",
+        "iteration": "6",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.878475805",
+        "score": "0.659637972",
+        "score_name": "explained_variance_ratio_sum"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 4,
+      "restored_checkpoint": 3,
+      "walker_sha256": [
+       "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+       "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+       "fd34a0156c9d36a470ddee88c6a3c43f479d2dccecc0acf19f46b9c2576fd4ea",
+       "ba92428ec2e34256a233e5f57d61f3c693f879aebf6dc06ee64097034a4766e6"
+      ]
+     }
+    },
+    "uninterrupted": {
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "eee854aae5231eaf9aa84a99cb39e50bfc09837df32b50824d9ab8cea76a4180",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:0:8",
+        "0:1:8",
+        "0:0:9",
+        "0:0:17"
+       ],
+       "spawn_indices": [
+        8,
+        29,
+        9,
+        17
+       ],
+       "walker_sha256": [
+        "a2aa1b7b971d2ef83e2892c521d561c3a8b313ef9272b0dbac6fdeb5d4c9aa8a",
+        "7242328b7894c833b8bd3d29663423d3b546d26eab2867281ed73891f031e4ee",
+        "a20cd6d07aaa53fb155d3118c934646f3ddb3f77f713ed2b324c0f12fda0bef0",
+        "5d40b0350bbd3567fc668da7a51b132cd2434ec787f11fe93a8f2b04e66e655e"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "be0df6738f835d97c12eff70804bd8f956e1ff9e641064b6e3c040164e00f1c6",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "0:0:6",
+        "0:3:2",
+        "0:0:7",
+        "1:2:15"
+       ],
+       "spawn_indices": [
+        6,
+        56,
+        7,
+        119
+       ],
+       "walker_sha256": [
+        "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "21e309cdee4695197820c8867a884a9c5edb76e56178865d8106eadc4d5fab7c",
+        "d16bd0bc4ec9832b26f9f1476433fb6f7c65a6a75d2d0eab278e3e3198f11222"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "d7ea57f843f2ae8d712f9cd2dbff6f3efab06acba1ae21cb2d466abf1928a87b",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "1:0:8",
+        "2:1:4",
+        "1:2:20",
+        "1:0:5"
+       ],
+       "spawn_indices": [
+        79,
+        149,
+        124,
+        76
+       ],
+       "walker_sha256": [
+        "e59d4adb1855e86461477e10c64cabde426fe23de2a9439780c0039468822e49",
+        "de0ce8cd5d1d7e8894e60ea1c2ff2debc14e46c1c509da95b3320f73ba8c686a",
+        "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+        "06076d3c7b9845573f35c215d6fd30c443b497bcaf0ebb19eb56bf3e5f776020"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "2bf287c1bdee57731678bc67d9318c4513bf07e15bddee112283cb519b44145d",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "0:3:2",
+        "3:2:10",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        234,
+        56,
+        244,
+        200
+       ],
+       "walker_sha256": [
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "6d937e979b157322c1b75f48a8a46aaa7755d0473a8a2c658ccf6f655fa48c6d",
+        "fd34a0156c9d36a470ddee88c6a3c43f479d2dccecc0acf19f46b9c2576fd4ea",
+        "ba92428ec2e34256a233e5f57d61f3c693f879aebf6dc06ee64097034a4766e6"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "0aadfdcdc30c9e9650561d86d7770479e078ebb753de45c7e62f3e45440a9441",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "1:2:8",
+        "3:2:0",
+        "1:2:20",
+        "2:3:5"
+       ],
+       "spawn_indices": [
+        112,
+        234,
+        124,
+        188
+       ],
+       "walker_sha256": [
+        "f776a4b616d8a2f2960490fdb2d0d0dba1e7cd97b0056ccc2239924e6f63883b",
+        "36f4dea965e94759e9d103936391a57311ec1933df569e36c610f14e89f35353",
+        "f04180440394f83aa6be96bbf6af5ca105d22ac2f606bebfb887c4a870d7b61c",
+        "4640f18b0c0fe69f5243f8bd8925e69158f73c4a9169fad9b1aed45c888bd4e0"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "6953cafd4718fab5d87d29fd2b601f1d3d37a7b1d17f5cac7f579fd97606d8b2",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "5:1:3",
+        "3:1:2",
+        "3:1:20",
+        "1:2:8"
+       ],
+       "spawn_indices": [
+        333,
+        215,
+        233,
+        112
+       ],
+       "walker_sha256": [
+        "1ba35b9e9dc8b0dc1c729eb47ecc3ca25a0d09a8d27b3b984751f68ea58476db",
+        "b3a4365978b4b168e0b80838bf0b7a6f578d57a1b9ef3aa5cf65e538faa0eb9b",
+        "7fa76dc316bb2126e614d02aa7c7d7e3bced62bd3e914d880d2df096314f93db",
+        "f776a4b616d8a2f2960490fdb2d0d0dba1e7cd97b0056ccc2239924e6f63883b"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "910f2002a5e7b36ef774c8e79bc0c9c250d7e5e07b7f5e8fb9d07ec1273f63b5",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:2:11",
+        "4:2:16",
+        "2:1:11",
+        "6:2:10"
+       ],
+       "spawn_indices": [
+        436,
+        316,
+        156,
+        435
+       ],
+       "walker_sha256": [
+        "ea6c0d588f7c7a4e63264c9bebe4a9490a10397657f53cc6f723b45446aee3c5",
+        "9d703b04463f63539e670aaa6fef6b196a1c73de6fa98e186171a3273c1cda4c",
+        "04e35989f3509bb92f4450545360339ff0e1516dfa18f3ca0baaaa2f017cfda7",
+        "dbf098fbcad84314af2b6b5dfe32543a15eefaf6d2394e1addc8bc9b5bf28a46"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.45312500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "29",
+        "spawn_indices": "[8, 29, 9, 17]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.51562500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "33",
+        "spawn_indices": "[6, 56, 7, 119]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "39",
+        "spawn_indices": "[79, 149, 124, 76]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "37",
+        "spawn_indices": "[234, 56, 244, 200]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.65625000",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "42",
+        "spawn_indices": "[112, 234, 124, 188]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[333, 215, 233, 112]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[436, 316, 156, 435]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "1.14435291,0.787334681",
+        "grid_min": "-0.805816531,-0.87127763",
+        "iteration": "0",
+        "loss_final": "NA",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "0.655311763",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.927156448,0.616645813",
+        "grid_min": "-0.973065495,-0.77077609",
+        "iteration": "2",
+        "loss_final": "NA",
+        "n_frames": "196",
+        "overlap_prev": "0.784972155",
+        "score": "0.645915985",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.835122623,0.737169527",
+        "grid_min": "-0.8578462,-0.882521207",
+        "iteration": "4",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.990586071",
+        "score": "0.688498259",
+        "score_name": "explained_variance_ratio_sum"
+       },
+       {
+        "grid_max": "0.900524089,0.949285989",
+        "grid_min": "-0.925548792,-0.886742234",
+        "iteration": "6",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.878474021",
+        "score": "0.659636855",
+        "score_name": "explained_variance_ratio_sum"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "density_spib": {
+   "config": {
+    "adaptive_model": {
+     "decoder_hidden_dims": [
+      8
+     ],
+     "encoder_hidden_dims": [
+      8
+     ],
+     "epochs": 3,
+     "lagtime": 2,
+     "latent_dim": 2,
+     "spib_n_states": 3,
+     "spib_refine_rounds": 2
+    },
+    "space_mode": "spib"
+   },
+   "resume_agreement": {
+    "resume_ckpt2_rerun3": {
+     "iterations_equal": {
+      "3": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    },
+    "resume_ckpt3": {
+     "iterations_equal": {
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    }
+   },
+   "variants": {
+    "resume_ckpt2_rerun3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "97b22252cf5dedd10a89c4ef4f24b158f0926cf9f95d2a4eaa3aafe00d409a97",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:2:14",
+        "0:1:12",
+        "0:0:13",
+        "0:0:7"
+       ],
+       "spawn_indices": [
+        48,
+        33,
+        13,
+        7
+       ],
+       "walker_sha256": [
+        "709ef1347556df842346a135064996b3905f2475de95f305f9eaf9a8ac24a312",
+        "2be0e16d1f2ff10fae2128efe0ab2501fc44dd862dc1ca86c6bc63bb19fc257c",
+        "33dd1f0cb034025b48a4189baeff28f93271aea580f856fdf2c8726073db140e",
+        "21e309cdee4695197820c8867a884a9c5edb76e56178865d8106eadc4d5fab7c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "5364857b9f7b12777f8cbfafdbaf7315049c095d57a75e8d26309dd7ec42a521",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "0:3:15",
+        "0:2:0",
+        "0:1:9",
+        "0:1:12"
+       ],
+       "spawn_indices": [
+        69,
+        34,
+        30,
+        33
+       ],
+       "walker_sha256": [
+        "3d40965fe09c57eec02b48f243d741b407399c6d047a5aa9012b17191061d682",
+        "c21b4399961beffe7d01c2934c1bef45762797b5e6324602020ea541314a19f1",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "2be0e16d1f2ff10fae2128efe0ab2501fc44dd862dc1ca86c6bc63bb19fc257c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "4be8e15157834eb6bff462bf93ec904c029cbfe81dcf46b78f58df432355ad53",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "0:2:19",
+        "1:2:11",
+        "0:0:6",
+        "1:2:9"
+       ],
+       "spawn_indices": [
+        53,
+        115,
+        6,
+        113
+       ],
+       "walker_sha256": [
+        "c403b89cc7c1c3c2d9ef4e114017aebe7e3404b9963a8aef149fa81500e86d45",
+        "9c3a5c2788c83bcaf4c3f9f862a5a8ba8504715150a091eac130a3df77cc2b43",
+        "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+        "ca4d0cd99274cc6c665d37ffa69a626f43a1be06def3ed41eb3fc71b64acfa3d"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "9b05ff47a3d485997aac45cc70c6378a9c6c2b9910e7d91d6c0091b7b20d0e58",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:1:7",
+        "1:2:14",
+        "1:2:2",
+        "3:1:2"
+       ],
+       "spawn_indices": [
+        220,
+        118,
+        106,
+        215
+       ],
+       "walker_sha256": [
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "0b6ba3f3c97308aa6f8e96530ef4676abff489211091b3aa74078cc18f4401b4",
+        "1d1f315ee4173a0a23612f5d3e93641497147a26ab9a44fa8f931a7bef617fe2",
+        "02c504fb3398a1f473c641024bf6cedfd96d3451250c542f9fb9c18ee4e9f1c9"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "9b05ff47a3d485997aac45cc70c6378a9c6c2b9910e7d91d6c0091b7b20d0e58",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:1:7",
+        "1:2:14",
+        "1:2:2",
+        "3:1:2"
+       ],
+       "spawn_indices": [
+        220,
+        118,
+        106,
+        215
+       ],
+       "walker_sha256": [
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "0b6ba3f3c97308aa6f8e96530ef4676abff489211091b3aa74078cc18f4401b4",
+        "1d1f315ee4173a0a23612f5d3e93641497147a26ab9a44fa8f931a7bef617fe2",
+        "02c504fb3398a1f473c641024bf6cedfd96d3451250c542f9fb9c18ee4e9f1c9"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "ca91a806ca861ebd165fbf55048ac61831e86bf2a9ad630d0e446e60f7b070b6",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "4:1:2",
+        "3:0:3",
+        "4:1:9",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        282,
+        199,
+        289,
+        200
+       ],
+       "walker_sha256": [
+        "1ab2d3278d6c595039ceafcca61c19e1dfb45cec277dff1fd411f7e2c8fb0548",
+        "b12d70a32104aa47a9eb21edb65710b5ae341a1a450a832776872565c6250016",
+        "e588f456db0bb44213c8bcff580e5b6bfc8e041b0325a58fccb0d51b95beb927",
+        "f270f5bd4b5cc72c6de798644b8436618156f964bfcc97e823c9df7c7bdf2540"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "219636a383362bb9b9510bdf4f7a504c1831b5b67cab06edccb088eaba6fb5bb",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "3:0:4",
+        "3:1:7",
+        "0:1:9",
+        "5:3:10"
+       ],
+       "spawn_indices": [
+        200,
+        220,
+        30,
+        377
+       ],
+       "walker_sha256": [
+        "f270f5bd4b5cc72c6de798644b8436618156f964bfcc97e823c9df7c7bdf2540",
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "6273fb8b0ad930b25676ba2435d82db2257a28b4f14e086d1a508995ba90bf33"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "463ee7a5e180d9e39a51863f501b08a204319feb11d79c70abe282462d52cd7a",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:1:11",
+        "6:3:2",
+        "4:2:1",
+        "5:0:0"
+       ],
+       "spawn_indices": [
+        419,
+        448,
+        301,
+        317
+       ],
+       "walker_sha256": [
+        "9b3ee329c6693d488d18cf38ecbfd79b13132e75e3d44f7e6ec727eb2a76f5d1",
+        "3172cdf609a0b8ec0df4a8c83d0fa8e14e4ba4b1798a018fee33befb55999c14",
+        "0767cd193d159f9a3029f32c5238b4758cb7e612d9e9cd9b5c54f609d702ab57",
+        "b85ae6698d4e203f0d200cf09c94ab86ffa2ffd119a2f41a1c6f677de26a91ff"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.51562500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "33",
+        "spawn_indices": "[48, 33, 13, 7]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "31",
+        "spawn_indices": "[69, 34, 30, 33]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.56250000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "36",
+        "spawn_indices": "[53, 115, 6, 113]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.68750000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "44",
+        "spawn_indices": "[220, 118, 106, 215]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "39",
+        "spawn_indices": "[282, 199, 289, 200]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.59375000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "38",
+        "spawn_indices": "[200, 220, 30, 377]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "39",
+        "spawn_indices": "[419, 448, 301, 317]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "0.165529728,0.0366077647",
+        "grid_min": "0.00193785131,-0.0640585124",
+        "iteration": "0",
+        "loss_final": "1.05791402",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.19136649",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.161720186,0.0396143459",
+        "grid_min": "-0.0393877402,-0.0602455772",
+        "iteration": "2",
+        "loss_final": "1.13505352",
+        "n_frames": "196",
+        "overlap_prev": "0.976401574",
+        "score": "1.37290143",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.160310894,0.0396486484",
+        "grid_min": "-0.0340235531,-0.0490739271",
+        "iteration": "4",
+        "loss_final": "1.13529551",
+        "n_frames": "317",
+        "overlap_prev": "0.983522658",
+        "score": "1.62042083",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.199008107,0.0404703319",
+        "grid_min": "-0.027857095,-0.0525169559",
+        "iteration": "6",
+        "loss_final": "1.13482237",
+        "n_frames": "317",
+        "overlap_prev": "0.998895403",
+        "score": "1.61256625",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 3,
+      "restored_checkpoint": 2,
+      "walker_sha256": [
+       "c403b89cc7c1c3c2d9ef4e114017aebe7e3404b9963a8aef149fa81500e86d45",
+       "9c3a5c2788c83bcaf4c3f9f862a5a8ba8504715150a091eac130a3df77cc2b43",
+       "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+       "ca4d0cd99274cc6c665d37ffa69a626f43a1be06def3ed41eb3fc71b64acfa3d"
+      ]
+     }
+    },
+    "resume_ckpt3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "97b22252cf5dedd10a89c4ef4f24b158f0926cf9f95d2a4eaa3aafe00d409a97",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:2:14",
+        "0:1:12",
+        "0:0:13",
+        "0:0:7"
+       ],
+       "spawn_indices": [
+        48,
+        33,
+        13,
+        7
+       ],
+       "walker_sha256": [
+        "709ef1347556df842346a135064996b3905f2475de95f305f9eaf9a8ac24a312",
+        "2be0e16d1f2ff10fae2128efe0ab2501fc44dd862dc1ca86c6bc63bb19fc257c",
+        "33dd1f0cb034025b48a4189baeff28f93271aea580f856fdf2c8726073db140e",
+        "21e309cdee4695197820c8867a884a9c5edb76e56178865d8106eadc4d5fab7c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "5364857b9f7b12777f8cbfafdbaf7315049c095d57a75e8d26309dd7ec42a521",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "0:3:15",
+        "0:2:0",
+        "0:1:9",
+        "0:1:12"
+       ],
+       "spawn_indices": [
+        69,
+        34,
+        30,
+        33
+       ],
+       "walker_sha256": [
+        "3d40965fe09c57eec02b48f243d741b407399c6d047a5aa9012b17191061d682",
+        "c21b4399961beffe7d01c2934c1bef45762797b5e6324602020ea541314a19f1",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "2be0e16d1f2ff10fae2128efe0ab2501fc44dd862dc1ca86c6bc63bb19fc257c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "4be8e15157834eb6bff462bf93ec904c029cbfe81dcf46b78f58df432355ad53",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "0:2:19",
+        "1:2:11",
+        "0:0:6",
+        "1:2:9"
+       ],
+       "spawn_indices": [
+        53,
+        115,
+        6,
+        113
+       ],
+       "walker_sha256": [
+        "c403b89cc7c1c3c2d9ef4e114017aebe7e3404b9963a8aef149fa81500e86d45",
+        "9c3a5c2788c83bcaf4c3f9f862a5a8ba8504715150a091eac130a3df77cc2b43",
+        "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+        "ca4d0cd99274cc6c665d37ffa69a626f43a1be06def3ed41eb3fc71b64acfa3d"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "9b05ff47a3d485997aac45cc70c6378a9c6c2b9910e7d91d6c0091b7b20d0e58",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:1:7",
+        "1:2:14",
+        "1:2:2",
+        "3:1:2"
+       ],
+       "spawn_indices": [
+        220,
+        118,
+        106,
+        215
+       ],
+       "walker_sha256": [
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "0b6ba3f3c97308aa6f8e96530ef4676abff489211091b3aa74078cc18f4401b4",
+        "1d1f315ee4173a0a23612f5d3e93641497147a26ab9a44fa8f931a7bef617fe2",
+        "02c504fb3398a1f473c641024bf6cedfd96d3451250c542f9fb9c18ee4e9f1c9"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "ca91a806ca861ebd165fbf55048ac61831e86bf2a9ad630d0e446e60f7b070b6",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "4:1:2",
+        "3:0:3",
+        "4:1:9",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        282,
+        199,
+        289,
+        200
+       ],
+       "walker_sha256": [
+        "1ab2d3278d6c595039ceafcca61c19e1dfb45cec277dff1fd411f7e2c8fb0548",
+        "b12d70a32104aa47a9eb21edb65710b5ae341a1a450a832776872565c6250016",
+        "e588f456db0bb44213c8bcff580e5b6bfc8e041b0325a58fccb0d51b95beb927",
+        "f270f5bd4b5cc72c6de798644b8436618156f964bfcc97e823c9df7c7bdf2540"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "219636a383362bb9b9510bdf4f7a504c1831b5b67cab06edccb088eaba6fb5bb",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "3:0:4",
+        "3:1:7",
+        "0:1:9",
+        "5:3:10"
+       ],
+       "spawn_indices": [
+        200,
+        220,
+        30,
+        377
+       ],
+       "walker_sha256": [
+        "f270f5bd4b5cc72c6de798644b8436618156f964bfcc97e823c9df7c7bdf2540",
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "6273fb8b0ad930b25676ba2435d82db2257a28b4f14e086d1a508995ba90bf33"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "463ee7a5e180d9e39a51863f501b08a204319feb11d79c70abe282462d52cd7a",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:1:11",
+        "6:3:2",
+        "4:2:1",
+        "5:0:0"
+       ],
+       "spawn_indices": [
+        419,
+        448,
+        301,
+        317
+       ],
+       "walker_sha256": [
+        "9b3ee329c6693d488d18cf38ecbfd79b13132e75e3d44f7e6ec727eb2a76f5d1",
+        "3172cdf609a0b8ec0df4a8c83d0fa8e14e4ba4b1798a018fee33befb55999c14",
+        "0767cd193d159f9a3029f32c5238b4758cb7e612d9e9cd9b5c54f609d702ab57",
+        "b85ae6698d4e203f0d200cf09c94ab86ffa2ffd119a2f41a1c6f677de26a91ff"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.51562500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "33",
+        "spawn_indices": "[48, 33, 13, 7]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "31",
+        "spawn_indices": "[69, 34, 30, 33]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.56250000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "36",
+        "spawn_indices": "[53, 115, 6, 113]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.68750000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "44",
+        "spawn_indices": "[220, 118, 106, 215]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "39",
+        "spawn_indices": "[282, 199, 289, 200]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.59375000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "38",
+        "spawn_indices": "[200, 220, 30, 377]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "39",
+        "spawn_indices": "[419, 448, 301, 317]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "0.165529728,0.0366077647",
+        "grid_min": "0.00193785131,-0.0640585124",
+        "iteration": "0",
+        "loss_final": "1.05791402",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.19136649",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.161720186,0.0396143459",
+        "grid_min": "-0.0393877402,-0.0602455772",
+        "iteration": "2",
+        "loss_final": "1.13505352",
+        "n_frames": "196",
+        "overlap_prev": "0.976401574",
+        "score": "1.37290143",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.160310894,0.0396486484",
+        "grid_min": "-0.0340235531,-0.0490739271",
+        "iteration": "4",
+        "loss_final": "1.13529551",
+        "n_frames": "317",
+        "overlap_prev": "0.983522658",
+        "score": "1.62042083",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.199008107,0.0404703319",
+        "grid_min": "-0.027857095,-0.0525169559",
+        "iteration": "6",
+        "loss_final": "1.13482237",
+        "n_frames": "317",
+        "overlap_prev": "0.998895403",
+        "score": "1.61256625",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 4,
+      "restored_checkpoint": 3,
+      "walker_sha256": [
+       "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+       "0b6ba3f3c97308aa6f8e96530ef4676abff489211091b3aa74078cc18f4401b4",
+       "1d1f315ee4173a0a23612f5d3e93641497147a26ab9a44fa8f931a7bef617fe2",
+       "02c504fb3398a1f473c641024bf6cedfd96d3451250c542f9fb9c18ee4e9f1c9"
+      ]
+     }
+    },
+    "uninterrupted": {
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "97b22252cf5dedd10a89c4ef4f24b158f0926cf9f95d2a4eaa3aafe00d409a97",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:2:14",
+        "0:1:12",
+        "0:0:13",
+        "0:0:7"
+       ],
+       "spawn_indices": [
+        48,
+        33,
+        13,
+        7
+       ],
+       "walker_sha256": [
+        "709ef1347556df842346a135064996b3905f2475de95f305f9eaf9a8ac24a312",
+        "2be0e16d1f2ff10fae2128efe0ab2501fc44dd862dc1ca86c6bc63bb19fc257c",
+        "33dd1f0cb034025b48a4189baeff28f93271aea580f856fdf2c8726073db140e",
+        "21e309cdee4695197820c8867a884a9c5edb76e56178865d8106eadc4d5fab7c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "5364857b9f7b12777f8cbfafdbaf7315049c095d57a75e8d26309dd7ec42a521",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "0:3:15",
+        "0:2:0",
+        "0:1:9",
+        "0:1:12"
+       ],
+       "spawn_indices": [
+        69,
+        34,
+        30,
+        33
+       ],
+       "walker_sha256": [
+        "3d40965fe09c57eec02b48f243d741b407399c6d047a5aa9012b17191061d682",
+        "c21b4399961beffe7d01c2934c1bef45762797b5e6324602020ea541314a19f1",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "2be0e16d1f2ff10fae2128efe0ab2501fc44dd862dc1ca86c6bc63bb19fc257c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "4be8e15157834eb6bff462bf93ec904c029cbfe81dcf46b78f58df432355ad53",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "0:2:19",
+        "1:2:11",
+        "0:0:6",
+        "1:2:9"
+       ],
+       "spawn_indices": [
+        53,
+        115,
+        6,
+        113
+       ],
+       "walker_sha256": [
+        "c403b89cc7c1c3c2d9ef4e114017aebe7e3404b9963a8aef149fa81500e86d45",
+        "9c3a5c2788c83bcaf4c3f9f862a5a8ba8504715150a091eac130a3df77cc2b43",
+        "d03b448ce95fbaf4567269d75e8bd71dc2894c46e4235f180080061928327e82",
+        "ca4d0cd99274cc6c665d37ffa69a626f43a1be06def3ed41eb3fc71b64acfa3d"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "9b05ff47a3d485997aac45cc70c6378a9c6c2b9910e7d91d6c0091b7b20d0e58",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:1:7",
+        "1:2:14",
+        "1:2:2",
+        "3:1:2"
+       ],
+       "spawn_indices": [
+        220,
+        118,
+        106,
+        215
+       ],
+       "walker_sha256": [
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "0b6ba3f3c97308aa6f8e96530ef4676abff489211091b3aa74078cc18f4401b4",
+        "1d1f315ee4173a0a23612f5d3e93641497147a26ab9a44fa8f931a7bef617fe2",
+        "02c504fb3398a1f473c641024bf6cedfd96d3451250c542f9fb9c18ee4e9f1c9"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "cc92fce86e20683d32757edbbf69d9402a9998ad5b0eeaf03d5f7b9450d280e1",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "4:1:2",
+        "3:0:3",
+        "4:1:9",
+        "3:0:4"
+       ],
+       "spawn_indices": [
+        282,
+        199,
+        289,
+        200
+       ],
+       "walker_sha256": [
+        "1ab2d3278d6c595039ceafcca61c19e1dfb45cec277dff1fd411f7e2c8fb0548",
+        "b12d70a32104aa47a9eb21edb65710b5ae341a1a450a832776872565c6250016",
+        "e588f456db0bb44213c8bcff580e5b6bfc8e041b0325a58fccb0d51b95beb927",
+        "f270f5bd4b5cc72c6de798644b8436618156f964bfcc97e823c9df7c7bdf2540"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "f6f5723b03e1e956e97cf025a48568c71348caa6b75bc77602a5173c33082ced",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "3:0:4",
+        "3:1:7",
+        "0:1:9",
+        "5:3:10"
+       ],
+       "spawn_indices": [
+        200,
+        220,
+        30,
+        377
+       ],
+       "walker_sha256": [
+        "f270f5bd4b5cc72c6de798644b8436618156f964bfcc97e823c9df7c7bdf2540",
+        "d46f89e12b217eb396897978d4fe37fba7cf8ce2d2ac804a7fe67e5a524b539c",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "6273fb8b0ad930b25676ba2435d82db2257a28b4f14e086d1a508995ba90bf33"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "572a8cd789af9791645eae85fc92ea1b92fa5350b0bb869f78d5e0823c0001d8",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:1:11",
+        "6:3:2",
+        "4:2:1",
+        "5:0:0"
+       ],
+       "spawn_indices": [
+        419,
+        448,
+        301,
+        317
+       ],
+       "walker_sha256": [
+        "9b3ee329c6693d488d18cf38ecbfd79b13132e75e3d44f7e6ec727eb2a76f5d1",
+        "3172cdf609a0b8ec0df4a8c83d0fa8e14e4ba4b1798a018fee33befb55999c14",
+        "0767cd193d159f9a3029f32c5238b4758cb7e612d9e9cd9b5c54f609d702ab57",
+        "b85ae6698d4e203f0d200cf09c94ab86ffa2ffd119a2f41a1c6f677de26a91ff"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.51562500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "33",
+        "spawn_indices": "[48, 33, 13, 7]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "31",
+        "spawn_indices": "[69, 34, 30, 33]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.56250000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "36",
+        "spawn_indices": "[53, 115, 6, 113]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.68750000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "44",
+        "spawn_indices": "[220, 118, 106, 215]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "39",
+        "spawn_indices": "[282, 199, 289, 200]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.59375000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "38",
+        "spawn_indices": "[200, 220, 30, 377]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.60937500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "39",
+        "spawn_indices": "[419, 448, 301, 317]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "0.165529728,0.0366077647",
+        "grid_min": "0.00193785131,-0.0640585124",
+        "iteration": "0",
+        "loss_final": "1.05791402",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.19136649",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.161720186,0.0396143459",
+        "grid_min": "-0.0393877402,-0.0602455772",
+        "iteration": "2",
+        "loss_final": "1.13505352",
+        "n_frames": "196",
+        "overlap_prev": "0.976401574",
+        "score": "1.37290143",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.160310894,0.0396486446",
+        "grid_min": "-0.0340235531,-0.0490739346",
+        "iteration": "4",
+        "loss_final": "1.13529551",
+        "n_frames": "317",
+        "overlap_prev": "0.983522661",
+        "score": "1.62042081",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.199008077,0.0404703207",
+        "grid_min": "-0.0278571174,-0.0525169522",
+        "iteration": "6",
+        "loss_final": "1.13482237",
+        "n_frames": "317",
+        "overlap_prev": "0.998895405",
+        "score": "1.61256625",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "density_tica": {
+   "config": {
+    "adaptive_model": {
+     "lagtime": 2,
+     "latent_dim": 2
+    },
+    "space_mode": "tica"
+   },
+   "resume_agreement": {
+    "resume_ckpt2_rerun3": {
+     "iterations_equal": {
+      "3": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    },
+    "resume_ckpt3": {
+     "iterations_equal": {
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    }
+   },
+   "variants": {
+    "resume_ckpt2_rerun3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "50d1563af8d74d0f5788ea346d2c560cce9d46f215534db1f7cfe6479d415d85",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:2:16",
+        "0:0:12",
+        "0:2:17",
+        "0:2:1"
+       ],
+       "spawn_indices": [
+        50,
+        12,
+        51,
+        35
+       ],
+       "walker_sha256": [
+        "ef5ab85e7cc93c4e0ea7030ae1c711d3aaa2ca7bb2ed682b12e3645b3758788a",
+        "c0d2f4eb7c38044514a48a40c625188130edfa0f82bb8a0af5a8a9d4070f1b24",
+        "60a9b4704e9b2ec3e00a95c3c9e50896c7b378f285ff368c2175dbe58f920384",
+        "391cf6e7b23d8a046832a522bc3d7b961857c6dd88b1efa6ccc3ac81cf223677"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "f09da5e03a158452af315461b66e0c3037bfa25bc3fd6056a8cdc8e352e10e21",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "1:0:6",
+        "0:2:8",
+        "1:0:2",
+        "1:2:12"
+       ],
+       "spawn_indices": [
+        77,
+        42,
+        73,
+        116
+       ],
+       "walker_sha256": [
+        "930b4ecafbc564196fd3095cf0a6f55e426af55f23297573f64a5bb11befaba1",
+        "034b18f4ba0fea6e7388cf995e969b0bf1c1e56ed923504d266a54a32ce32a2a",
+        "7112bd85aafb0f4447cd81c3889a96e8d320195a192a944d558e6d4aabbe6fdb",
+        "8d8a739f2f847c7456776869bdb1c147c5a701c58555be6781c9ff69462ba171"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "6c65e69b846184abf3a48f01a6bcee6286187ee754f7b97f044b540cd3ee422b",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "2:3:6",
+        "0:0:5",
+        "2:0:4",
+        "2:3:10"
+       ],
+       "spawn_indices": [
+        189,
+        5,
+        129,
+        193
+       ],
+       "walker_sha256": [
+        "f99a4532db8a81e07981f50095af32b1c76a434aa706d588a9be6b8774d85b33",
+        "3bc08212eb623785f81d23023793f535424ce52f57d1cc8cc45efbce12e540b5",
+        "2c2624324d9e48b1a35935a4178c06dc63bced87c6148fcd3a4b3bc0ce7171f8",
+        "3561f615d8ea05ce4abf82e5addfaf3c9795811d0c392e6a539797b25996d20c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "c37f0cacd983f2b4a546e4333340d7294f1519118b26f723e361abe373c8d7f4",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "2:0:8",
+        "2:0:11",
+        "2:0:7"
+       ],
+       "spawn_indices": [
+        234,
+        133,
+        136,
+        132
+       ],
+       "walker_sha256": [
+        "4e9df7703b921dc37672391e1e9d9e0f7a4639f0ac203141fe0b18a4beee707d",
+        "9d03b71187d23efee3ebd479ea4830aa6d50e3499046b70f4ca036d0f2cdfa41",
+        "abfcc2c7ad793f9fc4dc2340e93931bf99b28f93765bfb2d48c0f737dfaddc2c",
+        "69aa589b69737d88c61a5a575806da2271ba10a75771c5e573ac823937e3b052"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "c37f0cacd983f2b4a546e4333340d7294f1519118b26f723e361abe373c8d7f4",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "2:0:8",
+        "2:0:11",
+        "2:0:7"
+       ],
+       "spawn_indices": [
+        234,
+        133,
+        136,
+        132
+       ],
+       "walker_sha256": [
+        "4e9df7703b921dc37672391e1e9d9e0f7a4639f0ac203141fe0b18a4beee707d",
+        "9d03b71187d23efee3ebd479ea4830aa6d50e3499046b70f4ca036d0f2cdfa41",
+        "abfcc2c7ad793f9fc4dc2340e93931bf99b28f93765bfb2d48c0f737dfaddc2c",
+        "69aa589b69737d88c61a5a575806da2271ba10a75771c5e573ac823937e3b052"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "870740e843260a1ca0beb17bd8ed7727178c74698adb276eabd46ec3c7f50946",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "3:1:10",
+        "2:3:12",
+        "4:2:8",
+        "1:2:19"
+       ],
+       "spawn_indices": [
+        223,
+        195,
+        308,
+        123
+       ],
+       "walker_sha256": [
+        "e62835f45edd6b598cff94d23f6cde88a15b583a8e97c76d2945d84bb9ff97d5",
+        "7f56888c9a3fee2587c6dccd19f59935179c6f80957f89a0d604629e8be9a023",
+        "afdfa32306b2d371a785e05d8a7a6b9bf97f4f4603ed3bedd4c86fefd5c7c40d",
+        "60c706ac5e3d2ecaed6c7939a866b4fab04161b1055718fbdc2f0c7c7a4b0843"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "c8ff9a39e0ccedb66a8357e80cafcee43347383e79288116efb53ee0eb51415b",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "2:0:13",
+        "3:3:0",
+        "3:3:3",
+        "1:2:19"
+       ],
+       "spawn_indices": [
+        138,
+        247,
+        250,
+        123
+       ],
+       "walker_sha256": [
+        "1f7c9ace811b73b55c127acf6bcdde05b0378b56bba3778f4118ca9225666f77",
+        "b5885a5e238b0fd332e3b2c40248b23b3deec03d87b4895c1ea7b51c0740cc4e",
+        "a016f1d67641e3f14d3451e35e5f8a20a672a6775dbfa94ac31224b08ccc4e27",
+        "60c706ac5e3d2ecaed6c7939a866b4fab04161b1055718fbdc2f0c7c7a4b0843"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "8ff3bae8a6db8c40f20479bae1e01788048392e38a7daf898836ca5ffe3a0e38",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "1:1:10",
+        "6:3:6",
+        "6:3:7",
+        "5:2:5"
+       ],
+       "spawn_indices": [
+        94,
+        452,
+        453,
+        355
+       ],
+       "walker_sha256": [
+        "8fd19b40300f6cef421481290a0ea7c05b7f899854c67a4489540a408978e7ee",
+        "726048292ec5071c97746c30eb5ead32f0b11afaa46b17fb8410df4e7e6997b2",
+        "de14c193111632b149d13490ae0c9c424b128e7b44fc69d48eb4b2f76d745af6",
+        "814e96e25448b0ef8a8b7183712527a91f7020bacce0a6840b18b004b4e90b9a"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.37500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "24",
+        "spawn_indices": "[50, 12, 51, 35]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "31",
+        "spawn_indices": "[77, 42, 73, 116]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.54687500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "35",
+        "spawn_indices": "[189, 5, 129, 193]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "37",
+        "spawn_indices": "[234, 133, 136, 132]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.70312500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "45",
+        "spawn_indices": "[223, 195, 308, 123]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.71875000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "46",
+        "spawn_indices": "[138, 247, 250, 123]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.64062500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "41",
+        "spawn_indices": "[94, 452, 453, 355]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "1.79668497,1.98388252",
+        "grid_min": "-1.96502671,-1.98033905",
+        "iteration": "0",
+        "loss_final": "NA",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.7131192",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "1.76771755,1.90775415",
+        "grid_min": "-2.57060338,-2.72132987",
+        "iteration": "2",
+        "loss_final": "NA",
+        "n_frames": "196",
+        "overlap_prev": "0.663366063",
+        "score": "1.65816735",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "2.19776999,2.10539003",
+        "grid_min": "-2.29054256,-2.32088897",
+        "iteration": "4",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.967954654",
+        "score": "1.65752885",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "2.56077704,2.52062283",
+        "grid_min": "-1.79612275,-2.08820146",
+        "iteration": "6",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.920241933",
+        "score": "1.71517527",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 3,
+      "restored_checkpoint": 2,
+      "walker_sha256": [
+       "f99a4532db8a81e07981f50095af32b1c76a434aa706d588a9be6b8774d85b33",
+       "3bc08212eb623785f81d23023793f535424ce52f57d1cc8cc45efbce12e540b5",
+       "2c2624324d9e48b1a35935a4178c06dc63bced87c6148fcd3a4b3bc0ce7171f8",
+       "3561f615d8ea05ce4abf82e5addfaf3c9795811d0c392e6a539797b25996d20c"
+      ]
+     }
+    },
+    "resume_ckpt3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "50d1563af8d74d0f5788ea346d2c560cce9d46f215534db1f7cfe6479d415d85",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:2:16",
+        "0:0:12",
+        "0:2:17",
+        "0:2:1"
+       ],
+       "spawn_indices": [
+        50,
+        12,
+        51,
+        35
+       ],
+       "walker_sha256": [
+        "ef5ab85e7cc93c4e0ea7030ae1c711d3aaa2ca7bb2ed682b12e3645b3758788a",
+        "c0d2f4eb7c38044514a48a40c625188130edfa0f82bb8a0af5a8a9d4070f1b24",
+        "60a9b4704e9b2ec3e00a95c3c9e50896c7b378f285ff368c2175dbe58f920384",
+        "391cf6e7b23d8a046832a522bc3d7b961857c6dd88b1efa6ccc3ac81cf223677"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "f09da5e03a158452af315461b66e0c3037bfa25bc3fd6056a8cdc8e352e10e21",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "1:0:6",
+        "0:2:8",
+        "1:0:2",
+        "1:2:12"
+       ],
+       "spawn_indices": [
+        77,
+        42,
+        73,
+        116
+       ],
+       "walker_sha256": [
+        "930b4ecafbc564196fd3095cf0a6f55e426af55f23297573f64a5bb11befaba1",
+        "034b18f4ba0fea6e7388cf995e969b0bf1c1e56ed923504d266a54a32ce32a2a",
+        "7112bd85aafb0f4447cd81c3889a96e8d320195a192a944d558e6d4aabbe6fdb",
+        "8d8a739f2f847c7456776869bdb1c147c5a701c58555be6781c9ff69462ba171"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "6c65e69b846184abf3a48f01a6bcee6286187ee754f7b97f044b540cd3ee422b",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "2:3:6",
+        "0:0:5",
+        "2:0:4",
+        "2:3:10"
+       ],
+       "spawn_indices": [
+        189,
+        5,
+        129,
+        193
+       ],
+       "walker_sha256": [
+        "f99a4532db8a81e07981f50095af32b1c76a434aa706d588a9be6b8774d85b33",
+        "3bc08212eb623785f81d23023793f535424ce52f57d1cc8cc45efbce12e540b5",
+        "2c2624324d9e48b1a35935a4178c06dc63bced87c6148fcd3a4b3bc0ce7171f8",
+        "3561f615d8ea05ce4abf82e5addfaf3c9795811d0c392e6a539797b25996d20c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "c37f0cacd983f2b4a546e4333340d7294f1519118b26f723e361abe373c8d7f4",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "2:0:8",
+        "2:0:11",
+        "2:0:7"
+       ],
+       "spawn_indices": [
+        234,
+        133,
+        136,
+        132
+       ],
+       "walker_sha256": [
+        "4e9df7703b921dc37672391e1e9d9e0f7a4639f0ac203141fe0b18a4beee707d",
+        "9d03b71187d23efee3ebd479ea4830aa6d50e3499046b70f4ca036d0f2cdfa41",
+        "abfcc2c7ad793f9fc4dc2340e93931bf99b28f93765bfb2d48c0f737dfaddc2c",
+        "69aa589b69737d88c61a5a575806da2271ba10a75771c5e573ac823937e3b052"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "870740e843260a1ca0beb17bd8ed7727178c74698adb276eabd46ec3c7f50946",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "3:1:10",
+        "2:3:12",
+        "4:2:8",
+        "1:2:19"
+       ],
+       "spawn_indices": [
+        223,
+        195,
+        308,
+        123
+       ],
+       "walker_sha256": [
+        "e62835f45edd6b598cff94d23f6cde88a15b583a8e97c76d2945d84bb9ff97d5",
+        "7f56888c9a3fee2587c6dccd19f59935179c6f80957f89a0d604629e8be9a023",
+        "afdfa32306b2d371a785e05d8a7a6b9bf97f4f4603ed3bedd4c86fefd5c7c40d",
+        "60c706ac5e3d2ecaed6c7939a866b4fab04161b1055718fbdc2f0c7c7a4b0843"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "c8ff9a39e0ccedb66a8357e80cafcee43347383e79288116efb53ee0eb51415b",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "2:0:13",
+        "3:3:0",
+        "3:3:3",
+        "1:2:19"
+       ],
+       "spawn_indices": [
+        138,
+        247,
+        250,
+        123
+       ],
+       "walker_sha256": [
+        "1f7c9ace811b73b55c127acf6bcdde05b0378b56bba3778f4118ca9225666f77",
+        "b5885a5e238b0fd332e3b2c40248b23b3deec03d87b4895c1ea7b51c0740cc4e",
+        "a016f1d67641e3f14d3451e35e5f8a20a672a6775dbfa94ac31224b08ccc4e27",
+        "60c706ac5e3d2ecaed6c7939a866b4fab04161b1055718fbdc2f0c7c7a4b0843"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "8ff3bae8a6db8c40f20479bae1e01788048392e38a7daf898836ca5ffe3a0e38",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "1:1:10",
+        "6:3:6",
+        "6:3:7",
+        "5:2:5"
+       ],
+       "spawn_indices": [
+        94,
+        452,
+        453,
+        355
+       ],
+       "walker_sha256": [
+        "8fd19b40300f6cef421481290a0ea7c05b7f899854c67a4489540a408978e7ee",
+        "726048292ec5071c97746c30eb5ead32f0b11afaa46b17fb8410df4e7e6997b2",
+        "de14c193111632b149d13490ae0c9c424b128e7b44fc69d48eb4b2f76d745af6",
+        "814e96e25448b0ef8a8b7183712527a91f7020bacce0a6840b18b004b4e90b9a"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.37500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "24",
+        "spawn_indices": "[50, 12, 51, 35]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "31",
+        "spawn_indices": "[77, 42, 73, 116]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.54687500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "35",
+        "spawn_indices": "[189, 5, 129, 193]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "37",
+        "spawn_indices": "[234, 133, 136, 132]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.70312500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "45",
+        "spawn_indices": "[223, 195, 308, 123]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.71875000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "46",
+        "spawn_indices": "[138, 247, 250, 123]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.64062500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "41",
+        "spawn_indices": "[94, 452, 453, 355]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "1.79668497,1.98388252",
+        "grid_min": "-1.96502671,-1.98033905",
+        "iteration": "0",
+        "loss_final": "NA",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.7131192",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "1.76771755,1.90775415",
+        "grid_min": "-2.57060338,-2.72132987",
+        "iteration": "2",
+        "loss_final": "NA",
+        "n_frames": "196",
+        "overlap_prev": "0.663366063",
+        "score": "1.65816735",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "2.19776999,2.10539003",
+        "grid_min": "-2.29054256,-2.32088897",
+        "iteration": "4",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.967954654",
+        "score": "1.65752885",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "2.56077704,2.52062283",
+        "grid_min": "-1.79612275,-2.08820146",
+        "iteration": "6",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.920241933",
+        "score": "1.71517527",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 4,
+      "restored_checkpoint": 3,
+      "walker_sha256": [
+       "4e9df7703b921dc37672391e1e9d9e0f7a4639f0ac203141fe0b18a4beee707d",
+       "9d03b71187d23efee3ebd479ea4830aa6d50e3499046b70f4ca036d0f2cdfa41",
+       "abfcc2c7ad793f9fc4dc2340e93931bf99b28f93765bfb2d48c0f737dfaddc2c",
+       "69aa589b69737d88c61a5a575806da2271ba10a75771c5e573ac823937e3b052"
+      ]
+     }
+    },
+    "uninterrupted": {
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "50d1563af8d74d0f5788ea346d2c560cce9d46f215534db1f7cfe6479d415d85",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:2:16",
+        "0:0:12",
+        "0:2:17",
+        "0:2:1"
+       ],
+       "spawn_indices": [
+        50,
+        12,
+        51,
+        35
+       ],
+       "walker_sha256": [
+        "ef5ab85e7cc93c4e0ea7030ae1c711d3aaa2ca7bb2ed682b12e3645b3758788a",
+        "c0d2f4eb7c38044514a48a40c625188130edfa0f82bb8a0af5a8a9d4070f1b24",
+        "60a9b4704e9b2ec3e00a95c3c9e50896c7b378f285ff368c2175dbe58f920384",
+        "391cf6e7b23d8a046832a522bc3d7b961857c6dd88b1efa6ccc3ac81cf223677"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "f09da5e03a158452af315461b66e0c3037bfa25bc3fd6056a8cdc8e352e10e21",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "1:0:6",
+        "0:2:8",
+        "1:0:2",
+        "1:2:12"
+       ],
+       "spawn_indices": [
+        77,
+        42,
+        73,
+        116
+       ],
+       "walker_sha256": [
+        "930b4ecafbc564196fd3095cf0a6f55e426af55f23297573f64a5bb11befaba1",
+        "034b18f4ba0fea6e7388cf995e969b0bf1c1e56ed923504d266a54a32ce32a2a",
+        "7112bd85aafb0f4447cd81c3889a96e8d320195a192a944d558e6d4aabbe6fdb",
+        "8d8a739f2f847c7456776869bdb1c147c5a701c58555be6781c9ff69462ba171"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "6c65e69b846184abf3a48f01a6bcee6286187ee754f7b97f044b540cd3ee422b",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "2:3:6",
+        "0:0:5",
+        "2:0:4",
+        "2:3:10"
+       ],
+       "spawn_indices": [
+        189,
+        5,
+        129,
+        193
+       ],
+       "walker_sha256": [
+        "f99a4532db8a81e07981f50095af32b1c76a434aa706d588a9be6b8774d85b33",
+        "3bc08212eb623785f81d23023793f535424ce52f57d1cc8cc45efbce12e540b5",
+        "2c2624324d9e48b1a35935a4178c06dc63bced87c6148fcd3a4b3bc0ce7171f8",
+        "3561f615d8ea05ce4abf82e5addfaf3c9795811d0c392e6a539797b25996d20c"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "c37f0cacd983f2b4a546e4333340d7294f1519118b26f723e361abe373c8d7f4",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:2:0",
+        "2:0:8",
+        "2:0:11",
+        "2:0:7"
+       ],
+       "spawn_indices": [
+        234,
+        133,
+        136,
+        132
+       ],
+       "walker_sha256": [
+        "4e9df7703b921dc37672391e1e9d9e0f7a4639f0ac203141fe0b18a4beee707d",
+        "9d03b71187d23efee3ebd479ea4830aa6d50e3499046b70f4ca036d0f2cdfa41",
+        "abfcc2c7ad793f9fc4dc2340e93931bf99b28f93765bfb2d48c0f737dfaddc2c",
+        "69aa589b69737d88c61a5a575806da2271ba10a75771c5e573ac823937e3b052"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "2700899eb1fbf7935d483876bd300301ef227f52c6c4d4286929e70f071f8426",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "3:1:10",
+        "2:3:12",
+        "4:2:8",
+        "1:2:19"
+       ],
+       "spawn_indices": [
+        223,
+        195,
+        308,
+        123
+       ],
+       "walker_sha256": [
+        "e62835f45edd6b598cff94d23f6cde88a15b583a8e97c76d2945d84bb9ff97d5",
+        "7f56888c9a3fee2587c6dccd19f59935179c6f80957f89a0d604629e8be9a023",
+        "afdfa32306b2d371a785e05d8a7a6b9bf97f4f4603ed3bedd4c86fefd5c7c40d",
+        "60c706ac5e3d2ecaed6c7939a866b4fab04161b1055718fbdc2f0c7c7a4b0843"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "e3d854b691d37340512075776ae71dd09fce7b790c45c5aa51602b0c15c79100",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "2:0:13",
+        "3:3:0",
+        "3:3:3",
+        "1:2:19"
+       ],
+       "spawn_indices": [
+        138,
+        247,
+        250,
+        123
+       ],
+       "walker_sha256": [
+        "1f7c9ace811b73b55c127acf6bcdde05b0378b56bba3778f4118ca9225666f77",
+        "b5885a5e238b0fd332e3b2c40248b23b3deec03d87b4895c1ea7b51c0740cc4e",
+        "a016f1d67641e3f14d3451e35e5f8a20a672a6775dbfa94ac31224b08ccc4e27",
+        "60c706ac5e3d2ecaed6c7939a866b4fab04161b1055718fbdc2f0c7c7a4b0843"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "fe597215a28841c9c1d231689ed35f928d56e2dce8fbbb62105f2dc2382d22ef",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "1:1:10",
+        "6:3:6",
+        "6:3:7",
+        "5:2:5"
+       ],
+       "spawn_indices": [
+        94,
+        452,
+        453,
+        355
+       ],
+       "walker_sha256": [
+        "8fd19b40300f6cef421481290a0ea7c05b7f899854c67a4489540a408978e7ee",
+        "726048292ec5071c97746c30eb5ead32f0b11afaa46b17fb8410df4e7e6997b2",
+        "de14c193111632b149d13490ae0c9c424b128e7b44fc69d48eb4b2f76d745af6",
+        "814e96e25448b0ef8a8b7183712527a91f7020bacce0a6840b18b004b4e90b9a"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.37500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "24",
+        "spawn_indices": "[50, 12, 51, 35]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "31",
+        "spawn_indices": "[77, 42, 73, 116]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.54687500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "35",
+        "spawn_indices": "[189, 5, 129, 193]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "37",
+        "spawn_indices": "[234, 133, 136, 132]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.70312500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "45",
+        "spawn_indices": "[223, 195, 308, 123]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.71875000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "46",
+        "spawn_indices": "[138, 247, 250, 123]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.64062500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "41",
+        "spawn_indices": "[94, 452, 453, 355]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "1.79668497,1.98388252",
+        "grid_min": "-1.96502671,-1.98033905",
+        "iteration": "0",
+        "loss_final": "NA",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.7131192",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "1.76771755,1.90775415",
+        "grid_min": "-2.57060338,-2.72132987",
+        "iteration": "2",
+        "loss_final": "NA",
+        "n_frames": "196",
+        "overlap_prev": "0.663366063",
+        "score": "1.65816735",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "2.19776994,2.10539075",
+        "grid_min": "-2.29054216,-2.32088877",
+        "iteration": "4",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.967954678",
+        "score": "1.65752884",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "2.56077625,2.52062269",
+        "grid_min": "-1.79612253,-2.0882018",
+        "iteration": "6",
+        "loss_final": "NA",
+        "n_frames": "317",
+        "overlap_prev": "0.920241932",
+        "score": "1.71517523",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "maxent_vampnet": {
+   "config": {
+    "adaptive_model": {
+     "decoder_hidden_dims": [
+      8
+     ],
+     "encoder_hidden_dims": [
+      8
+     ],
+     "epochs": 3,
+     "lagtime": 2,
+     "latent_dim": 2,
+     "vampnet_n_states": 3
+    },
+    "space_mode": "vampnet",
+    "spawning": {
+     "spawn_scheme": "entropy"
+    }
+   },
+   "resume_agreement": {
+    "resume_ckpt2_rerun3": {
+     "iterations_equal": {
+      "3": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    },
+    "resume_ckpt3": {
+     "iterations_equal": {
+      "4": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "5": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      },
+      "6": {
+       "next_walker_parents": true,
+       "spawn_indices": true,
+       "walker_sha256": true
+      }
+     },
+     "output_log_equal": true,
+     "refit_log_equal": false,
+     "resumed_walkers_equal": true
+    }
+   },
+   "variants": {
+    "resume_ckpt2_rerun3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "e0251b2ef00f9eee3d9d12bd78401b82b8790abb56f0903f377f4fb55c171435",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:1:4",
+        "0:1:9",
+        "0:1:7",
+        "0:1:3"
+       ],
+       "spawn_indices": [
+        25,
+        30,
+        28,
+        24
+       ],
+       "walker_sha256": [
+        "850951273324d595383fbf79b6acc43effb7ffd7409399e374a9a31590d795b7",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "9d12f9395d16af8caa1830996603db1580eb498c7d22e5c8464ef8ef6c68b8af",
+        "0bfbb2a35e232f20f28266e84131a712a58f1bb957b0a522d9e9fa9ede2be6e2"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "6737895ce61a95b402495cc7f51dc0694e3466055791ab91006c5a1beabd42cd",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "1:0:6",
+        "1:0:5",
+        "1:0:8",
+        "1:0:7"
+       ],
+       "spawn_indices": [
+        77,
+        76,
+        79,
+        78
+       ],
+       "walker_sha256": [
+        "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+        "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+        "de667547d355812ff0f0090cbe3887a7f1ccac75bca0b5af5ee4494ebb667055",
+        "6761623d9f8081587050fe75366885c8f819d6df06191a2d5ac2b9c1f6484fa3"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "8c54140a6f64d75bf03896761b5c259f4ead75e7b6680c37b7a264180a886e33",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "2:0:6",
+        "1:0:5",
+        "1:0:6",
+        "2:0:0"
+       ],
+       "spawn_indices": [
+        131,
+        76,
+        77,
+        125
+       ],
+       "walker_sha256": [
+        "200970e5a990e9dd5ff130f3d5feeec3a656489209cb46697366892341107b12",
+        "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+        "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+        "748856d982e139c61f07616771b63ea0d14d9928047b83528e2f9c1fc1201f38"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "7a0dd7365cef2df87564e45ab635604188786e191120edcd29ea05a6d161fb2e",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:0:3",
+        "3:3:3",
+        "3:3:0",
+        "3:0:0"
+       ],
+       "spawn_indices": [
+        199,
+        250,
+        247,
+        196
+       ],
+       "walker_sha256": [
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a",
+        "e7cf5d456d8fedcdb68608e5c61c345c20522823268a30c6f213761dde4a92ba",
+        "4f802cad26b14362c1464dd13f7cf076569e8c719827332e0947b97469c4d2ae",
+        "e9d32ff43676b03f1a9caafc6b82afe67dba83bc43b8fc87a8d0c93db9335cd9"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "7a0dd7365cef2df87564e45ab635604188786e191120edcd29ea05a6d161fb2e",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:0:3",
+        "3:3:3",
+        "3:3:0",
+        "3:0:0"
+       ],
+       "spawn_indices": [
+        199,
+        250,
+        247,
+        196
+       ],
+       "walker_sha256": [
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a",
+        "e7cf5d456d8fedcdb68608e5c61c345c20522823268a30c6f213761dde4a92ba",
+        "4f802cad26b14362c1464dd13f7cf076569e8c719827332e0947b97469c4d2ae",
+        "e9d32ff43676b03f1a9caafc6b82afe67dba83bc43b8fc87a8d0c93db9335cd9"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "a3d15736e133fa6f77d7ec5d35b2ab8a0a651983d2cc622ec3380283d8ea710d",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "4:1:0",
+        "4:1:1",
+        "4:2:8",
+        "3:0:3"
+       ],
+       "spawn_indices": [
+        280,
+        281,
+        308,
+        199
+       ],
+       "walker_sha256": [
+        "4d6035b7faa74a5077852bebf3c88ec8c3ad48a095c0de00e473088bb0a3eddc",
+        "205c95b5b1a4618321e347e055ab2c8aa603c8aa566fd7a93e79b42fdd562f6e",
+        "179dbf394d57b4e689ff0935dca2476f933ea72486b51a163c5d1eeb37714c11",
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "c1387f954ca355416e277f34cb8e70227ce7eb62c71ac2e5e00742a2c1cd69f8",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "5:1:0",
+        "5:1:1",
+        "5:2:3",
+        "4:1:0"
+       ],
+       "spawn_indices": [
+        330,
+        331,
+        353,
+        280
+       ],
+       "walker_sha256": [
+        "59218d4ae93ccb98857dc567b8d2f4f19a06840cb01bd159878eee30da4b167a",
+        "86b1275cbadeb3514dd67dcc3905e6432155b3103f47ef578cb6de0c2decfaba",
+        "e49b9f7948c186b6900d095fb2c5e3647c3148a0a79901b475cef1db7655f59b",
+        "4d6035b7faa74a5077852bebf3c88ec8c3ad48a095c0de00e473088bb0a3eddc"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "199e578a2c468fbcf8c80c35a0451b27ecf1d2a2bbfa63daceb502fb4fb128a8",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:0:0",
+        "5:1:0",
+        "6:0:13",
+        "5:2:3"
+       ],
+       "spawn_indices": [
+        388,
+        330,
+        401,
+        353
+       ],
+       "walker_sha256": [
+        "b8645474a3ccd45085726b5077f8f2c23c821c1138999f6bbb70087258e1074b",
+        "59218d4ae93ccb98857dc567b8d2f4f19a06840cb01bd159878eee30da4b167a",
+        "91689e544b49e46a3270e4d4b6960f6abcc96e573ea217fdb5b1ca22c7c8f80d",
+        "e49b9f7948c186b6900d095fb2c5e3647c3148a0a79901b475cef1db7655f59b"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "31",
+        "spawn_indices": "[25, 30, 28, 24]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.54687500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "35",
+        "spawn_indices": "[77, 76, 79, 78]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.64062500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "41",
+        "spawn_indices": "[131, 76, 77, 125]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "40",
+        "spawn_indices": "[199, 250, 247, 196]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.59375000",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "38",
+        "spawn_indices": "[280, 281, 308, 199]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[330, 331, 353, 280]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "37",
+        "spawn_indices": "[388, 330, 401, 353]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "0.165703863,0.0349740274",
+        "grid_min": "-0.00159718096,-0.0678010955",
+        "iteration": "0",
+        "loss_final": "-2.21268678",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.21822157",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.136744738,0.0340606682",
+        "grid_min": "-0.0391984284,-0.0545048155",
+        "iteration": "2",
+        "loss_final": "-2.25606418",
+        "n_frames": "196",
+        "overlap_prev": "0.977121684",
+        "score": "1.26792769",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.13304092,0.0290830359",
+        "grid_min": "-0.0304446071,-0.0524308868",
+        "iteration": "4",
+        "loss_final": "-2.25879526",
+        "n_frames": "317",
+        "overlap_prev": "0.996950104",
+        "score": "1.26751488",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.176542163,0.0408570059",
+        "grid_min": "-0.0258158222,-0.054083284",
+        "iteration": "6",
+        "loss_final": "-2.28831196",
+        "n_frames": "317",
+        "overlap_prev": "0.993997232",
+        "score": "1.29845216",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 3,
+      "restored_checkpoint": 2,
+      "walker_sha256": [
+       "200970e5a990e9dd5ff130f3d5feeec3a656489209cb46697366892341107b12",
+       "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+       "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+       "748856d982e139c61f07616771b63ea0d14d9928047b83528e2f9c1fc1201f38"
+      ]
+     }
+    },
+    "resume_ckpt3": {
+     "before_stop": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "e0251b2ef00f9eee3d9d12bd78401b82b8790abb56f0903f377f4fb55c171435",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:1:4",
+        "0:1:9",
+        "0:1:7",
+        "0:1:3"
+       ],
+       "spawn_indices": [
+        25,
+        30,
+        28,
+        24
+       ],
+       "walker_sha256": [
+        "850951273324d595383fbf79b6acc43effb7ffd7409399e374a9a31590d795b7",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "9d12f9395d16af8caa1830996603db1580eb498c7d22e5c8464ef8ef6c68b8af",
+        "0bfbb2a35e232f20f28266e84131a712a58f1bb957b0a522d9e9fa9ede2be6e2"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "6737895ce61a95b402495cc7f51dc0694e3466055791ab91006c5a1beabd42cd",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "1:0:6",
+        "1:0:5",
+        "1:0:8",
+        "1:0:7"
+       ],
+       "spawn_indices": [
+        77,
+        76,
+        79,
+        78
+       ],
+       "walker_sha256": [
+        "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+        "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+        "de667547d355812ff0f0090cbe3887a7f1ccac75bca0b5af5ee4494ebb667055",
+        "6761623d9f8081587050fe75366885c8f819d6df06191a2d5ac2b9c1f6484fa3"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "8c54140a6f64d75bf03896761b5c259f4ead75e7b6680c37b7a264180a886e33",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "2:0:6",
+        "1:0:5",
+        "1:0:6",
+        "2:0:0"
+       ],
+       "spawn_indices": [
+        131,
+        76,
+        77,
+        125
+       ],
+       "walker_sha256": [
+        "200970e5a990e9dd5ff130f3d5feeec3a656489209cb46697366892341107b12",
+        "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+        "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+        "748856d982e139c61f07616771b63ea0d14d9928047b83528e2f9c1fc1201f38"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "7a0dd7365cef2df87564e45ab635604188786e191120edcd29ea05a6d161fb2e",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:0:3",
+        "3:3:3",
+        "3:3:0",
+        "3:0:0"
+       ],
+       "spawn_indices": [
+        199,
+        250,
+        247,
+        196
+       ],
+       "walker_sha256": [
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a",
+        "e7cf5d456d8fedcdb68608e5c61c345c20522823268a30c6f213761dde4a92ba",
+        "4f802cad26b14362c1464dd13f7cf076569e8c719827332e0947b97469c4d2ae",
+        "e9d32ff43676b03f1a9caafc6b82afe67dba83bc43b8fc87a8d0c93db9335cd9"
+       ]
+      }
+     ],
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "a3d15736e133fa6f77d7ec5d35b2ab8a0a651983d2cc622ec3380283d8ea710d",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "4:1:0",
+        "4:1:1",
+        "4:2:8",
+        "3:0:3"
+       ],
+       "spawn_indices": [
+        280,
+        281,
+        308,
+        199
+       ],
+       "walker_sha256": [
+        "4d6035b7faa74a5077852bebf3c88ec8c3ad48a095c0de00e473088bb0a3eddc",
+        "205c95b5b1a4618321e347e055ab2c8aa603c8aa566fd7a93e79b42fdd562f6e",
+        "179dbf394d57b4e689ff0935dca2476f933ea72486b51a163c5d1eeb37714c11",
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "c1387f954ca355416e277f34cb8e70227ce7eb62c71ac2e5e00742a2c1cd69f8",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "5:1:0",
+        "5:1:1",
+        "5:2:3",
+        "4:1:0"
+       ],
+       "spawn_indices": [
+        330,
+        331,
+        353,
+        280
+       ],
+       "walker_sha256": [
+        "59218d4ae93ccb98857dc567b8d2f4f19a06840cb01bd159878eee30da4b167a",
+        "86b1275cbadeb3514dd67dcc3905e6432155b3103f47ef578cb6de0c2decfaba",
+        "e49b9f7948c186b6900d095fb2c5e3647c3148a0a79901b475cef1db7655f59b",
+        "4d6035b7faa74a5077852bebf3c88ec8c3ad48a095c0de00e473088bb0a3eddc"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "199e578a2c468fbcf8c80c35a0451b27ecf1d2a2bbfa63daceb502fb4fb128a8",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:0:0",
+        "5:1:0",
+        "6:0:13",
+        "5:2:3"
+       ],
+       "spawn_indices": [
+        388,
+        330,
+        401,
+        353
+       ],
+       "walker_sha256": [
+        "b8645474a3ccd45085726b5077f8f2c23c821c1138999f6bbb70087258e1074b",
+        "59218d4ae93ccb98857dc567b8d2f4f19a06840cb01bd159878eee30da4b167a",
+        "91689e544b49e46a3270e4d4b6960f6abcc96e573ea217fdb5b1ca22c7c8f80d",
+        "e49b9f7948c186b6900d095fb2c5e3647c3148a0a79901b475cef1db7655f59b"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "31",
+        "spawn_indices": "[25, 30, 28, 24]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.54687500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "35",
+        "spawn_indices": "[77, 76, 79, 78]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.64062500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "41",
+        "spawn_indices": "[131, 76, 77, 125]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "40",
+        "spawn_indices": "[199, 250, 247, 196]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.59375000",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "38",
+        "spawn_indices": "[280, 281, 308, 199]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[330, 331, 353, 280]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "37",
+        "spawn_indices": "[388, 330, 401, 353]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "0.165703863,0.0349740274",
+        "grid_min": "-0.00159718096,-0.0678010955",
+        "iteration": "0",
+        "loss_final": "-2.21268678",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.21822157",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.136744738,0.0340606682",
+        "grid_min": "-0.0391984284,-0.0545048155",
+        "iteration": "2",
+        "loss_final": "-2.25606418",
+        "n_frames": "196",
+        "overlap_prev": "0.977121684",
+        "score": "1.26792769",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.13304092,0.0290830359",
+        "grid_min": "-0.0304446071,-0.0524308868",
+        "iteration": "4",
+        "loss_final": "-2.25879526",
+        "n_frames": "317",
+        "overlap_prev": "0.996950104",
+        "score": "1.26751488",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.176542163,0.0408570059",
+        "grid_min": "-0.0258158222,-0.054083284",
+        "iteration": "6",
+        "loss_final": "-2.28831196",
+        "n_frames": "317",
+        "overlap_prev": "0.993997232",
+        "score": "1.29845216",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     },
+     "resumed": {
+      "next_iteration": 4,
+      "restored_checkpoint": 3,
+      "walker_sha256": [
+       "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a",
+       "e7cf5d456d8fedcdb68608e5c61c345c20522823268a30c6f213761dde4a92ba",
+       "4f802cad26b14362c1464dd13f7cf076569e8c719827332e0947b97469c4d2ae",
+       "e9d32ff43676b03f1a9caafc6b82afe67dba83bc43b8fc87a8d0c93db9335cd9"
+      ]
+     }
+    },
+    "uninterrupted": {
+     "iterations": [
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71
+        ],
+        "projection_sha256": "e0251b2ef00f9eee3d9d12bd78401b82b8790abb56f0903f377f4fb55c171435",
+        "segment_lengths": [
+         21,
+         13,
+         20,
+         17
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 0,
+       "next_walker_parents": [
+        "0:1:4",
+        "0:1:9",
+        "0:1:7",
+        "0:1:3"
+       ],
+       "spawn_indices": [
+        25,
+        30,
+        28,
+        24
+       ],
+       "walker_sha256": [
+        "850951273324d595383fbf79b6acc43effb7ffd7409399e374a9a31590d795b7",
+        "11a8c7f6e0ee6977eb2d19d37676a0a3f749cef297e46f210d2b2d91838adb52",
+        "9d12f9395d16af8caa1830996603db1580eb498c7d22e5c8464ef8ef6c68b8af",
+        "0bfbb2a35e232f20f28266e84131a712a58f1bb957b0a522d9e9fa9ede2be6e2"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54
+        ],
+        "projection_sha256": "6737895ce61a95b402495cc7f51dc0694e3466055791ab91006c5a1beabd42cd",
+        "segment_lengths": [
+         13,
+         20,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         false,
+         true
+        ]
+       },
+       "iteration": 1,
+       "next_walker_parents": [
+        "1:0:6",
+        "1:0:5",
+        "1:0:8",
+        "1:0:7"
+       ],
+       "spawn_indices": [
+        77,
+        76,
+        79,
+        78
+       ],
+       "walker_sha256": [
+        "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+        "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+        "de667547d355812ff0f0090cbe3887a7f1ccac75bca0b5af5ee4494ebb667055",
+        "6761623d9f8081587050fe75366885c8f819d6df06191a2d5ac2b9c1f6484fa3"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71
+        ],
+        "projection_sha256": "8c54140a6f64d75bf03896761b5c259f4ead75e7b6680c37b7a264180a886e33",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 2,
+       "next_walker_parents": [
+        "2:0:6",
+        "1:0:5",
+        "1:0:6",
+        "2:0:0"
+       ],
+       "spawn_indices": [
+        131,
+        76,
+        77,
+        125
+       ],
+       "walker_sha256": [
+        "200970e5a990e9dd5ff130f3d5feeec3a656489209cb46697366892341107b12",
+        "6f83088de13be2295ea1b1f0813e00b1a2ba0357b96281a82bf2265a3abdad9c",
+        "a78c93c45d6310e74eb999080f663886db0614ce6ff0110e6dc0dfcfb6989b4d",
+        "748856d982e139c61f07616771b63ea0d14d9928047b83528e2f9c1fc1201f38"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71
+        ],
+        "projection_sha256": "7a0dd7365cef2df87564e45ab635604188786e191120edcd29ea05a6d161fb2e",
+        "segment_lengths": [
+         17,
+         21,
+         13,
+         20
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 3,
+       "next_walker_parents": [
+        "3:0:3",
+        "3:3:3",
+        "3:3:0",
+        "3:0:0"
+       ],
+       "spawn_indices": [
+        199,
+        250,
+        247,
+        196
+       ],
+       "walker_sha256": [
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a",
+        "e7cf5d456d8fedcdb68608e5c61c345c20522823268a30c6f213761dde4a92ba",
+        "4f802cad26b14362c1464dd13f7cf076569e8c719827332e0947b97469c4d2ae",
+        "e9d32ff43676b03f1a9caafc6b82afe67dba83bc43b8fc87a8d0c93db9335cd9"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         71,
+         50
+        ],
+        "projection_sha256": "f89b205d303dfefe60495db643f9f32d383f89bb5ec828e6af02d20216df6c94",
+        "segment_lengths": [
+         13,
+         20,
+         17
+        ],
+        "success": [
+         false,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 4,
+       "next_walker_parents": [
+        "4:1:0",
+        "4:1:1",
+        "4:2:8",
+        "3:0:3"
+       ],
+       "spawn_indices": [
+        280,
+        281,
+        308,
+        199
+       ],
+       "walker_sha256": [
+        "4d6035b7faa74a5077852bebf3c88ec8c3ad48a095c0de00e473088bb0a3eddc",
+        "205c95b5b1a4618321e347e055ab2c8aa603c8aa566fd7a93e79b42fdd562f6e",
+        "179dbf394d57b4e689ff0935dca2476f933ea72486b51a163c5d1eeb37714c11",
+        "1bf5fb4edad5b091fcbde007885e7ca56f66aa019e99b5d4b7e6cca4c028b58a"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "5e6a2f54a71a07a3fc39aebfb88187da57261daaba80c108385ba3e8451d9e87",
+        "segment_lengths": [
+         13,
+         20,
+         17,
+         21
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 5,
+       "next_walker_parents": [
+        "5:1:0",
+        "5:1:1",
+        "5:2:3",
+        "4:1:0"
+       ],
+       "spawn_indices": [
+        330,
+        331,
+        353,
+        280
+       ],
+       "walker_sha256": [
+        "59218d4ae93ccb98857dc567b8d2f4f19a06840cb01bd159878eee30da4b167a",
+        "86b1275cbadeb3514dd67dcc3905e6432155b3103f47ef578cb6de0c2decfaba",
+        "e49b9f7948c186b6900d095fb2c5e3647c3148a0a79901b475cef1db7655f59b",
+        "4d6035b7faa74a5077852bebf3c88ec8c3ad48a095c0de00e473088bb0a3eddc"
+       ]
+      },
+      {
+       "diag": {
+        "feature_memory_frames": [
+         71,
+         54,
+         71,
+         50,
+         71
+        ],
+        "projection_sha256": "ba8c3b29960d01aedf24cfe1111ceaf7e6393a1bd5f32bad477fc410430ec694",
+        "segment_lengths": [
+         20,
+         17,
+         21,
+         13
+        ],
+        "success": [
+         true,
+         true,
+         true,
+         true
+        ]
+       },
+       "iteration": 6,
+       "next_walker_parents": [
+        "6:0:0",
+        "5:1:0",
+        "6:0:13",
+        "5:2:3"
+       ],
+       "spawn_indices": [
+        388,
+        330,
+        401,
+        353
+       ],
+       "walker_sha256": [
+        "b8645474a3ccd45085726b5077f8f2c23c821c1138999f6bbb70087258e1074b",
+        "59218d4ae93ccb98857dc567b8d2f4f19a06840cb01bd159878eee30da4b167a",
+        "91689e544b49e46a3270e4d4b6960f6abcc96e573ea217fdb5b1ca22c7c8f80d",
+        "e49b9f7948c186b6900d095fb2c5e3647c3148a0a79901b475cef1db7655f59b"
+       ]
+      }
+     ],
+     "output_log": {
+      "columns": [
+       "iteration",
+       "successful_walkers",
+       "failed_walkers",
+       "frames_this_iteration",
+       "cumulative_frames",
+       "occupied_bins",
+       "total_bins",
+       "exploration_fraction",
+       "spawn_indices",
+       "cvs_file",
+       "trajectory_dir",
+       "checkpoint_dir",
+       "n_failed"
+      ],
+      "rows": [
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_0",
+        "cumulative_frames": "71",
+        "cvs_file": "<outdir>/iter_0/cvs.npz",
+        "exploration_fraction": "0.48437500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "0",
+        "n_failed": "0",
+        "occupied_bins": "31",
+        "spawn_indices": "[25, 30, 28, 24]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_0"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "125",
+        "cvs_file": "<outdir>/iter_1/cvs.npz",
+        "exploration_fraction": "0.54687500",
+        "failed_walkers": "1",
+        "frames_this_iteration": "54",
+        "iteration": "1",
+        "n_failed": "1",
+        "occupied_bins": "35",
+        "spawn_indices": "[77, 76, 79, 78]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_1"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_2",
+        "cumulative_frames": "196",
+        "cvs_file": "<outdir>/iter_2/cvs.npz",
+        "exploration_fraction": "0.64062500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "2",
+        "n_failed": "1",
+        "occupied_bins": "41",
+        "spawn_indices": "[131, 76, 77, 125]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_2"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "267",
+        "cvs_file": "<outdir>/iter_3/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "3",
+        "n_failed": "1",
+        "occupied_bins": "40",
+        "spawn_indices": "[199, 250, 247, 196]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_3"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_4",
+        "cumulative_frames": "317",
+        "cvs_file": "<outdir>/iter_4/cvs.npz",
+        "exploration_fraction": "0.59375000",
+        "failed_walkers": "1",
+        "frames_this_iteration": "50",
+        "iteration": "4",
+        "n_failed": "2",
+        "occupied_bins": "38",
+        "spawn_indices": "[280, 281, 308, 199]",
+        "successful_walkers": "3",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_4"
+       },
+       {
+        "checkpoint_dir": "NA",
+        "cumulative_frames": "388",
+        "cvs_file": "<outdir>/iter_5/cvs.npz",
+        "exploration_fraction": "0.62500000",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "5",
+        "n_failed": "2",
+        "occupied_bins": "40",
+        "spawn_indices": "[330, 331, 353, 280]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_5"
+       },
+       {
+        "checkpoint_dir": "<outdir>/checkpoints/iter_6",
+        "cumulative_frames": "459",
+        "cvs_file": "<outdir>/iter_6/cvs.npz",
+        "exploration_fraction": "0.57812500",
+        "failed_walkers": "0",
+        "frames_this_iteration": "71",
+        "iteration": "6",
+        "n_failed": "2",
+        "occupied_bins": "37",
+        "spawn_indices": "[388, 330, 401, 353]",
+        "successful_walkers": "4",
+        "total_bins": "64",
+        "trajectory_dir": "<outdir>/iter_6"
+       }
+      ]
+     },
+     "refit_log": {
+      "columns": [
+       "iteration",
+       "n_frames",
+       "score_name",
+       "score",
+       "loss_final",
+       "overlap_prev",
+       "grid_min",
+       "grid_max"
+      ],
+      "rows": [
+       {
+        "grid_max": "0.165703863,0.0349740274",
+        "grid_min": "-0.00159718096,-0.0678010955",
+        "iteration": "0",
+        "loss_final": "-2.21268678",
+        "n_frames": "71",
+        "overlap_prev": "nan",
+        "score": "1.21822157",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.136744738,0.0340606682",
+        "grid_min": "-0.0391984284,-0.0545048155",
+        "iteration": "2",
+        "loss_final": "-2.25606418",
+        "n_frames": "196",
+        "overlap_prev": "0.977121684",
+        "score": "1.26792769",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.130426705,0.0265868083",
+        "grid_min": "-0.0330588594,-0.0549271032",
+        "iteration": "4",
+        "loss_final": "-2.25879598",
+        "n_frames": "317",
+        "overlap_prev": "0.996950102",
+        "score": "1.26751484",
+        "score_name": "vamp2_latent"
+       },
+       {
+        "grid_max": "0.174584553,0.0435057022",
+        "grid_min": "-0.0277734324,-0.0514345802",
+        "iteration": "6",
+        "loss_final": "-2.28831148",
+        "n_frames": "317",
+        "overlap_prev": "0.993997231",
+        "score": "1.29845223",
+        "score_name": "vamp2_latent"
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "header": {
+  "created_utc": "2026-11-23T17:25:06.868592+00:00",
+  "format_version": 1,
+  "host": "rbcn005",
+  "settings": {
+   "box_A": 60.0,
+   "compared_fields": [
+    "spawn_indices",
+    "next_walker_parents",
+    "walker_sha256"
+   ],
+   "failed_walkers": [
+    [
+     1,
+     2
+    ],
+    [
+     4,
+     0
+    ]
+   ],
+   "frame_counts": [
+    21,
+    13,
+    20,
+    17
+   ],
+   "n_iterations": 7,
+   "resume_iteration": 3,
+   "seed": 2026,
+   "step": 200,
+   "stride": 10,
+   "timing_columns_excluded": [
+    "analysis_s",
+    "fit_seconds",
+    "runner_s",
+    "total_s",
+    "*_s",
+    "*_seconds"
+   ],
+   "walkers": 4
+  },
+  "source_commit": "8b1046b7b01bad3880bc39840065b040ca473bba",
+  "threads": {
+   "MKL_NUM_THREADS": "1",
+   "NUMEXPR_NUM_THREADS": "1",
+   "OMP_NUM_THREADS": "1",
+   "OPENBLAS_NUM_THREADS": "1",
+   "PYTHONHASHSEED": "0",
+   "VECLIB_MAXIMUM_THREADS": "1",
+   "torch_num_interop_threads": 1,
+   "torch_num_threads": 1
+  },
+  "tool": "tools/record_golden.py",
+  "trails_md_dirty": false,
+  "trails_md_file": "/scratch/suman/Suman/Project_Trails-MD/Trails-MD-1.2.0/trails_md/__init__.py",
+  "trails_md_py_sha1": {
+   "trails_md/__init__.py": "2341a5c264295fcb8125dcf3c9c3be83e1a97dd6",
+   "trails_md/analysis/__init__.py": "72f0cead948238b591342febb6321a10be42b1ef",
+   "trails_md/analysis/data.py": "84202836920be416c550afbe2a988e4d07cc0c27",
+   "trails_md/analysis/plots.py": "92316588bae9f35e0cb915c134306d8578af2e28",
+   "trails_md/analysis/riteweight.py": "58243e55a446c9237257e86d19a7ddda21d3c466",
+   "trails_md/analysis_cli.py": "0d3e40fbc0e2c5a7c700e79bb1543138308e5722",
+   "trails_md/binning/__init__.py": "d8c2355c65bcbc172316c88669fd0438e2368bc6",
+   "trails_md/binning/adaptive.py": "3b64e51a940cb35764b9d09d24b5683174db71fd",
+   "trails_md/binning/spatial.py": "fcf1a7dd4e823b3f29f3e87ee78d3af034e5b183",
+   "trails_md/binning/we.py": "6ebbf4257e43de349c9c66f8e556c6d89f49684e",
+   "trails_md/checkpoints/manager.py": "eb54a1ace98e137bae1afbd3905313b799bc76db",
+   "trails_md/cli.py": "ff201b905055703be8def5b2c656af9691ccd216",
+   "trails_md/config.py": "947125348832d08e1f43262d2908851effce2295",
+   "trails_md/core.py": "2c51d82df0becb7229eb5202d21c0956502b2d26",
+   "trails_md/engines/__init__.py": "1431cec0d30ffd96bc5cfa89dba806623f399ade",
+   "trails_md/engines/amber.py": "10dc93dcee5a7e0d43752d552e2b90feb18c9e03",
+   "trails_md/engines/base.py": "ab8dd927125badb1fb3572245a9f68397eff5100",
+   "trails_md/engines/gromacs.py": "0316c43d6e9549350326b34dfcdeee6f8383fc29",
+   "trails_md/engines/openmm.py": "807e73abe53f3809ad3ca7db65f59134065553da",
+   "trails_md/execution/__init__.py": "d4ea71cfef0a865bd94abe1631d84e8ce901cc92",
+   "trails_md/execution/base.py": "432ef449f9d0b02fc6b43d79dda6249003f5c84d",
+   "trails_md/execution/local.py": "41daeb41a66e47d389176d126949050d0b8cd08f",
+   "trails_md/execution/pbs.py": "6af9a77cd533f3f9a140b115e6090ea292e7a751",
+   "trails_md/execution/run_task.py": "a5cdb069f86822cd316c9f833be57357ad41073c",
+   "trails_md/execution/scheduler.py": "13be511bf2289aba4657e92e027a03ab0ddf9a77",
+   "trails_md/execution/slurm.py": "28cb0adfa1525a33927fa7db49ba4916a1377e77",
+   "trails_md/init_cli.py": "7e8a56357cc748dc5b5b0c7c266cd07b227d5bd5",
+   "trails_md/log_cli.py": "f8a6b436a01d7e4c5763ff163498fc9ad43b04cd",
+   "trails_md/logs.py": "4cd3110855558bd5124e07c999c3c818f74e61d9",
+   "trails_md/msm/__init__.py": "2568b77c2929192c0325281003f4f40a7f72b546",
+   "trails_md/msm/convergence.py": "0d1667191e6ec124dc1d46f27c1512309dc5580e",
+   "trails_md/msm/diagnostics.py": "f80f429424d077babc03d7f9f7f2f473f39f3629",
+   "trails_md/msm/estimator.py": "611d966fad358e734c0606b62a17c574f348e12e",
+   "trails_md/path_cli.py": "e15d29447bde83682bd158f639e17b3b2888ea33",
+   "trails_md/paths.py": "6db2d09d545eb55ca6d5fb2f70a67b12ee8dd9b2",
+   "trails_md/preflight.py": "946d4168116fa2a7062aee8618e34e1b128e9db4",
+   "trails_md/reporting.py": "93bca27ec98770327cec8a5a79f0adef44b16e39",
+   "trails_md/spaces/__init__.py": "9f7fe3a632d56c6bfd4aca1c55a307d5bf78857c",
+   "trails_md/spaces/diagnostics.py": "f460d77acc23f6149da25a9eef53fa3de5e0e235",
+   "trails_md/spaces/feature_selection.py": "7bb902179fb590cc4dc1a1a780eebc061240da19",
+   "trails_md/spaces/features.py": "0706b0c43e0f8a7bbd5c1b4955674abcdb96dda6",
+   "trails_md/spaces/model.py": "03932fea1a8dec8f38e69f0b835a9ab75a74f827",
+   "trails_md/spaces/registry.py": "a646fc9dc9e86f70edae39916ec76dd24f2781e7",
+   "trails_md/spaces/retraining.py": "48b6a7c7de2f4b71e0a2dc7850e1dea6f04681fb",
+   "trails_md/spaces/scalers.py": "64add5baea757b09527e5252173a75eee960e6a8",
+   "trails_md/spaces/spib.py": "17603b892125a1576b5e96f0462c41805db0624f",
+   "trails_md/spaces/tvae.py": "e7e287cd21a2b6c51bfd67af4eca595d10c2578b",
+   "trails_md/spawners/__init__.py": "6142625a9073ffca0c1ae0fe87dccfbf76f69766",
+   "trails_md/spawners/base.py": "612d1e6cd12160587dad843ec28d0a3672338f38",
+   "trails_md/spawners/density.py": "2e9a9e2bfdd88a22c557539ba33fffcc54bfaff7",
+   "trails_md/spawners/entropy.py": "ded3c3c424cc28c268c8397d1ee6c65bbfc7b719",
+   "trails_md/spawners/fps.py": "d90bd9c6dcbe9d60342ff1c43b03841e3066d6a3",
+   "trails_md/spawners/history.py": "f9360d061f3a0f307ec804eb0c484453adfa5026",
+   "trails_md/spawners/lof.py": "d5820ee00a6b04566aa8edc9856730464641bde8",
+   "trails_md/spawners/msm.py": "d4ddff581867b3acc2cc52b760597850df0a3422",
+   "trails_md/spawners/voronoi.py": "cc488af77fd694ae0575c4359c4b3f008f1d7bf0",
+   "trails_md/spawners/we.py": "0b59c646b46af86f39414a0c052ac771efa726a4",
+   "trails_md/templates.py": "804d1a227ba0cc37805dacf70f4dca6ff680a889",
+   "trails_md/utils/__init__.py": "4993cab7d7d127633318873669723c303f454d8f",
+   "trails_md/utils/math.py": "97912babddcc9178e69e348795f828a6be267b05",
+   "trails_md/utils/seeds.py": "c3534b8fcf6efc9d24f569371b74a86ba901b0a6",
+   "trails_md/utils/threads.py": "2bd7271df6f8560701198c1e9c82af65213a313e",
+   "trails_md/welcome.py": "1e7c4bada8a87d5e674befd497e6b3065912517d",
+   "trails_md/workflows/parallel.py": "ed573262b6eb0b4cd321188784a1af18bd8fa41a"
+  },
+  "trails_md_py_sha1_combined": "24fb5c152de869beeb47cc4751930532b1c885c6",
+  "trails_md_version": "1.1.0",
+  "versions": {
+   "MDAnalysis": "2.10.0",
+   "deeptime": "0.4.5",
+   "numpy": "1.26.4",
+   "openmm": "8.2",
+   "python": "3.11.15",
+   "scipy": "1.13.1",
+   "sklearn": "1.9.0",
+   "torch": "2.12.1"
+  }
+ }
+}
