@@ -123,7 +123,13 @@ def run_walker_task(task: WalkerTask, *, engine_cache: dict | None = None) -> bo
     if walker_seed is not None:
         from trails_md.utils.seeds import SeedManager
 
-        SeedManager(int(walker_seed)).set_seed()
+        # Python + NumPy only: walkers of subprocess engines (GROMACS, Amber) and
+        # the OpenMM engine never use torch, and importing torch/lightning here
+        # cost 35-47 s per iteration for 16 concurrent workers. Seeds are
+        # bit-identical to the previous behaviour for random and numpy. An
+        # in-process engine that sets ``needs_torch = True`` gets torch seeded
+        # right after construction (see _seed_torch_if_needed).
+        SeedManager(int(walker_seed)).set_seed(torch=False)
 
     if engine_cache is not None:
         cached = _warm_engine(task, engine_cache)
@@ -131,8 +137,17 @@ def run_walker_task(task: WalkerTask, *, engine_cache: dict | None = None) -> bo
             return bool(cached.run_production(**task.run_kwargs()))
 
     engine = EngineFactory.get(task.engine_name, **task.engine_kwargs)
+    _seed_torch_if_needed(engine, walker_seed)
     engine.prepare(**task.prepare_kwargs)
     return bool(engine.run_production(**task.run_kwargs()))
+
+
+def _seed_torch_if_needed(engine, walker_seed) -> None:
+    """Seed torch only for an in-process engine that declares ``needs_torch``."""
+    if walker_seed is not None and getattr(engine, "needs_torch", False):
+        from trails_md.utils.seeds import SeedManager
+
+        SeedManager(int(walker_seed)).set_seed()
 
 
 def _warm_engine_key(task: WalkerTask) -> tuple:
@@ -164,11 +179,13 @@ def _warm_engine(task: WalkerTask, cache: dict):
     engine = cache.get(key)
     if engine is not None:
         engine.rearm_for_walker(task.engine_kwargs.get("seed"))
+        _seed_torch_if_needed(engine, task.engine_kwargs.get("seed"))
         return engine
 
     engine = EngineFactory.get(task.engine_name, **task.engine_kwargs)
     if not getattr(engine, "supports_warm_reuse", False):
         return None  # subprocess engine: no warm benefit, use the fresh path
+    _seed_torch_if_needed(engine, task.engine_kwargs.get("seed"))
     engine.prepare(**task.prepare_kwargs)
     engine._warm_reuse = True
     cache[key] = engine

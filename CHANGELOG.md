@@ -16,6 +16,20 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Performance
 
+- **Walker processes no longer import the ML stack.** Each spawned walker seeded
+  `random`, `numpy` and, through `SeedManager.set_seed()`, torch and Lightning, so 16
+  concurrent workers each imported torch from the Lustre-hosted env before the first
+  mdrun started (35-47 s per iteration in the AdK overhead diagnosis). Walkers now seed
+  Python and NumPy only (`set_seed(torch=False)`; the values are unchanged, so the
+  golden record holds). Torch is seeded in a walker only if the engine sets
+  `needs_torch = True`; none of the shipped engines (GROMACS, Amber, OpenMM) does. The
+  core process still seeds torch as before. Measured on compute nodes with 16 spawn
+  workers running the walker prelude: 1.1 code 52.7 s import+seed on a fresh node
+  (job 259184, rbcn019) and 4.8 s when repeated back to back; this code 0.10-0.13 s
+  fresh (jobs 259186 rbcn001, 259189 rbcn009) and 0.011 s repeated, no torch in any
+  worker. The fresh-node numbers are not strictly like for like: the after nodes had
+  not been re-chilled, so the cold-cache share of the saving is not isolated.
+
 - **Trajectory lengths are kept for the whole run.** Mapping a spawn index to its
   frame needs the length of every pooled trajectory. 1.1 rebuilt the length cache
   every iteration, so each spawn step re-opened every history file: O(N²) over a run,
