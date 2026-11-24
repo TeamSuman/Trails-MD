@@ -244,12 +244,19 @@ def xdr_frame_count(path) -> int | None:
     Opens the file through the reader's own XDR file class (``XTCReader._file``),
     whose length is computed by scanning the frame headers in memory: no
     ``.offsets.npz`` is read or written and no lock file is taken.
+
+    Like opening an ``XTCReader`` (which 1.1 did here), the first two frames are
+    decoded, so a damaged start of file raises ``OSError`` instead of reporting a
+    length: the header scan alone counts a truncated first frame as one frame.
     """
     reader = _in_memory_offsets_reader(path)
     if reader is None:
         return None
     with reader._file(str(path)) as fh:
-        return int(len(fh))
+        n = int(len(fh))
+        for _ in range(min(n, 2)):
+            fh.read()
+        return n
 
 
 def _load_universe(topology: str, trajectories: list[str] | str, **kwargs) -> mda.Universe:

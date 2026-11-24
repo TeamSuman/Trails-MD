@@ -88,8 +88,13 @@ def build_run(
     parents=None,
     checkpoints=(0, 1, 2),
     spawn_scheme: str = "uniform",
+    sidecars: bool = True,
 ) -> tuple[Path, Path]:
-    """Create a finished synthetic TRAILS-MD run; return (run_dir, topology)."""
+    """Create a finished synthetic TRAILS-MD run; return (run_dir, topology).
+
+    ``sidecars``: leave MDAnalysis' offset/lock files beside every XTC, as a 1.1.x
+    run did (True), or none, as a 1.2 run does (False).
+    """
     local = spawn_scheme == "we"  # WE spawn indices are local to the iteration
     frames = frames or [[5, 5], [5, 5], [5, 5]]
     parents = DEFAULT_PARENTS if parents is None else parents
@@ -151,7 +156,8 @@ def build_run(
         from MDAnalysis.coordinates.XTC import XTCReader
 
         for p in trajs:
-            XTCReader(p).close()
+            if sidecars:
+                XTCReader(p).close()
         if k + 1 < n_iter:
             nxt = [parents[(k + 1, w)] for w in range(len(frames[k + 1]))]
             base = offsets[(k, 0)] if local else 0
@@ -372,6 +378,26 @@ def test_delete_keeps_last_iteration_and_checkpoints(tmp_path):
     # Last two complete checkpoints kept; the oldest kept one is self-contained.
     assert sorted(p.name for p in (run / "checkpoints").iterdir()) == ["iter_1", "iter_2"]
     assert set(reconstruct_history(run / "checkpoints", 2)) == {0, 1, 2}
+    assert (run / "compact" / "VERIFIED").exists()
+    assert_compact_matches_sources(run, frames)
+
+
+def test_delete_on_run_without_offset_sidecars(tmp_path):
+    """A 1.2 run has no MDAnalysis offset/lock files; compact --delete still works."""
+    frames = [[5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames, sidecars=False)
+    hidden = [p for p in run.rglob(".*_offsets.*")]
+    assert hidden == []
+    assert run_tool(run, top, "--delete") == 0
+    for k in (0, 1):
+        names = sorted(p.name for p in (run / f"iter_{k}").iterdir())
+        endstates = [f"iteration_{k}_{w}.xtc.endstate.npz" for w in (0, 1)]
+        assert names == sorted(["cvs.npz", "features.npz", *endstates])
+    assert sorted(p.name for p in (run / "iter_2").glob("iteration_2_*.xtc")) == [
+        "iteration_2_0.xtc",
+        "iteration_2_1.xtc",
+    ]
+    assert list(run.rglob(".*_offsets.*")) == []
     assert (run / "compact" / "VERIFIED").exists()
     assert_compact_matches_sources(run, frames)
 

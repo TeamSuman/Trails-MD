@@ -119,21 +119,25 @@ def opens(monkeypatch):
     return seen
 
 
-def _new_core(cfg: dict, topology: Path, monkeypatch, resume: bool = False):
+def _new_core(
+    cfg: dict, topology: Path, monkeypatch, resume: bool = False, oldest: bool = False
+):
     import trails_md.core as core_mod
     from trails_md.core import TrailsMDCore
 
     monkeypatch.setattr(core_mod, "run_iteration_parallel", _fake_runner(topology))
     core = TrailsMDCore(cfg, resume=resume)
-    _spawn_from_newest_frame(core)
+    _spawn_from_newest_frame(core, oldest=oldest)
     return core
 
 
-def _spawn_from_newest_frame(core) -> None:
+def _spawn_from_newest_frame(core, oldest: bool = False) -> None:
     """Every walker restarts from the last pooled frame: the newest file.
 
     The index lies in the last file of the pool, so mapping it walks every pooled
     trajectory's length; the target itself is a file of the current iteration.
+    ``oldest``: walker 0 restarts from global frame 0 instead (the oldest file), so
+    the extraction reads two different files (the second through ``load_new``).
     """
 
     def sample(points, n, history=None):
@@ -142,7 +146,8 @@ def _spawn_from_newest_frame(core) -> None:
             for entry in (history or {}).values()
             if isinstance(entry, dict) and entry.get("projection") is not None
         )
-        return [n_hist + len(points) - 1] * n
+        last = n_hist + len(points) - 1
+        return ([0] if oldest else [last]) + [last] * (n - 1)
 
     core.spawner.sample = sample
 
@@ -284,13 +289,77 @@ def _offset_sidecars(root: Path) -> list[str]:
 
 
 def test_no_offset_files_written_beside_sources(tmp_path, monkeypatch):
+    import MDAnalysis as mda
+
     topology = tmp_path / "top.pdb"
     _write_topology(topology)
-    core = _new_core(_config(tmp_path, topology), topology, monkeypatch)
+    # Spawn targets in two files (oldest and newest): the second target file is
+    # loaded through Universe.load_new, as with 16 walkers in production.
+    core = _new_core(_config(tmp_path, topology), topology, monkeypatch, oldest=True)
+    loaded: list[str] = []
+    real_load_new = mda.Universe.load_new
+
+    def counting_load_new(self, filename, *args, **kwargs):
+        # Universe.__init__ calls load_new too; count only extract_positions_by_
+        # indices' switch of an open Universe to the next target file.
+        if hasattr(self, "_current_traj_idx"):
+            loaded.append(os.path.basename(str(filename)))
+        return real_load_new(self, filename, *args, **kwargs)
+
+    monkeypatch.setattr(mda.Universe, "load_new", counting_load_new)
     walkers = [None] * N_WALKERS
     for _ in range(3):
         walkers = core.run_iteration(walkers)["walkers"]
     walkers = core.resume_walkers()  # history extraction path
     run = tmp_path / "run"
     assert list(run.glob("iter_*/iteration_*.xtc")), "no trajectories written"
+    # The second spawn target of iteration 2 (and of the resume) came via load_new.
+    assert "iteration_2_1.xtc" in loaded, loaded
     assert _offset_sidecars(run) == []
+
+
+def test_initial_walkers_use_the_run_table(tmp_path, monkeypatch):
+    topology = tmp_path / "top.pdb"
+    _write_topology(topology)
+    initial = tmp_path / "initial.xtc"
+    _write_xtc(initial, topology, 12, seed=5)
+    cfg = _config(tmp_path, topology)
+    cfg["system"]["initial_trajectory"] = str(initial)
+    core = _new_core(cfg, topology, monkeypatch)
+    walkers = core.generate_initial_walkers()
+    assert len(walkers) == N_WALKERS
+    assert core._traj_lengths[str(initial.resolve())][0] == 12
+
+
+def test_truncated_first_frame_is_not_a_length(tmp_path):
+    """A file cut inside its first frame raises (as 1.1's XTCReader open did).
+
+    The XDR header scan alone counts the partial frame as one frame; 1.1 decoded
+    the first frames on open and raised OSError, and ``trajectory_frame_counts``
+    then fell back to the expected count.
+    """
+    from MDAnalysis.lib.formats.libmdaxdr import XTCFile
+
+    from trails_md.paths import trajectory_frame_counts
+    from trails_md.spaces.features import FeatureExtractor
+
+    topology = tmp_path / "top.pdb"
+    _write_topology(topology)  # not read for an XTC length
+    # 20 atoms: XTC compresses frames of more than 9 atoms, as in every real system;
+    # the header scan counts a cut-off compressed first frame as one frame.
+    good = tmp_path / "good.xtc"
+    rng = np.random.default_rng(0)
+    with XTCFile(str(good), "w") as fh:
+        for k in range(10):
+            xyz = (rng.random((20, 3)) * 5).astype(np.float32)
+            fh.write(xyz, np.eye(3, dtype=np.float32) * 6, k, float(k), 1000.0)
+    with XTCFile(str(good)) as fh:
+        first_frame_bytes = int(fh.offsets[1])
+    bad = tmp_path / "iteration_0_0.xtc"
+    bad.write_bytes(good.read_bytes()[: first_frame_bytes // 2])
+    with XTCFile(str(bad)) as fh:
+        assert len(fh) == 1  # what the header scan alone reports
+    with pytest.raises(OSError):
+        FeatureExtractor(topology=str(topology))._trajectory_length(str(bad))
+    assert trajectory_frame_counts([str(bad)], expected_frames=10) == [10]
+    assert FeatureExtractor(topology=str(topology))._trajectory_length(str(good)) == 10
