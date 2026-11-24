@@ -118,7 +118,8 @@ def test_nonstrict_counts_failure_in_output_log(tmp_path, monkeypatch):
         out = core.run_iteration(out["walkers"] if out else [None, None, None])
 
     header, rows = _log_rows(core.outdir)
-    assert header[-1] == "n_failed"
+    # n_failed closes the 1.1 columns; 1.2.0 columns are appended after it.
+    assert header.index("n_failed") == 15
     assert [r["failed_walkers"] for r in rows] == ["1", "0", "1"]
     # n_failed is CUMULATIVE over the run.
     assert [r["n_failed"] for r in rows] == ["1", "1", "2"]

@@ -278,12 +278,14 @@ def test_restore_keeps_old_format_log(tmp_path, topology, monkeypatch):
     out = None
     for _ in range(4):
         out = core.run_iteration(out["walkers"] if out else [None] * 3)
-    # Rewrite as an old-format log: drop the n_failed column everywhere.
+    # Rewrite as an old-format log: drop the n_failed column (and the 1.2.0 columns
+    # after it) everywhere.
     log = core.outdir / "output.log"
+    n_old = log.read_text().split("iteration\t", 1)[1].splitlines()[0].split("\t").index("n_failed") + 1
     lines = []
     for ln in log.read_text().splitlines():
         if ln.startswith("iteration\t") or ln[:1].isdigit():
-            ln = "\t".join(ln.split("\t")[:-1])
+            ln = "\t".join(ln.split("\t")[:n_old])
         lines.append(ln)
     log.write_text("\n".join(lines) + "\n")
 

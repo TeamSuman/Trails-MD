@@ -8,6 +8,12 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Fixed
 
+- **Whole-molecule start-up check marked done only after it passed.** 1.1 set the
+  "checked" flag before running the check, so a check that raised once was skipped on
+  any later call in the same process. A start structure that cannot be read or holds
+  no coordinates now logs a WARNING naming what was tried instead of skipping the
+  check silently.
+
 ### Performance
 
 - **Trajectory lengths are kept for the whole run.** Mapping a spawn index to its
@@ -40,7 +46,36 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
+- **Per-iteration structure monitor** (`structure_monitor`, default on, log only). For
+  every new frame, on the protein's heavy atoms made whole: the minimum distance to
+  the protein's own periodic images, the radius of gyration and the largest
+  consecutive C-alpha gap. The image distance is exact in any reduced cell
+  (rectangular, GROMACS dodecahedron and truncated octahedron, general triclinic):
+  every lattice translation that can matter is enumerated and pruned by a projection
+  bound, not only the 26 neighbours; no MDAnalysis neighbour search is used (its
+  `nsgrid`/`pkdtree` miss pairs in triclinic boxes in 2.10). The monitor sees the
+  frames the feature extraction already reads. New `output.log` columns
+  `min_image_A_min` (exact minimum over the iteration) and `frac_image_contact`
+  (fraction of frames closer than the cut-off), appended at the end (a resumed 1.1
+  log keeps its layout); per-frame values in `iter_<n>/structure_monitor.npz`;
+  warnings for image contact, frames that cannot be made whole and C-alpha gaps
+  larger than at the start. Cut-off: `image_contact_cutoff_nm`, or max(rcoulomb,
+  rvdw) of the GROMACS mdp. Selection: `structure_monitor_selection`.
+- **Start-up box-adequacy warning.** Before any MD, a WARNING when the box's minimum
+  image distance is smaller than the start structure's heavy-atom span plus the
+  cut-off; the numbers are logged at INFO either way.
+- **Triclinic audit tests** (`tests/test_triclinic.py`, from the AdK Task 7e audit):
+  whole-making, pairwise distances, spawn-frame box round trip and compaction in
+  dodecahedron and octahedron cells. The whole-making docstring now states that in a
+  rhombic dodecahedron of image distance D the link bound is 0.25 x D/sqrt(2).
+
 ### Behaviour
+
+- **`exclude_image_contact_from_spawning`** (default `false`: unchanged sampling).
+  When `true`, frames closer to their own periodic image than the cut-off are never
+  chosen as spawn targets by the density spawner; they still count for the bin
+  populations. Requires `structure_monitor`, `spawn_scheme: density` and a known
+  cut-off.
 
 ## [1.1.0] — 2026-08-16
 

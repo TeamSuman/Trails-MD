@@ -540,6 +540,23 @@ class TrailsMDConfig(BaseModel):
     # nearly every link that would alias to a periodic image; a larger value accepts
     # sparser selections or multi-chain ones but leaves more aliasing undetected.
     adaptive_feature_pbc_link_fraction: float = 0.25
+    # Per-iteration structure monitor (log only): for every new frame, the minimum
+    # distance between the monitored molecule and its own periodic images, its radius
+    # of gyration and the largest consecutive C-alpha gap; output.log columns
+    # min_image_A_min and frac_image_contact, iter_<n>/structure_monitor.npz, and a
+    # start-up box-adequacy check. Never changes what a run samples.
+    structure_monitor: bool = True
+    # Atoms monitored (made whole by chaining them in index order). None: heavy atoms
+    # of "protein" (or of the feature selection if the system has no protein).
+    structure_monitor_selection: str | None = None
+    # Non-bonded cut-off (nm) defining an image contact. None: max(rcoulomb, rvdw) of
+    # the GROMACS mdp (system.system_file, or the built-in mdp); other engines have no
+    # mdp, so contacts are then not judged (frac_image_contact = NA).
+    image_contact_cutoff_nm: float | None = None
+    # Behaviour change (off by default): frames closer to their own image than the
+    # cut-off are never chosen as spawn targets (they still count for the density).
+    # Requires spawn_scheme density and a known cut-off.
+    exclude_image_contact_from_spawning: bool = False
     adaptive_model: AdaptiveModelConfig = Field(default_factory=AdaptiveModelConfig)
 
     @field_validator("retrain_policy")
@@ -661,6 +678,36 @@ class TrailsMDConfig(BaseModel):
         from trails_md.spaces.features import validate_link_fraction
 
         return validate_link_fraction(value)
+
+    @field_validator("image_contact_cutoff_nm")
+    @classmethod
+    def _image_contact_cutoff(cls, value: float | None) -> float | None:
+        if value is not None and not (value > 0.0 and value < float("inf")):
+            raise ValueError("image_contact_cutoff_nm must be a positive number (nm) or null")
+        return value
+
+    @model_validator(mode="after")
+    def _image_contact_exclusion_requirements(self):
+        """Spawn exclusion needs the monitor, the density spawner and a cut-off."""
+        if not self.exclude_image_contact_from_spawning:
+            return self
+        if not self.structure_monitor:
+            raise ValueError(
+                "exclude_image_contact_from_spawning requires structure_monitor: true "
+                "(the monitor measures the image distances it excludes on)."
+            )
+        if self.spawning.spawn_scheme != "density":
+            raise ValueError(
+                "exclude_image_contact_from_spawning is implemented for spawn_scheme: "
+                f"density only; got {self.spawning.spawn_scheme!r}."
+            )
+        if self.image_contact_cutoff_nm is None and self.engine.md_engine != "gromacs":
+            raise ValueError(
+                "exclude_image_contact_from_spawning needs a cut-off: set "
+                "image_contact_cutoff_nm (nm); it is read from the mdp only for "
+                f"md_engine gromacs, not {self.engine.md_engine!r}."
+            )
+        return self
 
     @field_validator("adaptive_angle_encoding")
     @classmethod

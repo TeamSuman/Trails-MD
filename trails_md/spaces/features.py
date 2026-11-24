@@ -1,4 +1,5 @@
 
+import logging
 import os
 
 import MDAnalysis as mda  # type: ignore
@@ -114,6 +115,13 @@ def make_whole_chain(
     links <= 7.6 A, or all protein atoms in index order) satisfy the bound by a
     wide margin in any box that holds the solvated protein; a selection spanning
     separate molecules or chains with distant consecutive atoms does not.
+
+    The height is the distance between opposite cell faces, not an edge length. In
+    a GROMACS rhombic dodecahedron of image distance D (``editconf -bt
+    dodecahedron``, box ``[D, D, D, 60, 60, 90]``) the shortest height is
+    ``D / sqrt(2)``, so the default bound is ``0.25 x D / sqrt(2)`` (19.6 A for
+    D = 111.08 A), not ``0.25 x D``; in a truncated octahedron it is
+    ``0.25 x D x sqrt(2/3)``.
 
     The bound is configurable (``adaptive_feature_pbc_link_fraction``, 0 < f <= 0.5,
     default 0.25). A larger value accepts sparser selections (links up to f x height)
@@ -297,8 +305,15 @@ class FeatureExtractor:
         pbc: str = "whole",
         link_fraction: float = WHOLE_LINK_FRACTION,
         length_cache: dict[str, tuple[int, int, float]] | None = None,
+        frame_observer=None,
     ):
         """``pbc``: ``whole`` (default) or ``legacy``; see :data:`FEATURE_PBC_MODES`.
+
+        ``frame_observer``: optional callable given every raw timestep (full system,
+        as read, before any whole-making or fit) of the frame loops of the
+        distance, fitted-coordinate, Rg and AIB9 extractors, so a monitor
+        (:class:`~trails_md.spaces.structure_monitor.StructureMonitor`) sees the
+        frames without reading them again. It must not modify the timestep.
 
         ``length_cache``: path -> (frames, size, mtime), shared and updated in place.
         The core passes one dict for the whole run (and checkpoints it), so a
@@ -319,10 +334,31 @@ class FeatureExtractor:
         self.selection = selection if selection else "protein and not (type H)"
         self.pbc = pbc
         self.link_fraction = validate_link_fraction(link_fraction)
+        self.frame_observer = frame_observer
         # path -> (frames, size, mtime); see _trajectory_length.
         self._traj_lengths: dict[str, tuple[int, int, float]] = (
             length_cache if length_cache is not None else {}
         )
+
+    def load_start_structure(self, fallback_structure=None):
+        """(Universe, source) of the start structure, or (None, reasons).
+
+        The topology's own coordinates, or, if it carries none, the topology with
+        ``fallback_structure`` as its coordinates.
+        """
+        reasons = []
+        candidates = [None] + ([fallback_structure] if fallback_structure else [])
+        for structure in candidates:
+            try:
+                u = mda.Universe(self.topology) if structure is None else mda.Universe(
+                    self.topology, str(structure)
+                )
+                u.atoms.positions  # noqa: B018 - raises if the file holds no coordinates
+                return u, (self.topology if structure is None else str(structure))
+            except Exception as exc:  # noqa: BLE001
+                where = self.topology if structure is None else f"{self.topology} + {structure}"
+                reasons.append(f"{where}: {type(exc).__name__}: {exc}")
+        return None, reasons
 
     def check_start_structure(self, selections, fallback_structure=None) -> None:
         """Run the whole-making check on the start structure, before any MD.
@@ -331,22 +367,21 @@ class FeatureExtractor:
         the topology carries none, on ``fallback_structure``) with the configured
         link bound; raises :class:`WholeMoleculeError` (naming the largest link, the
         bound, the two atoms and the config key) for a selection that cannot be
-        chained. A structure that cannot be read, or holds no coordinates, is
-        skipped: that is not this check's concern. No-op for ``pbc="legacy"``.
+        chained. A structure that cannot be read, or holds no coordinates, is not
+        checked and a WARNING names what was tried (the first trajectory frames are
+        still checked as they are read). No-op for ``pbc="legacy"``.
         """
         if self.pbc != "whole":
             return
-        u = None
-        for structure in (None, fallback_structure):
-            try:
-                u = mda.Universe(self.topology) if structure is None else mda.Universe(
-                    self.topology, str(structure)
-                )
-                u.atoms.positions  # noqa: B018 - raises if the file holds no coordinates
-                break
-            except Exception:  # noqa: BLE001
-                u = None
+        u, reasons = self.load_start_structure(fallback_structure)
         if u is None:
+            logging.warning(
+                "Whole-molecule start-up check NOT run: no readable start structure "
+                "with coordinates (%s). Selections %s are first checked on the frames "
+                "of iteration 0.",
+                "; ".join(reasons) or "nothing to read",
+                list(selections),
+            )
             return
         for selection in selections:
             ag = u.select_atoms(selection)
@@ -380,14 +415,19 @@ class FeatureExtractor:
 
         try:
             dist_list = np.zeros((u.trajectory.n_frames, num_pairs), dtype=np.float32)
+            observe = self.frame_observer
             if self.pbc == "legacy":
                 for j, _ts in enumerate(u.trajectory):
+                    if observe is not None:
+                        observe(_ts)
                     r = distance_array(ag, ag, box=u.dimensions, backend="OpenMP")
                     r = r[np.triu_indices(r.shape[0], k=1)]
                     dist_list[j] = r
             else:
                 triu = np.triu_indices(ag.n_atoms, k=1)
                 for j, ts in enumerate(u.trajectory):
+                    if observe is not None:
+                        observe(ts)
                     pos = _whole_or_raise(ag, ts, u, j, self.link_fraction)
                     # serial: faster than OpenMP for ~100 atoms; same per-pair arithmetic
                     r = distance_array(pos, pos, box=None, backend="serial")
@@ -425,6 +465,8 @@ class FeatureExtractor:
         try:
             coord_list = np.zeros((u.trajectory.n_frames, num_features), dtype=np.float32)
             for j, ts in enumerate(u.trajectory):
+                if self.frame_observer is not None:
+                    self.frame_observer(ts)
                 if whole:
                     # A molecule split across the box would be fitted as a broken body.
                     ag.positions = _whole_or_raise(ag, ts, u, j, self.link_fraction)
@@ -478,6 +520,8 @@ class FeatureExtractor:
         try:
             values = np.zeros((u.trajectory.n_frames, 18), dtype=np.float32)
             for frame_index, ts in enumerate(u.trajectory):
+                if self.frame_observer is not None:
+                    self.frame_observer(ts)
                 row = []
                 for phi_group, psi_group in zip(phi_atoms, psi_atoms, strict=False):
                     phi = calc_dihedrals(
@@ -531,6 +575,8 @@ class FeatureExtractor:
             # Calculate Rg
             rg_values = np.zeros(u.trajectory.n_frames, dtype=np.float32)
             for j, _ts in enumerate(u.trajectory):
+                if self.frame_observer is not None:
+                    self.frame_observer(_ts)
                 rg_values[j] = protein.radius_of_gyration()
 
             # Calculate RMSD

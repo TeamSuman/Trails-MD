@@ -89,6 +89,13 @@ adaptive_feature_type: distances        # distances | fitted_coords | phi_psi (A
                                         # closer than f x shortest box height. Larger f admits
                                         # sparser/multi-chain selections but leaves more
                                         # aliasing undetected
+# structure_monitor: true               # per-iteration min distance to own periodic image,
+                                        # Rg, C-alpha gaps (log only; output.log columns
+                                        # min_image_A_min, frac_image_contact)
+# structure_monitor_selection: null     # null: protein heavy atoms
+# image_contact_cutoff_nm: null         # null: max(rcoulomb, rvdw) of the GROMACS mdp
+# exclude_image_contact_from_spawning: false  # true: never spawn from frames in image
+                                        # contact (density spawner; behaviour change)
 retrain_freq: 5                         # retrain cadence for retrain_policy: fixed
 retrain_policy: fixed                   # fixed | vamp_adaptive (retrain on VAMP-2 drop)
 # vamp_retrain_tol: 0.1                 # relative VAMP-2 drop that triggers a retrain

@@ -99,6 +99,27 @@ class TrailsMDCore:
         }
         self.engine = EngineFactory.get(self.config.engine.md_engine, **_engine_kwargs)
 
+        # Structure monitor (config.structure_monitor): built at start-up from the
+        # trajectory topology (_start_structure_monitor); None when disabled.
+        self._monitor = None
+        self._monitor_started = False
+        self._monitor_start_gap_A: float | None = None
+        self._image_cutoff_A = (
+            self._resolve_image_contact_cutoff_A()
+            if self.config.structure_monitor
+            else None
+        )
+        if (
+            self.config.exclude_image_contact_from_spawning
+            and self._image_cutoff_A is None
+        ):
+            raise ValueError(
+                "exclude_image_contact_from_spawning needs the non-bonded cut-off, but "
+                "image_contact_cutoff_nm is not set and neither rcoulomb nor rvdw was "
+                f"found in the mdp {self.config.system.system_file!r}. Set "
+                "image_contact_cutoff_nm (nm)."
+            )
+
         is_adaptive = is_adaptive_space(self.config.space_mode)
         # Initialize Spawner
         self.spawner = SpawnerFactory.get(
@@ -669,6 +690,8 @@ class TrailsMDCore:
 
         # Before any MD: fail at once if the feature selection cannot be made whole.
         self._check_feature_selection_whole()
+        # Box adequacy and the monitor's own selection (warnings only, never raises).
+        self._start_structure_monitor()
 
         # 1. Run production MD
         import time
@@ -803,6 +826,12 @@ class TrailsMDCore:
             length_cache=self._traj_lengths,
         )
         self._check_segment_frame_counts(feature_extractor, trajectories, ok_indices)
+        if self._monitor is not None:
+            # The monitor sees the frames the feature extraction reads anyway.
+            self._monitor.begin(
+                sum(feature_extractor._trajectory_length(p) for p in trajectories)
+            )
+            feature_extractor.frame_observer = self._monitor.observe
 
         if is_adaptive_space(self.config.space_mode):
             # Real frame count of each surviving walker's file. Not step//stride:
@@ -941,6 +970,9 @@ class TrailsMDCore:
         np.savez_compressed(
             self.outdir / f"iter_{self.iteration}" / "cvs.npz", cvs=points
         )
+        monitor_summary = self._finish_structure_monitor(
+            feature_extractor, trajectories, ok_indices
+        )
 
         expected_frames = self.config.spawning.step // self.config.spawning.stride
         current_frame_records = build_frame_records(
@@ -981,11 +1013,22 @@ class TrailsMDCore:
             self.spawner.state_probabilities = self._pooled_state_probabilities(
                 features, projection_dim(points)
             )
-        spawn_indices = self.spawner.sample(
-            points,
-            self.config.spawning.walker,
-            history=self.history if uses_history else {},
+        excluding = self.config.exclude_image_contact_from_spawning and hasattr(
+            self.spawner, "exclude_mask"
         )
+        if excluding:
+            self.spawner.exclude_mask = self._spawn_exclusion_mask(
+                monitor_summary, len(np.asarray(points)), projection_dim(points)
+            )
+        try:
+            spawn_indices = self.spawner.sample(
+                points,
+                self.config.spawning.walker,
+                history=self.history if uses_history else {},
+            )
+        finally:
+            if excluding:
+                self.spawner.exclude_mask = None
         # The spawner pooled historical frames matching the current projection
         # dimension; build the trajectory and frame-record lists over the *same*
         # iterations so each spawn index maps to the frame it was scored on.
@@ -1068,6 +1111,13 @@ class TrailsMDCore:
         if is_adaptive_space(self.config.space_mode):
             self.history[self.iteration]["features"] = features
             self.history[self.iteration]["space_version"] = self.adaptive_space_version
+        if monitor_summary is not None:
+            # Per-frame image distances (exact below cap_A) of this iteration, so a
+            # later spawn step (also after a resume) can exclude contact frames.
+            self.history[self.iteration]["structure_monitor"] = {
+                "min_image_A": monitor_summary["min_image_A"],
+                "cap_A": float(monitor_summary["cap_A"]),
+            }
 
         self.iteration += 1
         self.walker_parents = next_walker_parents
@@ -1160,6 +1210,7 @@ class TrailsMDCore:
             spawn_indices=spawn_indices,
             trajectories=trajectories,
             checkpointed=do_checkpoint,
+            monitor_summary=monitor_summary,
         )
 
         # Save the checkpoint LAST, after occupancy/resolution/convergence and
@@ -1745,19 +1796,332 @@ class TrailsMDCore:
         """
         if getattr(self, "_whole_checked", False):
             return
+        selections = (
+            self._pbc_selections_in_use()
+            if self.config.adaptive_feature_pbc == "whole"
+            else []
+        )
+        if selections:
+            topology = (
+                self.config.system.trajectory_topology_file or self.config.system.top_file
+            )
+            FeatureExtractor(
+                topology=topology,
+                selection=self.config.system.feature_selection,
+                pbc="whole",
+                link_fraction=self.config.adaptive_feature_pbc_link_fraction,
+            ).check_start_structure(
+                selections, fallback_structure=self.config.system.conf_file
+            )
+        # Only once the check has passed: a failed check must fail again on retry.
         self._whole_checked = True
-        if self.config.adaptive_feature_pbc != "whole":
+
+    def _resolve_image_contact_cutoff_A(self) -> float | None:
+        """Non-bonded cut-off (A) that defines an image contact, or None if unknown.
+
+        ``image_contact_cutoff_nm`` if set; for GROMACS, max(rcoulomb, rvdw) of the
+        mdp template (``system.system_file``) or of the engine's built-in mdp.
+        """
+        from trails_md.spaces.structure_monitor import mdp_cutoff_nm
+
+        if self.config.image_contact_cutoff_nm is not None:
+            return 10.0 * float(self.config.image_contact_cutoff_nm)
+        if self.config.engine.md_engine != "gromacs":
+            return None
+        mdp = self.config.system.system_file
+        try:
+            if mdp:
+                nm = mdp_cutoff_nm(mdp)
+            else:
+                import tempfile
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    built_in = Path(tmp) / "default.mdp"
+                    self.engine._write_mdp(str(built_in), 1, 1)
+                    nm = mdp_cutoff_nm(built_in)
+        except OSError as exc:
+            logging.warning("Could not read the cut-off from mdp %s: %s", mdp, exc)
+            return None
+        return None if nm is None else 10.0 * nm
+
+    def _start_structure_monitor(self) -> None:
+        """Build the structure monitor and run the start-up box-adequacy check.
+
+        Once per process. Warnings only: a monitor that cannot be built (no readable
+        topology, empty selection, selection that cannot be made whole on the start
+        structure) is disabled with a WARNING saying why; the run goes on.
+        """
+        if self._monitor_started:
             return
-        selections = self._pbc_selections_in_use()
-        if not selections:
+        self._monitor_started = True
+        if not self.config.structure_monitor:
             return
+        import MDAnalysis as mda
+
+        from trails_md.spaces.features import WholeMoleculeError
+        from trails_md.spaces.structure_monitor import (
+            StructureMonitor,
+            box_adequacy,
+            log_box_adequacy,
+        )
+
         topology = self.config.system.trajectory_topology_file or self.config.system.top_file
-        FeatureExtractor(
-            topology=topology,
-            selection=self.config.system.feature_selection,
-            pbc="whole",
-            link_fraction=self.config.adaptive_feature_pbc_link_fraction,
-        ).check_start_structure(selections, fallback_structure=self.config.system.conf_file)
+        extractor = FeatureExtractor(topology=topology, pbc="whole")
+        start, source = extractor.load_start_structure(self.config.system.conf_file)
+        universe = start
+        if universe is None:
+            try:
+                universe = mda.Universe(topology)
+            except Exception as exc:  # noqa: BLE001
+                logging.warning(
+                    "Structure monitor disabled: cannot read the trajectory topology "
+                    "%s (%s).",
+                    topology,
+                    exc,
+                )
+                return
+        try:
+            monitor = StructureMonitor.from_universe(
+                universe,
+                selection=self.config.structure_monitor_selection,
+                fallback_selection=self.config.system.feature_selection,
+                link_fraction=self.config.adaptive_feature_pbc_link_fraction,
+                cutoff_A=self._image_cutoff_A,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("Structure monitor disabled: %s.", exc)
+            return
+        if start is None:
+            logging.warning(
+                "Structure monitor: no start structure with coordinates (%s); the "
+                "box-adequacy check is NOT run.",
+                "; ".join(source) or "nothing to read",
+            )
+        else:
+            positions = start.atoms.positions[monitor.indices]
+            try:
+                whole = monitor.whole(positions, start.dimensions)
+            except WholeMoleculeError as exc:
+                logging.warning(
+                    "Structure monitor disabled: its selection %s cannot be made whole "
+                    "on the start structure (%s). Set structure_monitor_selection to "
+                    "one molecule in index order.",
+                    monitor.selection,
+                    exc,
+                )
+                return
+            log_box_adequacy(
+                box_adequacy(whole, start.dimensions, self._image_cutoff_A),
+                str(source),
+                monitor.selection,
+            )
+            gaps = monitor.frame_stats(positions, start.dimensions, cap=0.0)["max_ca_gap_A"]
+            self._monitor_start_gap_A = None if np.isnan(gaps) else float(gaps)
+        logging.info(
+            "Structure monitor on %d atoms (%s), %d C-alpha; image-contact cut-off %s.",
+            len(monitor.indices),
+            monitor.selection,
+            len(monitor.ca),
+            "unknown (contacts not judged)"
+            if self._image_cutoff_A is None
+            else f"{self._image_cutoff_A:.2f} A",
+        )
+        self._monitor = monitor
+
+    def _finish_structure_monitor(
+        self, feature_extractor: Any, trajectories: list[str], walker_indices: list[int]
+    ) -> dict[str, Any] | None:
+        """The monitor's summary of this iteration's frames (None if disabled or failed).
+
+        Uses the frames the feature extraction already read; a separate read of the
+        trajectories only when that did not see every frame (e.g. physical CVs from
+        a project file). Writes ``iter_<n>/structure_monitor.npz`` and logs a
+        WARNING for frames in image contact, frames that could not be made whole and
+        C-alpha gaps larger than at the start.
+        """
+        monitor = self._monitor
+        feature_extractor.frame_observer = None
+        if monitor is None:
+            return None
+        try:
+            lengths = [feature_extractor._trajectory_length(p) for p in trajectories]
+            separate = not monitor.complete
+            read_start = time.perf_counter()
+            if separate:
+                from trails_md.spaces.features import _load_universe
+
+                monitor.begin(sum(lengths))
+                topology = (
+                    self.config.system.trajectory_topology_file
+                    or self.config.system.top_file
+                )
+                u = _load_universe(topology, trajectories)
+                try:
+                    for ts in u.trajectory:
+                        monitor.observe(ts)
+                finally:
+                    u.trajectory.close()
+                read_seconds = time.perf_counter() - read_start
+                if not getattr(self, "_monitor_separate_warned", False):
+                    self._monitor_separate_warned = True
+                    logging.warning(
+                        "Structure monitor: this run's CVs are not computed from frames "
+                        "the feature extractor reads (e.g. a project_file in fixed "
+                        "space), so the monitor reads the iteration's trajectories "
+                        "itself: %.1f s for %d frames this iteration. Set "
+                        "structure_monitor: false to skip it.",
+                        read_seconds,
+                        sum(lengths),
+                    )
+            summary = monitor.summary()
+            if summary["n_frames"] != sum(lengths):
+                raise RuntimeError(
+                    f"monitor saw {summary['n_frames']} frames, trajectories hold "
+                    f"{sum(lengths)}"
+                )
+        except Exception as exc:  # noqa: BLE001 - log-only diagnostic
+            logging.warning(
+                "Iteration %d: structure monitor failed (%s); its columns are NA.",
+                self.iteration,
+                exc,
+            )
+            return None
+        walker = np.repeat(np.asarray(walker_indices, dtype=int), lengths)
+        frame = np.concatenate([np.arange(n) for n in lengths]) if lengths else np.zeros(0, int)
+        summary["walker"], summary["frame"] = walker, frame
+        np.savez_compressed(
+            self.outdir / f"iter_{self.iteration}" / "structure_monitor.npz",
+            min_image_A=summary["min_image_A"],
+            rg_A=summary["rg_A"],
+            max_ca_gap_A=summary["max_ca_gap_A"],
+            contact=summary["contact"],
+            walker=walker,
+            frame=frame,
+            cap_A=summary["cap_A"],
+            cutoff_A=np.nan if summary["cutoff_A"] is None else summary["cutoff_A"],
+        )
+        mi = summary["min_image_A"].astype(np.float64)
+        where = ""
+        if np.isfinite(mi).any():
+            k = int(np.nanargmin(mi))
+            where = f" (walker {walker[k]}, frame {frame[k]})"
+        logging.info(
+            "Iteration %d structure monitor: min image distance %s A%s, Rg %s A, "
+            "max C-alpha gap %s A, %.3f s%s.",
+            self.iteration,
+            _log_float(summary["min_image_A_min"], 2),
+            where,
+            _range_text(summary["rg_A"]),
+            _log_float(float(np.nanmax(summary["max_ca_gap_A"])) if np.isfinite(summary["max_ca_gap_A"]).any() else None, 2),
+            monitor.seconds,
+            f" (+ {time.perf_counter() - read_start:.1f} s reading the frames)"
+            if separate
+            else " (frames shared with the feature extraction)",
+        )
+        if summary["frac_image_contact"]:
+            hit = summary["contact"]
+            logging.warning(
+                "Iteration %d: %d of %d frames (walkers %s) are closer than the cut-off "
+                "%.2f A to their own periodic image (minimum %.2f A): the protein "
+                "interacts with its image there. Consider a larger box%s.",
+                self.iteration,
+                int(hit.sum()),
+                len(hit),
+                sorted({int(w) for w in walker[hit]}),
+                summary["cutoff_A"],
+                summary["min_image_A_min"],
+                ""
+                if self.config.exclude_image_contact_from_spawning
+                else " or exclude_image_contact_from_spawning: true",
+            )
+        if summary["n_not_whole"]:
+            logging.warning(
+                "Iteration %d: %d frame(s) of the monitored selection %s could not be "
+                "made whole; their monitor values are NaN.",
+                self.iteration,
+                summary["n_not_whole"],
+                monitor.selection,
+            )
+        gaps = summary["max_ca_gap_A"]
+        if np.isfinite(gaps).any():
+            worst = float(np.nanmax(gaps))
+            # Warn on a new record only (not every iteration of a run that has one).
+            limit = max(
+                4.5,
+                (self._monitor_start_gap_A or 0.0) + 0.5,
+                getattr(self, "_monitor_gap_warned_A", 0.0) + 0.5,
+            )
+            if worst > limit:
+                self._monitor_gap_warned_A = worst
+                logging.warning(
+                    "Iteration %d: consecutive C-alpha atoms up to %.2f A apart "
+                    "(start structure: %s A; bonded residues: ~3.8 A): a broken chain "
+                    "or a chain boundary (warned again only for a larger gap).",
+                    self.iteration,
+                    worst,
+                    _log_float(self._monitor_start_gap_A, 2),
+                )
+        return summary
+
+    def _spawn_exclusion_mask(
+        self, current: dict[str, Any] | None, n_current: int, target_dim: int
+    ) -> np.ndarray:
+        """Image-contact flags over the spawner's pool (history, then current frames).
+
+        The pool is the one the spawner builds (pooled_history_iterations with the
+        same window and dimension). Frames without monitor data (older runs, a
+        failed monitor) are not excluded; a WARNING says how many.
+        """
+        cutoff = self._image_cutoff_A
+        parts: list[np.ndarray] = []
+        unknown = 0
+
+        def flags(entry_monitor, n):
+            nonlocal unknown
+            if not entry_monitor:
+                unknown += n
+                return np.zeros(n, dtype=bool)
+            values = np.asarray(entry_monitor.get("min_image_A", []), dtype=np.float64)
+            if values.shape != (n,):
+                unknown += n
+                return np.zeros(n, dtype=bool)
+            cap = float(entry_monitor.get("cap_A", np.inf))
+            if cutoff > cap:
+                # Values at the cap are only known to be >= cap.
+                unknown += int(np.count_nonzero(values >= cap))
+            return np.isfinite(values) & (values < cutoff)
+
+        for iteration in pooled_history_iterations(
+            self.history, target_dim, self._history_window()
+        ):
+            entry = self.history[iteration]
+            n = len(np.asarray(entry["projection"]))
+            parts.append(flags(entry.get("structure_monitor"), n))
+        parts.append(
+            flags(
+                None
+                if current is None
+                else {"min_image_A": current["min_image_A"], "cap_A": current["cap_A"]},
+                n_current,
+            )
+        )
+        if unknown:
+            logging.warning(
+                "Iteration %d: %d candidate frame(s) have no image-distance record "
+                "below the cut-off and are not excluded from spawning.",
+                self.iteration,
+                unknown,
+            )
+        mask = np.concatenate(parts) if parts else np.zeros(0, dtype=bool)
+        logging.info(
+            "Iteration %d: %d of %d candidate frames excluded from spawning (image "
+            "contact < %.2f A).",
+            self.iteration,
+            int(mask.sum()),
+            len(mask),
+            cutoff,
+        )
+        return mask
 
     def _check_feature_pbc_on_resume(self, state: dict[str, Any]) -> None:
         """Refuse to resume under a different ``adaptive_feature_pbc``.
@@ -2602,7 +2966,8 @@ class TrailsMDCore:
                 "iteration\trunner_s\tanalysis_s\ttotal_s\t"
                 "successful_walkers\tfailed_walkers\tframes_this_iteration\t"
                 "cumulative_frames\toccupied_bins\ttotal_bins\texploration_fraction\t"
-                "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir\tn_failed"
+                "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir\tn_failed\t"
+                "min_image_A_min\tfrac_image_contact"
             ),
         ]
         self.output_log.write_text("\n".join(header) + "\n", encoding="utf-8")
@@ -2696,6 +3061,7 @@ class TrailsMDCore:
         spawn_indices: list[int],
         trajectories: list[str],
         checkpointed: bool = False,
+        monitor_summary: dict[str, Any] | None = None,
     ) -> None:
         points_array = np.asarray(points)
         frames_this_iteration = len(points_array)
@@ -2728,8 +3094,16 @@ class TrailsMDCore:
             # Written before the checkpoint is saved, so name it by intent.
             str(checkpoint_dir) if checkpointed else "NA",
         ]
-        if self._log_has_n_failed():
+        columns = self._log_columns()
+        if "n_failed" in columns:
             row.append(n_failed)
+        # 1.2.0 columns, only into a log whose header has them (a resumed 1.1 log
+        # keeps its 1.1 layout).
+        monitor_summary = monitor_summary or {}
+        if "min_image_A_min" in columns:
+            row.append(_log_float(monitor_summary.get("min_image_A_min"), 3))
+        if "frac_image_contact" in columns:
+            row.append(_log_float(monitor_summary.get("frac_image_contact"), 6))
         with self.output_log.open("a", encoding="utf-8") as handle:
             handle.write("\t".join(str(value) for value in row) + "\n")
             # Durable before the checkpoint that follows it (node crash, not
@@ -2740,3 +3114,21 @@ class TrailsMDCore:
 
 def _log_value(value: Any) -> Any:
     return "NA" if value is None else value
+
+
+def _log_float(value: Any, digits: int) -> str:
+    """``value`` with ``digits`` decimals, ``NA`` for None/NaN, ``inf`` kept."""
+    if value is None:
+        return "NA"
+    value = float(value)
+    if np.isnan(value):
+        return "NA"
+    return f"{value:.{digits}f}"
+
+
+def _range_text(values: Any) -> str:
+    values = np.asarray(values, dtype=np.float64)
+    values = values[np.isfinite(values)]
+    if len(values) == 0:
+        return "NA"
+    return f"{values.min():.2f}-{values.max():.2f}"
