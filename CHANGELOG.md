@@ -4,7 +4,7 @@ All notable changes to Trails-MD are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
-## [1.2.0] — unreleased
+## [1.2.0] — 2026-11-30
 
 ### Fixed
 
@@ -118,7 +118,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   (blocked by a `gmx` in D state) runs in one reusable reader thread and is given up
   after 0.5 s; `stop()` waits at most 1 s, and no new sampler starts while the
   previous one is still alive, so at most one thread is ever left blocked.
-- **`tools/compact_run.py` (item 3.8).**
+- **`tools/compact_run.py`.**
   - Small systems: the per-frame checksum no longer reads the XTC precision of
     selections of at most 9 atoms (XTC stores them uncompressed with no precision;
     the value read back was undefined, so verification failed and coordinates were
@@ -147,12 +147,14 @@ All notable changes to Trails-MD are documented here. The format is based on
   Python and NumPy only (`set_seed(torch=False)`; the values are unchanged, so the
   golden record holds). Torch is seeded in a walker only if the engine sets
   `needs_torch = True`; none of the shipped engines (GROMACS, Amber, OpenMM) does. The
-  core process still seeds torch as before. Measured on compute nodes with 16 spawn
+  core process still seeds torch as before. An engine whose walkers need torch (a
+  custom engine driving a torch model inside the walker) sets the class attribute
+  `needs_torch = True`; see `docs/api.md`. Measured on compute nodes with 16 spawn
   workers running the walker prelude: 1.1 code 52.7 s import+seed on a fresh node
-  (job 259184, rbcn019) and 4.8 s when repeated back to back; this code 0.10-0.13 s
-  fresh (jobs 259186 rbcn001, 259189 rbcn009) and 0.011 s repeated, no torch in any
-  worker. The fresh-node numbers are not strictly like for like: the after nodes had
-  not been re-chilled, so the cold-cache share of the saving is not isolated.
+  and 4.8 s when repeated back to back; this code 0.10-0.13 s fresh (two other
+  nodes) and 0.011 s repeated, no torch in any worker. The fresh-node numbers are not
+  strictly like for like: before and after ran on different nodes, which had not
+  been re-chilled, so the cold-cache share of the saving is not isolated.
 
 - **Trajectory lengths are kept for the whole run.** Mapping a spawn index to its
   frame needs the length of every pooled trajectory. 1.1 rebuilt the length cache
@@ -162,7 +164,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   `FeatureExtractor` and saves it in the checkpoint (`sampler_state["traj_lengths"]`;
   a 1.1 checkpoint without it starts empty and fills on first use). An entry is used
   only while the file's size and mtime are unchanged, so a file rewritten after it
-  was cached is read again. Measured on a compute node (rbcn038, job 259123) by
+  was cached is read again. Measured on a compute node by
   replaying the spawn step of iteration 624 over a copy of the compacted tica_seg100
   history (10,000 protein-only files, 210,000 frames): 1.1 code 52.8–53.6 s per
   spawn step (5.3 ms per file; 69.8 s on the first pass, which also wrote the offset
@@ -181,7 +183,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   written by 1.1 runs
   are ignored, not deleted. In the replay above, the 1.2.0 passes wrote or touched
   none of the 19,998 sidecar files (count and newest mtime unchanged).
-- **Smaller, cheaper checkpoints (item 1.5).** Measured on the AdK pilot
+- **Smaller, cheaper checkpoints.** Measured on the AdK pilot
   (`tica_seg100`, iteration 624: 5,671 distance features): a checkpoint was the
   693 MB TICA model plus a 31 MB history delta. The model is not reachable twice
   within one checkpoint (no duplicated array); it was rewritten unchanged at every
@@ -197,9 +199,14 @@ All notable changes to Trails-MD are documented here. The format is based on
   Lustre, a checkpoint without a refit writes 31 MB instead of 724 MB (0.72 s to
   0.58 s); one after a refit takes 0.98 s instead of 0.73 s (the serialisation is
   no longer streamed). Checkpoint format 3; 1.1.x (format 2) directories resume,
-  and are pruned the same way. Sampling is unchanged (golden record).
+  and are pruned the same way. Sampling is unchanged (golden record). Notes: the
+  head process keeps the previous model's pickle in memory for the byte comparison
+  (about 0.7 GB for the AdK TICA model); a backup or copy of `checkpoints/` must
+  preserve hard links (`cp -a`, `rsync -H`), or the model is stored once per
+  checkpoint again; and once a 1.2 run has pruned (format 3, `history_archive/`),
+  TRAILS-MD 1.1 can no longer resume that directory.
 
-- **Deep refits fetch each batch at once (item 1.8).** TVAE, VAMPNet and the MaxEnt
+- **Deep refits fetch each batch at once.** TVAE, VAMPNet and the MaxEnt
   state network were fed by a DataLoader that converted one numpy row per sample and
   stacked them (`torch.stack`, `as_tensor` and deeptime's per-item indexing were
   about half of a TVAE fit and two thirds of a MaxEnt fit at the 50k cap). The same
@@ -207,9 +214,10 @@ All notable changes to Trails-MD are documented here. The format is based on
   `index_select`: the fitted networks are bit-identical (test and golden record).
   AdK, 48,480 x 5,671 features, arm settings, same node: TVAE fit 96.9 s to 39.9 s,
   MaxEnt fit 141.2 s to 29.2 s (state network 69.9 s to 14.2 s), identical final
-  losses and projections; profile in `docs/performance.md`. Costs one extra copy of the time-lagged pairs
-  (2.2 GB at that size) during the fit.
-- **History re-projection (item 1.6).** Stacking or splitting history entries cannot
+  losses and projections; profile in `docs/performance.md`. Costs an extra copy of
+  the time-lagged pairs during the fit (about 2.2 GB at that size); MaxEnt holds two
+  such copies, one per network (about 4.3 GB at that size).
+- **History re-projection.** Stacking or splitting history entries cannot
   be made exact: with MKL and torch the bits of a frame's projection depend on how
   many frames share the call (measured for pca, tica, tvae, vampnet, deep-tica and
   spib), so the default path stays one float64 call per entry (memory bounded by one
@@ -220,7 +228,7 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
-- **Per-phase timing in `output.log` (item 3.1).** Seven columns after
+- **Per-phase timing in `output.log`.** Seven columns after
   `frac_image_contact`: `launch_s`, `md_s`, `extract_s`, `project_s`, `fit_s`,
   `spawn_s`, `checkpoint_s`. In each row the first six sum to `total_s`
   (`launch_s + md_s = runner_s`, the other four `= analysis_s`). `checkpoint_s`
@@ -229,8 +237,11 @@ All notable changes to Trails-MD are documented here. The format is based on
   around it), outside `total_s` as before; it lags one row because a row is
   written before its checkpoint, and is `NA` on the first row a process writes.
   `launch_s` ends when the first walker enters its engine's production call
-  (each walker writes `iter_<k>/.md_start_<i>`, read and removed by the core).
-  Boundaries: `docs/performance.md`, "Per-phase timing in output.log". A log
+  (each walker writes `iter_<k>/.md_start_<i>`, read and removed by the core), so
+  GROMACS' `grompp` counts in `md_s`. `checkpoint_s` also holds the previous
+  iteration's post-analysis bookkeeping (occupancy, convergence, its `output.log`
+  row, the banner). Boundaries: `docs/performance.md`, "Per-phase timing in
+  output.log". A log
   started by 1.1 keeps its columns on resume.
 - **Node preflight before any MD in a multi-node run.** When
   `gromacs_mdrun_launcher` starts with `srun`, the backend is `local` and the SLURM
@@ -283,19 +294,20 @@ All notable changes to Trails-MD are documented here. The format is based on
   gets the full CPU set back. Measured on the rebuilt AdK open system (96,273 atoms,
   2 nodes x 2 walkers x 24 threads, 100 ps segments, tica, 60 iterations): **the
   head-node slowdown of the overhead diagnosis (+41 %, from about iteration 200 of a
-  16-walker run) did not appear.** Without pinning (job 259194) head-node walkers
-  averaged 148.6 s of mdrun wall time against 151.2 s on the other node (slowest
-  head / slowest other 0.979 on average, 0.987 at most); the head process used
-  0.00 cores during MD in all 60 iterations and no other process reached 0.02 core
-  in any probe window. With `"0-1"` (job 259195) the head-node walker on cores 2-23
-  ran 22 threads; head-node walkers averaged 151.6 s against 149.7 s (ratio 1.022,
-  up to 1.068), i.e. pinning costs ~1-2 % here and fixes nothing that this scale
-  shows. The process behind the diagnosis' slowdown remains unidentified; the
+  16-walker run) did not appear.** Without pinning, head-node walkers averaged
+  148.6 s of mdrun wall time against 151.2 s on the other node (slowest head /
+  slowest other 0.979 on average, 0.987 at most); the head process used 0.00 cores
+  during MD in all 60 iterations and no other process reached 0.02 core in any probe
+  window. With `"0-1"` the head-node walker on cores 2-23 ran 22 threads; head-node
+  walkers averaged 151.6 s against 149.7 s (ratio 1.022, up to 1.068). No slowdown
+  was reproduced at 2 nodes x 2 walkers x 60 iterations, so pinning fixes nothing
+  that this scale shows; its cost is not isolated (the two halves of a node differ
+  by about 5 % in either direction). The process behind the diagnosis' slowdown remains unidentified; the
   per-iteration line is there to name it if it returns at production length.
 - **Start-up box-adequacy warning.** Before any MD, a WARNING when the box's minimum
   image distance is smaller than the start structure's heavy-atom span plus the
   cut-off; the numbers are logged at INFO either way.
-- **Triclinic audit tests** (`tests/test_triclinic.py`, from the AdK Task 7e audit):
+- **Triclinic audit tests** (`tests/test_triclinic.py`, from an audit of AdK in triclinic boxes):
   whole-making, pairwise distances, spawn-frame box round trip and compaction in
   dodecahedron and octahedron cells. The whole-making docstring now states that in a
   rhombic dodecahedron of image distance D the link bound is 0.25 x D/sqrt(2).
@@ -305,7 +317,9 @@ All notable changes to Trails-MD are documented here. The format is based on
   log keeps its 1.1 layout; meanings per method in `docs/configuration.md`).
   `score_heldout` for pca/tica comes from a separate diagnostic fit on the oldest
   ~80 % of the segments, scored on the newest ones; for deep-tica it is the
-  trainer's own validation split; NA for the other methods. One WARNING line per
+  trainer's own validation split (mlcolvar's random split of the lagged pairs, not
+  a forward-in-time hold-out, so not comparable with tica's); NA for the other
+  methods. One WARNING line per
   refit and problem: an underdetermined fit (tica: lagged pairs <= features; pca: frames <= features), a train/held-out score
   ratio above 5, SPIB collapsed to <= 1 state, a deep-tica top training eigenvalue
   above 1.5 (train and validation eigenvalues are logged at INFO on every deep-tica
@@ -315,11 +329,12 @@ All notable changes to Trails-MD are documented here. The format is based on
   and restored); the golden record holds.
 - **Head-node line also INFO when a head-node walker is starved**, i.e. uses less
   than 0.9 of the cores it was given (min of its threads and its CPU set) in the
-  probe window; healthy walkers in the Task 5 runs used 0.995.
+  probe window; healthy walkers in the head-pinning measurements above used 0.995.
 
 - **`refit_heldout_every`** (default `1`: every refit, as before). The held-out
   diagnostic fit of pca / tica (`score_heldout`) costs about one more fit per refit
-  (+2.8 s against a 3.0 s fit at 50k x 1,598; ~47 min over 1,000 refits). `k` runs
+  (+2.8 s against a 3.0 s fit, measured at 50k frames x 1,598 features: ~47 min
+  over 1,000 refits; not measured at the 5,671 features of the AdK campaign). `k` runs
   it on the 1st refit and every k-th after it, `0` never; `NA` where it did not run.
   Diagnostic only: sampling is unchanged and the key is not compared on resume.
 - **`adaptive_model.spib_kmeans_threads`** (default `1`). See Behaviour.
@@ -359,9 +374,11 @@ All notable changes to Trails-MD are documented here. The format is based on
   lagged pairs per feature (pairs at `lagtime`, not frames); until then the map is a PCA of the same features,
   refitted every iteration, so the early iterations spawn on PCA coordinates.
 - **`adaptive_model.tica_var_cutoff`** (default `None`: unchanged sampling). When
-  set, TICA whitens on the leading C0 eigen-directions holding that fraction of the
-  feature variance (deeptime's `epsilon` set accordingly), which changes the TICA map
-  of underdetermined and noisy fits.
+  set, TICA whitens on the leading eigen-directions of the instantaneous covariance
+  C0 that hold that fraction of the feature variance, keeping at least `latent_dim`
+  of them; the cutoff is passed to deeptime as its C0 eigenvalue cutoff `epsilon`
+  (it is not deeptime's own `var_cutoff`, which would override `latent_dim`). This
+  changes the TICA map of underdetermined and noisy fits.
 
 - **`exclude_image_contact_from_spawning`** (default `false`: unchanged sampling).
   When `true`, frames closer to their own periodic image than the cut-off are never
@@ -391,6 +408,38 @@ All notable changes to Trails-MD are documented here. The format is based on
   same seeded k-means++ start its labels changed from call to call in one process.
   AdK, 48,480 x 5,671: 39.1 s (1 thread) to 11.0 s (48 threads). Thread counts are
   restored afterwards.
+
+### Documentation
+
+- **Campaign guidance** (`docs/campaign-guidance.md`): walkers per node, an explicit
+  `gromacs_mdrun_ntomp`, the refit interval (about 20 ns of new data per refit),
+  segment length (AdK: 500 ps-2 ns best and not separable with one seed per
+  setting, 100 ps lowest), the cost of short segments, the checkpoint interval, and
+  an isotropic box sized for the largest expected span plus the cut-off, checked
+  with the structure monitor.
+- **Engine authors:** `MDEngine.needs_torch` and `supports_warm_reuse`
+  (`docs/api.md`).
+
+### Known issues
+
+- **`--resume N` with N not the newest checkpoint** leaves the newer checkpoints of
+  the abandoned run in place; a later save can reuse such a directory and pruning
+  can keep a stale one, so a later `--resume latest` can load stale state. Use
+  `--resume latest`, or move the newer `checkpoints/iter_*` directories aside by
+  hand before resuming from an older one.
+- **The fit-pool cap is counted in history entries.** `max_adaptive_memory_frames`
+  is converted into a number of iterations from the length of the first kept
+  entry, so when entries differ in length (variable walker counts, or one iteration
+  holding more than cap/5 frames) the pool can hold more frames than the cap.
+- **deeptime's threaded k-means is not reproducible**: with `n_jobs > 1` its labels
+  changed from call to call in one process, so SPIB's default initial k-means runs
+  deeptime with one thread (`spib_kmeans_threads: 1`); above 1 scikit-learn is used
+  instead (not guaranteed bit-reproducible either).
+- **SPIB refinement rarely reaches its tolerance**: on real data the per-frame label
+  churn stays near the default `spib_refine_tol` (0.01), so a fit usually runs the
+  configured maximum `spib_refine_rounds`.
+- **`tools/compact_run.py` detects a changed source trajectory by size and mtime
+  only**: a file rewritten with the same size and a preserved mtime is not noticed.
 
 ## [1.1.0] — 2026-08-16
 

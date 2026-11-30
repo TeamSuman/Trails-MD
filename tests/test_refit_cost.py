@@ -1,8 +1,10 @@
 """Refit-side cost (1.2.0 items 1.6, 1.7, 1.8).
 
-* History re-projection after a refit runs in memory-bounded stacked batches;
-  with the default ``projection_dtype: float64`` every entry's projection is bit
-  for bit the one-call-per-entry (1.1) projection, for linear and deep models.
+* History re-projection after a refit: with the default ``projection_dtype:
+  float64`` it is deliberately unbatched (one float64 call per entry, never stacked
+  across entries), so every entry's projection is bit for bit the 1.1 projection,
+  for linear and deep models; ``float32`` projects in bounded chunks within each
+  entry.
 * ``spib_kmeans_threads`` (default 1: the 1.1 single-threaded k-means, unchanged);
   above 1 the thread counts of the process are restored afterwards.
 * The fit-pool cap (``max_adaptive_memory_frames``) bounds the frames a TVAE or

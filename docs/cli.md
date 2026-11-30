@@ -15,7 +15,7 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
 | --- | --- | --- |
 | `--config` | `config.yaml` | Path to the YAML input file (uses `config.yaml` in the current directory if omitted). |
 | `--iterations` | `1` | Number of iterations to run (`>= 0`). |
-| `--resume` | — | Resume from the latest checkpoint (`--resume`, i.e. `latest`) or a specific iteration (`--resume N`). |
+| `--resume` | — | Resume from the latest checkpoint (`--resume`, i.e. `latest`) or a specific iteration (`--resume N`). Prefer `latest`: `--resume N` with N not the newest checkpoint leaves the newer checkpoints in place (see below). |
 | `--ignore-missing-history` | off | On resume, tolerate missing/unreadable history deltas instead of failing (reconstructs a partial history). |
 | `--check` | off | Preflight only: validate inputs/engine/settings, then exit without running MD. |
 | `--log-level` | `WARNING` | Python logging level (`CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG`). |
@@ -67,6 +67,12 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
   `execution.*`, and the stop criteria `spawning.convergence_patience`,
   `msm.convergence_criteria`, `msm.convergence_mode`, `msm.convergence_patience`.
   `--iterations` and `--log-level` are command-line flags, never compared.
+- **`--resume N` with N older than the newest checkpoint** (known issue in 1.2.0):
+  the newer checkpoints of the abandoned run stay in `checkpoints/`. A later save
+  can reuse such a directory, pruning can keep a stale newer checkpoint and remove
+  the one resumed from, and a later `--resume latest` can then load stale state.
+  Use `--resume latest`; to go back to an older checkpoint, first move the newer
+  `checkpoints/iter_*` directories into a backup directory by hand.
 - **A torn last `output.log` row** (cut short by a kill) is dropped on resume.
 - **`--check` writes nothing**: no outdir, no `output.log` header, no
   `checkpoints/`.

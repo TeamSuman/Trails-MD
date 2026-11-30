@@ -607,11 +607,13 @@ class TrailsMDConfig(BaseModel):
     retrain_max_interval: int | None = None
     aggregate_memory: bool = True
     max_adaptive_memory_frames: int = 50000
-    # Precision of the re-projection of the whole history after each refit (done
-    # in stacked batches of bounded memory). "float64" (default): bit-identical to
-    # 1.1. "float32": the stored float32 features are scaled and projected without
-    # the float64 copy -- less memory traffic, projections differ in the last bits
-    # (a spawn choice can differ where two frames are nearly tied).
+    # Precision of the re-projection of the whole history after each refit.
+    # "float64" (default): one float64 call per history entry, deliberately not
+    # batched across entries (the bits of a row depend on how many rows share the
+    # call), bit-identical to 1.1. "float32": the stored float32 features are scaled
+    # and projected without the float64 copy, in bounded chunks within each entry --
+    # less memory traffic, projections differ in the last bits (a spawn choice can
+    # differ where two frames are nearly tied).
     projection_dtype: Literal["float64", "float32"] = "float64"
     # Held-out diagnostic fit of pca / tica (refit_log.tsv score_heldout; a second
     # fit on the oldest ~80 % of the fit pool). 1: every refit; k: the 1st refit and
