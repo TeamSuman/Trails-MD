@@ -475,12 +475,19 @@ class AdaptiveSpaceModel:
             self.fitted = fitted.encoder.eval().to('cpu')
 
         elif self.type == "tica":
-            if self._tica_delayed(n_frames, input_size):
+            # Time-lagged pairs the TICA estimator is (or would be) fitted on: the
+            # very segments passed to it, each giving len - lagtime pairs.
+            n_pairs = int(sum(len(t) - self.lagtime for t in traj_list))
+            self.last_fit_info["n_pairs"] = n_pairs
+            if self._tica_delayed(n_pairs, input_size):
                 from sklearn.decomposition import PCA
 
                 logging.info(
-                    "TICA fit delayed: %d frames < tica_min_frames_per_feature %g x %d "
-                    "features; interim PCA map until there are %d frames.",
+                    "TICA fit delayed: %d lagged pairs (lag %d, %d frames) < "
+                    "tica_min_frames_per_feature %g x %d features; interim PCA map "
+                    "until there are %d pairs.",
+                    n_pairs,
+                    self.lagtime,
                     n_frames,
                     self.tica_min_frames_per_feature,
                     input_size,
@@ -659,14 +666,15 @@ class AdaptiveSpaceModel:
             # What a later warm-started refit may continue from.
             self._warm_signature = self._arch_signature(input_size, input_key)
 
-    def _tica_delayed(self, n_frames: int, input_size: int) -> bool:
-        """tica_min_frames_per_feature: no TICA fit yet and too few frames for one."""
+    def _tica_delayed(self, n_pairs: int, input_size: int) -> bool:
+        """tica_min_frames_per_feature: no TICA fit yet and too few lagged pairs
+        per feature for one (the option counts pairs for TICA)."""
         threshold = getattr(self, "tica_min_frames_per_feature", None)
         if threshold is None:
             return False
         if self.model is not None and not getattr(self, "interim_pca", False):
             return False  # a TICA map exists: only the FIRST fit is delayed
-        return n_frames < threshold * input_size
+        return n_pairs < threshold * input_size
 
     def _fit_tica(self, traj_list):
         """Fitted deeptime TICA estimator on the (scaled, lagged) segments."""

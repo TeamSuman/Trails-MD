@@ -273,6 +273,23 @@ def test_warning_underdetermined_tica(tmp_path, topology, caplog):
     assert len(ratio) == 1 and "vamp2_latent" in ratio[0], ratio
 
 
+def test_warning_underdetermined_tica_counts_lagged_pairs(tmp_path, topology, caplog):
+    """Item 2.3's own case: refit 0 of the AdK tica_seg500 pilot had 16 segments of
+    101 frames (1,616 frames > 1,598 features) but at lag 20 only 1,296 pairs."""
+    x = np.random.default_rng(1).standard_normal((16 * 101, 1598))
+    with caplog.at_level(logging.INFO):
+        core = _write_one_refit(tmp_path, topology, x, [101] * 16, lagtime=20)
+    assert core.space_model.last_fit_info["n_pairs"] == 1296
+    lines = _health(caplog, "underdetermined")
+    assert len(lines) == 1, lines
+    assert "1296 lagged pairs" in lines[0] and "lag 20" in lines[0], lines[0]
+    assert "1616 frames" in lines[0] and "1598 features" in lines[0], lines[0]
+    _, rows = _table(core.outdir)
+    # frames_per_feature keeps its meaning (frames, not pairs); no n_pairs column.
+    assert float(rows[0]["frames_per_feature"]) == pytest.approx(1616 / 1598)
+    assert "n_pairs" not in rows[0]
+
+
 def test_no_health_warning_for_a_determined_fit(tmp_path, topology, caplog):
     rng = np.random.default_rng(5)
     # Ten copies of one slow two-state-like process plus noise: well determined
@@ -421,6 +438,12 @@ def test_health_warning_rules():
     assert len(health_warnings(dict(base, n_frames=10), "pca")) == 1
     assert health_warnings(dict(base, n_frames=11), "tica") == []
     assert health_warnings(dict(base, n_frames=10), "vampnet") == []  # not linear
+    # tica counts the lagged pairs of its fit when known; pca keeps frames.
+    pilot = dict(base, n_frames=1616, n_features=1598, n_pairs=1296, lagtime=20)
+    assert len(health_warnings(pilot, "tica")) == 1
+    assert health_warnings(dict(pilot, n_pairs=1599), "tica") == []
+    assert len(health_warnings(dict(pilot, n_pairs=1598), "tica")) == 1
+    assert health_warnings(pilot, "pca") == []  # 1616 frames > 1598 features
     assert len(health_warnings(dict(base, score_heldout=0.19), "tica")) == 1  # 5.26 > 5
     assert health_warnings(dict(base, score_heldout=0.2), "tica") == []  # exactly 5
     assert len(health_warnings(dict(base, score_heldout=0.0), "tica")) == 1
@@ -606,26 +629,32 @@ def test_tica_var_cutoff_regularises_whitening():
 def test_tica_min_frames_per_feature_delays_first_fit(tmp_path, topology, monkeypatch, caplog):
     from trails_md.core import TrailsMDCore
 
-    # 10 features x 10 frames per feature = 100 frames; 51 per iteration aggregated.
+    # For TICA the option counts lagged pairs per feature: 10 features x 9.5 = 95
+    # pairs. Per iteration (aggregated): 51 frames, 45 pairs at lag 2 (19+11+15).
+    # Iteration 1 has 102 frames >= 95 but only 90 pairs < 95: still delayed.
     cfg = _config(
         tmp_path,
         topology,
         retrain_freq=5,
-        adaptive_model={"lagtime": 2, "latent_dim": 2, "tica_min_frames_per_feature": 10},
+        adaptive_model={"lagtime": 2, "latent_dim": 2, "tica_min_frames_per_feature": 9.5},
     )
     _use_runner(monkeypatch, _runner(topology, [21, 13, 17]))
     core = TrailsMDCore(cfg)
     with caplog.at_level(logging.INFO):
-        _run(core, 3)
+        _run(core, 4)
     _, rows = _table(core.outdir)
-    # Iteration 0 (51 frames): interim PCA map; iteration 1 (102 frames): the first
-    # TICA fit although retrain_freq is 5; iteration 2: no refit (schedule).
-    assert [int(r["iteration"]) for r in rows] == [0, 1]
-    assert rows[0]["score_name"] == "explained_variance_ratio_sum"
-    assert rows[1]["score_name"] == "vamp2_latent"
-    assert any("delayed" in r.getMessage() for r in caplog.records)
+    # Iterations 0, 1: interim PCA map; iteration 2 (135 pairs): the first TICA fit
+    # although retrain_freq is 5; iteration 3: no refit (schedule).
+    assert [int(r["iteration"]) for r in rows] == [0, 1, 2]
+    assert [r["score_name"] for r in rows] == [
+        "explained_variance_ratio_sum",
+        "explained_variance_ratio_sum",
+        "vamp2_latent",
+    ]
+    delayed = [r.getMessage() for r in caplog.records if "delayed" in r.getMessage()]
+    assert len(delayed) == 2 and "90 lagged pairs" in delayed[1], delayed
     assert core.space_model.model.__class__.__name__ == "TICA"
-    assert np.asarray(core.history[2]["projection"]).shape[1] == 2
+    assert np.asarray(core.history[3]["projection"]).shape[1] == 2
 
 
 # ---------------------------------------------------------- old-format files

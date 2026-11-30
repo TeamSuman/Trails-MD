@@ -178,8 +178,8 @@ class AdaptiveModelConfig(BaseModel):
     # pickled with the model wins over the config, as for every adaptive_model key.
     warm_start: bool = False
     # space_mode tica only; both None (off) reproduce 1.1 exactly.
-    # Delay the first TICA fit until the fit pool holds at least this many frames
-    # per input feature; until then the map is a PCA of the same features (no
+    # Delay the first TICA fit until the fit pool holds at least this many lagged
+    # pairs per input feature (pairs at lagtime within segments, not frames); until then the map is a PCA of the same features (no
     # time lag needed), refitted every iteration until the threshold is reached.
     tica_min_frames_per_feature: float | None = None
     # Regularised TICA: keep only the leading eigen-directions of the

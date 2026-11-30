@@ -1647,9 +1647,16 @@ class TrailsMDCore:
             logging.info(
                 "%s: deep-tica eigenvalues train %s, validation %s", label, fmt(train), fmt(valid)
             )
+        # Lagged pairs of a tica fit, as the model counted them from its own fit
+        # input (not a log column; used by the underdetermined check).
+        checked = dict(
+            row,
+            n_pairs=info.get("n_pairs"),
+            lagtime=getattr(self.space_model, "lagtime", None),
+        )
         try:
             problems = health_warnings(
-                row, method, train_eigvals=train, threads_before=refit.get("threads_before")
+                checked, method, train_eigvals=train, threads_before=refit.get("threads_before")
             )
         except Exception as exc:  # noqa: BLE001 - diagnostics never stop a run
             logging.warning("%s: health check failed: %s", label, exc)

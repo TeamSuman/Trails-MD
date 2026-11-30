@@ -119,7 +119,7 @@ learned modes:
 | `adaptive_model.tvae_beta` | `1.0` | **TVAE only.** Weight of the KL term in `loss = mse + beta * kld / n_features`. `1.0` is the standard VAE objective and the value all published Trails-MD results used; `< 1` favours reconstruction, `> 1` favours a smoother latent space. |
 | `adaptive_model.spib_n_states` / `spib_beta` | `10` / `1e-3` | **SPIB only.** Number of initial states for the discrete label assignment, and the information-bottleneck weight. |
 | `adaptive_model.spib_refine_rounds` | `5` | **SPIB only.** Maximum rounds of self-consistent relabelling: after each pass frames are relabelled by the current latent classifier and the model is refit, stopping early once the labels stop changing. `0` gives the single-pass behaviour of v1.0.0. |
-| `adaptive_model.tica_min_frames_per_feature` | `None` | **TICA only.** Delay the first TICA fit until the fit pool holds at least this many frames per input feature. Until then the map is a PCA of the same scaled features (logged as `TICA fit delayed ...`; `refit_log.tsv` shows `explained_variance_ratio_sum`), refitted every iteration; the first TICA fit happens at the first iteration that reaches the threshold, then refits follow `retrain_freq`. `None`: off (1.1 behaviour). |
+| `adaptive_model.tica_min_frames_per_feature` | `None` | **TICA only.** Delay the first TICA fit until the fit pool holds at least this many lagged pairs per feature (for TICA the option counts the time-lagged pairs at `lagtime` within segments, not frames, despite its name). Until then the map is a PCA of the same scaled features (logged as `TICA fit delayed ...`; `refit_log.tsv` shows `explained_variance_ratio_sum`), refitted every iteration; the first TICA fit happens at the first iteration that reaches the threshold, then refits follow `retrain_freq`. `None`: off (1.1 behaviour). |
 | `adaptive_model.tica_var_cutoff` | `None` | **TICA only.** Regularised TICA: whiten on the leading eigen-directions of the instantaneous covariance C0 that hold this fraction (0, 1] of the feature variance (at least `latent_dim` of them), passed to deeptime as its C0 eigenvalue cutoff `epsilon`. This is not deeptime's own `var_cutoff`, which selects the output dimension and would override `latent_dim`. `None`: off (deeptime's default `epsilon = 1e-6`). |
 
 ### `refit_log.tsv`: one row per refit
@@ -139,7 +139,7 @@ eight; a run resumed from a 1.1 log keeps the 1.1 layout):
 | `threads_torch`, `threads_omp`, `threads_mkl` | Head-process thread counts right after the fit: `torch.get_num_threads()`, and the smallest `num_threads` of the loaded OpenMP runtimes and MKL libraries (threadpoolctl). NA when the library is not loaded. |
 
 Each refit also logs one WARNING line per problem, naming the refit, the method and
-the run directory: a pca/tica fit with `n_frames <= n_features` (underdetermined);
+the run directory: an underdetermined fit (tica: lagged pairs `<= n_features`, counting the pairs at `lagtime` within the segments of the fit, printed with the frame count; pca: `n_frames <= n_features`);
 `score > 5 x score_heldout`; spib `n_states <= 1`; a deep-tica top training
 eigenvalue above 1.5 (outside the valid range of a time-lagged autocorrelation; the
 training and validation eigenvalues are logged at INFO on every deep-tica refit);

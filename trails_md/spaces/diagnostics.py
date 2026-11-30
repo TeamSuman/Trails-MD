@@ -168,13 +168,26 @@ def health_warnings(
 ) -> list[str]:
     """Model-health problems of one refit, one message each (empty when healthy).
 
-    ``row`` holds the refit_log values (``n_frames``, ``n_features``,
+    ``row`` holds the refit_log values (``n_frames``, ``n_features``, for tica
+    also ``n_pairs`` and ``lagtime`` -- the lagged pairs of the fit, which TICA's
+    underdetermined test counts instead of frames;
     ``score_name``, ``score``, ``score_heldout``, ``n_states`` and the
     ``threads_*`` counts after the fit); ``threads_before`` the counts before it.
     """
     out: list[str] = []
     n_frames, n_features = row.get("n_frames"), row.get("n_features")
-    if method in LINEAR_METHODS and n_frames is not None and n_features:
+    n_pairs = row.get("n_pairs")
+    if method == "tica" and n_pairs is not None and n_features:
+        # TICA is fitted on time-lagged pairs (item 2.3: 1,616 frames but 1,296
+        # pairs at lag 20 against 1,598 features): count the pairs it was fitted on.
+        if n_pairs <= n_features:
+            out.append(
+                f"{method} fit is underdetermined: {n_pairs} lagged pairs (lag "
+                f"{row.get('lagtime')}, from {n_frames} frames) <= {n_features} features "
+                f"({n_pairs / n_features:.3g} pairs per feature); its directions are "
+                "fitted to noise"
+            )
+    elif method in LINEAR_METHODS and n_frames is not None and n_features:
         if n_frames <= n_features:
             out.append(
                 f"{method} fit is underdetermined: {n_frames} frames <= {n_features} "

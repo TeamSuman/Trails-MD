@@ -112,7 +112,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   `score_heldout` for pca/tica comes from a separate diagnostic fit on the oldest
   ~80 % of the segments, scored on the newest ones; for deep-tica it is the
   trainer's own validation split; NA for the other methods. One WARNING line per
-  refit and problem: a pca/tica fit with frames <= features, a train/held-out score
+  refit and problem: an underdetermined fit (tica: lagged pairs <= features; pca: frames <= features), a train/held-out score
   ratio above 5, SPIB collapsed to <= 1 state, a deep-tica top training eigenvalue
   above 1.5 (train and validation eigenvalues are logged at INFO on every deep-tica
   refit), and thread counts changed by the fit. Head-process thread counts are also
@@ -127,7 +127,7 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 - **`adaptive_model.tica_min_frames_per_feature`** (default `None`: unchanged
   sampling). When set, the first TICA fit waits until the fit pool holds that many
-  frames per input feature; until then the map is a PCA of the same features,
+  lagged pairs per feature (pairs at `lagtime`, not frames); until then the map is a PCA of the same features,
   refitted every iteration, so the early iterations spawn on PCA coordinates.
 - **`adaptive_model.tica_var_cutoff`** (default `None`: unchanged sampling). When
   set, TICA whitens on the leading C0 eigen-directions holding that fraction of the

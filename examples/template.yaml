@@ -108,7 +108,7 @@ adaptive_model:                         # hyperparameters for learned CVs
   tvae_beta: 1.0                        # TVAE only: KL weight in mse + beta*kld/n_features
   spib_n_states: 10                     # SPIB only
   spib_beta: 0.001                      # SPIB only
-  # tica_min_frames_per_feature: 5        # TICA only: interim PCA map until frames >= 5 x features (default off)
+  # tica_min_frames_per_feature: 5        # TICA only: interim PCA map until lagged pairs >= 5 x features (default off)
   # tica_var_cutoff: 0.95                 # TICA only: whiten on the C0 directions holding 95 % of the variance (default off)
 
 # ---- Feature selection: VAMP-2 optimisation of the input features ----------
