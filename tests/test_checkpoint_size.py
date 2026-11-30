@@ -332,11 +332,10 @@ def test_1_1_fixture_read_by_compact_run(tmp_path, monkeypatch):
     """compact_run reads the 1.1 run directory: its output.log, its segments, the
     lineage from the 1.1 delta checkpoints, and prunes them through the manager.
 
-    The full tool is not run here: its per-frame checksum folds in the XTC
-    ``prec`` field, which libmdaxdr leaves undefined for files of <= 9 atoms
-    (stored uncompressed; 3e-41 read back on the fixture), so verification of the
-    5-atom fake-engine files fails at 8b1046b and at 1.2.0 alike (reported in the
-    Task 9 report; real proteins are not affected)."""
+    The full tool (compact, re-verify, --delete) runs on this fixture in
+    ``tests/test_compact_run.py::test_1_1_fixture_full_compact_run``: before 1.2.0
+    its per-frame checksum folded in the XTC ``prec`` field, which libmdaxdr leaves
+    undefined for files of <= 9 atoms (item 3.8, fixed in Task 11)."""
     pytest.importorskip("MDAnalysis")
     from MDAnalysis.lib.formats.libmdaxdr import XTCFile
 

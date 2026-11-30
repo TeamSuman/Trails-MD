@@ -35,24 +35,43 @@ def _openmp_counts():
     )
 
 
+def _mkl_counts():
+    return sorted(
+        lib["num_threads"]
+        for lib in threadpoolctl.threadpool_info()
+        if lib["internal_api"] == "mkl"
+    )
+
+
+def _counts():
+    return {"omp": _openmp_counts(), "mkl": _mkl_counts()}
+
+
 @pytest.fixture
 def threads():
-    """Run the test with torch (and OpenMP) at N_THREADS; restore afterwards."""
+    """Run the test with torch, OpenMP and MKL at N_THREADS; restore all three
+    afterwards (a failing test must not leave the rest of the suite on N_THREADS)."""
     if (os.cpu_count() or 1) < 2:
         pytest.skip("needs at least 2 CPUs to observe a thread-count reset")
     import deeptime.clustering  # noqa: F401  (load its OpenMP runtime first)
 
-    before = torch.get_num_threads()
+    torch_before = torch.get_num_threads()
+    pools_before = threadpoolctl.threadpool_limits(limits=None)  # records, sets nothing
     torch.set_num_threads(N_THREADS)
+    threadpoolctl.threadpool_limits(limits=N_THREADS)
     assert torch.get_num_threads() == N_THREADS
-    omp = _openmp_counts()
-    yield omp
-    torch.set_num_threads(before)
+    counts = _counts()
+    assert set(counts["omp"]) == {N_THREADS}, counts
+    if counts["mkl"]:
+        assert set(counts["mkl"]) == {N_THREADS}, counts
+    yield counts
+    pools_before.restore_original_limits()
+    torch.set_num_threads(torch_before)
 
 
-def _assert_unchanged(omp_before):
+def _assert_unchanged(before):
     assert torch.get_num_threads() == N_THREADS
-    assert _openmp_counts() == omp_before
+    assert _counts() == before
 
 
 def _data(n=300, d=6, seed=0):
@@ -193,6 +212,94 @@ def test_msm_guided_weights_transform_keeps_thread_count(threads):
     _assert_unchanged(threads)
 
 
+# One restore path at a time: the helper restores (a) the OpenMP/BLAS pools through
+# threadpoolctl and (b) torch's intra-op count. Each test below disables the other
+# path, so dropping either restore fails one of them.
+def _hide_threadpoolctl(monkeypatch):
+    monkeypatch.setitem(sys.modules, "threadpoolctl", None)  # import fails
+
+
+_POOLS_ALONE = r"""
+import json, sys
+import numpy  # MKL-backed BLAS
+import deeptime.clustering  # its OpenMP runtime
+import threadpoolctl
+from trails_md.utils.threads import preserve_thread_counts
+sys.modules["torch"] = None  # the helper sees no torch: its torch path is inactive
+def counts():
+    info = threadpoolctl.threadpool_info()
+    return {"omp": sorted(l["num_threads"] for l in info if l["user_api"] == "openmp"),
+            "mkl": sorted(l["num_threads"] for l in info if l["internal_api"] == "mkl")}
+threadpoolctl.threadpool_limits(limits=3)
+before = counts()
+fail = sys.argv[1] == "fail"
+try:
+    with preserve_thread_counts():
+        threadpoolctl.threadpool_limits(limits=1)
+        inside = counts()
+        if fail:
+            raise RuntimeError("boom")
+except RuntimeError:
+    assert fail
+print(json.dumps({"before": before, "inside": inside, "after": counts()}))
+"""
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["clean_exit", "on_error"])
+def test_preserve_restores_omp_and_mkl_pools_alone(fail):
+    """The threadpoolctl restore path alone, MKL count asserted. In a fresh process
+    without torch: once torch has set its thread count, MKL's count is thread-local
+    to torch's setting and threadpoolctl no longer moves it (probe 2026-11-30:
+    limits=1 then reads openmp 1, mkl 3), so the MKL restore is observable only
+    before torch is involved."""
+    import json
+    import subprocess
+
+    if (os.cpu_count() or 1) < 4:
+        pytest.skip("needs at least 4 CPUs")
+    out = subprocess.run(
+        [sys.executable, "-c", _POOLS_ALONE, "fail" if fail else "ok"],
+        capture_output=True, text=True, timeout=300,
+    )
+    assert out.returncode == 0, out.stdout[-2000:] + out.stderr[-4000:]
+    rec = json.loads(out.stdout.strip().splitlines()[-1])
+    if not rec["before"]["mkl"]:
+        pytest.skip("no MKL in this environment")
+    assert rec["before"] == {"omp": [3], "mkl": [3]}, rec
+    assert rec["inside"] == {"omp": [1], "mkl": [1]}, rec  # the reset really happened
+    assert rec["after"] == rec["before"], rec
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["clean_exit", "on_error"])
+def test_preserve_restores_torch_alone(threads, monkeypatch, fail):
+    from trails_md.utils.threads import preserve_thread_counts
+
+    _hide_threadpoolctl(monkeypatch)
+    try:
+        with preserve_thread_counts():
+            torch.set_num_threads(1)
+            assert torch.get_num_threads() == 1
+            if fail:
+                raise RuntimeError("boom")
+    except RuntimeError:
+        assert fail
+    monkeypatch.undo()
+    assert torch.get_num_threads() == N_THREADS
+
+
+def test_env_has_mkl():
+    """The MKL assertions above are live in this environment (numpy/torch on MKL)."""
+    import numpy  # noqa: F401
+
+    if not _mkl_counts():
+        pytest.skip("no MKL in this environment: MKL count not observable")
+    assert _mkl_counts()
+
+
+# The child exports OMP_NUM_THREADS=3 and no MKL_NUM_THREADS. "query-first" asks torch
+# for its count before the first k-means call (pool set up from the environment);
+# "no-query-first" makes the k-means call first, so torch's lazily created pool is
+# set up after deeptime's omp_set_num_threads(1). Either way torch must report 3.
 _FRESH = r"""
 import sys, numpy as np, torch
 if sys.argv[1] == "query-first":
@@ -206,8 +313,9 @@ print(torch.get_num_threads())
 
 @pytest.mark.parametrize("order", ["query-first", "no-query-first"])
 def test_fresh_process_keeps_thread_count(order):
-    """In a fresh process, whether or not torch has set up its thread pool before
-    the first k-means call, torch must still see the configured count after it."""
+    """Fresh process, OMP_NUM_THREADS=3: after a TRAILS-MD k-means call torch
+    reports 3 threads, whether its pool was created before the call (query-first)
+    or only after it (no-query-first; see ``_FRESH``)."""
     import subprocess
 
     if (os.cpu_count() or 1) < 2:
@@ -221,3 +329,51 @@ def test_fresh_process_keeps_thread_count(order):
         text=True, check=True,
     )
     assert out.stdout.strip().splitlines()[-1] == "3", out.stdout + out.stderr
+
+
+# ---------------------------------------------------------- item 2.16 (Task 11)
+_KMEANS = r"""
+import hashlib, sys, numpy as np
+from deeptime.clustering import KMeans
+n_jobs = int(sys.argv[1])
+rng = np.random.default_rng(0)
+centres = rng.standard_normal((40, 4)) * 4
+x = (centres[rng.integers(0, 40, 200_000)] + rng.standard_normal((200_000, 4)))
+m = KMeans(n_clusters=60, max_iter=200, fixed_seed=3, n_jobs=n_jobs,
+           progress=None).fit_fetch(x)
+labels = np.asarray(m.transform(x), dtype=np.int64)
+print(hashlib.sha256(np.ascontiguousarray(m.cluster_centers).tobytes()).hexdigest(),
+      hashlib.sha256(labels.tobytes()).hexdigest())
+"""
+
+
+def _kmeans_digest(n_jobs: int) -> str:
+    import subprocess
+
+    out = subprocess.run(
+        [sys.executable, "-c", _KMEANS, str(n_jobs)], capture_output=True, text=True,
+        check=True, timeout=600,
+    )
+    return out.stdout.strip().splitlines()[-1]
+
+
+def test_deeptime_kmeans_one_thread_is_bit_reproducible():
+    """What TRAILS-MD uses (n_jobs left at deeptime's default, 1): two processes,
+    same centres and labels to the bit."""
+    assert _kmeans_digest(1) == _kmeans_digest(1)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Item 2.16 (recorded 2026-11-30, rbcn002, deeptime 0.4.5): deeptime k-means "
+    "with n_jobs=48 is NOT bit-reproducible across processes. 6 runs of the same call "
+    "gave 6 different cluster-centre sha256 (labels identical on that data); n_jobs=1 "
+    "is reproducible. TRAILS-MD therefore leaves n_jobs at deeptime's default (1) in "
+    "spawners/msm.py and msm/estimator.py. If this XPASSes, deeptime became "
+    "deterministic: revisit that choice.",
+)
+def test_deeptime_kmeans_48_threads_is_bit_reproducible():
+    if (os.cpu_count() or 1) < 8:
+        pytest.skip("needs a many-core node to run k-means multi-threaded")
+    n_jobs = min(48, os.cpu_count() or 1)
+    assert _kmeans_digest(n_jobs) == _kmeans_digest(n_jobs)

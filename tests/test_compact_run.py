@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -780,3 +781,247 @@ def test_check_config_still_works_on_compacted_run(tmp_path, monkeypatch):
     (tmp_path / "COMPACTED").write_text("{}")
     monkeypatch.setattr(TrailsMDCore, "validate_preflight", lambda self: None)
     assert cli.check_config(_core_config(tmp_path)) == tmp_path
+
+
+# ------------------------------------------------------- 1.2.0 item 3.8 (Task 11)
+def test_manifest_sha_checked(tmp_path, capsys):
+    """VERIFIED vouches for one manifest: a manifest changed afterwards is refused,
+    by every later invocation (VERIFIED kept), and nothing is deleted."""
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top) == 0
+    manifest = run / "compact" / "manifest.json"
+    verified = run / "compact" / "VERIFIED"
+    want = json.loads(verified.read_text())["manifest_sha256"]
+    import hashlib
+
+    assert hashlib.sha256(manifest.read_bytes()).hexdigest() == want
+    # A change verification alone would not notice (lineage is metadata).
+    m = json.loads(manifest.read_text())
+    m["lineage"]["1:0"] = [0, 0, 0]
+    manifest.write_text(json.dumps(m, indent=1, sort_keys=True) + "\n")
+    before = source_files(run)
+    verified_before = verified.read_bytes()
+    for extra in ((), ("--delete",)):
+        assert run_tool(run, top, *extra) == 1
+        err = capsys.readouterr().err
+        assert "manifest_sha256" in err and "Nothing was deleted" in err
+        assert verified.read_bytes() == verified_before
+    assert source_files(run) == before
+    assert not (run / "COMPACTED").exists()
+    # VERIFIED without a readable manifest_sha256 is refused as well.
+    verified.write_text("{}\n")
+    assert run_tool(run, top) == 1
+    assert "manifest_sha256" in capsys.readouterr().err
+
+
+def test_symlink_refusal_keeps_verified(tmp_path, capsys):
+    """A refused --delete (unsafe target) says nothing against compact/: VERIFIED
+    stays, byte for byte, and nothing is deleted."""
+    run, top = build_run(tmp_path)
+    assert run_tool(run, top) == 0
+    verified = run / "compact" / "VERIFIED"
+    content = verified.read_bytes()
+    outside = tmp_path / "elsewhere.xtc"
+    victim = run / "iter_1" / "iteration_1_0.xtc"
+    victim.rename(outside)
+    victim.symlink_to(outside)
+    before = source_files(run)
+    assert run_tool(run, top, "--delete") == 1
+    assert "symlink" in capsys.readouterr().err
+    assert verified.read_bytes() == content
+    assert source_files(run) == before and outside.exists()
+    assert not (run / "COMPACTED").exists()
+
+
+def test_delete_idempotent_message(tmp_path, capsys):
+    """After a successful --delete there is nothing left to delete: a second --delete
+    says so and exits 0, also when an in-flight iteration dir would otherwise make it
+    refuse (the case that printed a misleading 'refused' before 1.2.0)."""
+    run, top = build_run(tmp_path)
+    (run / "iter_3").mkdir()  # in-flight iteration: no output.log row
+    write_segment(run / "iter_3" / "iteration_3_0.xtc", 3, 0, 2)
+    assert run_tool(run, top, "--delete", "--allow-incomplete") == 0
+    capsys.readouterr()
+    ckpt_before = sorted(p.name for p in (run / "checkpoints").iterdir())
+    src_before = source_files(run)
+
+    assert run_tool(run, top, "--delete") == 0
+    out = capsys.readouterr()
+    assert "nothing left to delete" in out.out
+    assert "checkpoints not pruned" in out.out
+    assert "refused" not in out.err and "ERROR" not in out.err
+    assert source_files(run) == src_before
+    assert sorted(p.name for p in (run / "checkpoints").iterdir()) == ckpt_before
+
+    # Once the iteration is finished (logged), the same message without that note.
+    shutil.rmtree(run / "iter_3")
+    assert run_tool(run, top, "--delete") == 0
+    out = capsys.readouterr()
+    assert "nothing left to delete" in out.out and "not pruned" not in out.out
+    assert "ERROR" not in out.err
+
+
+def _mark_failed_walker(run: Path, k: int, w: int, n_frames: int | None) -> None:
+    """Make iteration ``k`` record one failed walker ``w`` (output.log failed_walkers);
+    ``n_frames`` leaves a partial trajectory of the failed walker (None: none)."""
+    if n_frames is not None:
+        write_segment(run / f"iter_{k}" / f"iteration_{k}_{w}.xtc", k, w, n_frames)
+    Path(run / f"iter_{k}" / f"iteration_{k}_{w}.xtc.gpu.json").write_text("{}")
+    log_path = run / "output.log"
+    lines = log_path.read_text().splitlines()
+    cols = next(ln.split("\t") for ln in lines if ln.startswith("iteration\t"))
+    out = []
+    for ln in lines:
+        cells = ln.split("\t")
+        if ln[:1].isdigit() and int(cells[0]) == k:
+            cells[cols.index("failed_walkers")] = "1"
+        out.append("\t".join(cells))
+    log_path.write_text("\n".join(out) + "\n")
+
+
+@pytest.mark.parametrize("leftover", [None, 3], ids=["file_removed", "partial_file"])
+def test_failed_walker_run_compacts(tmp_path, leftover, caplog):
+    """An OpenMM run with a failed walker compacts. OpenMM removes a failed walker's
+    trajectory, but one whose minimised-restart recovery fails too leaves a partial
+    file in iter_k/: the checkpoint's record of the kept segments tells it apart; it
+    is neither compacted nor deleted."""
+    frames = [[5, 5], [5, 5], [5, 5]]
+    run, top = build_run(tmp_path, frames)
+    _mark_failed_walker(run, 1, 2, leftover)
+    with caplog.at_level("WARNING"):
+        assert run_tool(run, top, "--delete") == 0
+    assert_compact_matches_sources(run, frames)
+    segs = {(int(r["iteration"]), int(r["walker"])) for r in read_segments(run)}
+    assert segs == {(k, w) for k in range(3) for w in range(2)}
+    assert not (run / "iter_1" / "iteration_1_0.xtc").exists()  # verified: deleted
+    if leftover is not None:
+        assert (run / "iter_1" / "iteration_1_2.xtc").exists()  # never deleted
+        assert "not among the segments the core kept" in caplog.text
+    assert run_tool(run, top) == 0  # and re-verifies
+
+
+def test_failed_walker_partial_file_without_record_is_refused(tmp_path, capsys):
+    """Without the checkpoint record (iteration 2 is after the last checkpoint here)
+    a partial failed-walker file cannot be told apart: refused, nothing deleted."""
+    run, top = build_run(tmp_path, checkpoints=(0, 1))
+    _mark_failed_walker(run, 2, 2, 3)
+    before = source_files(run)
+    assert run_tool(run, top, "--delete") == 1
+    assert "trajectory files" in capsys.readouterr().err
+    assert source_files(run) == before
+
+
+def _digest_1_1(xyz, frame):
+    """The per-frame checksum of compact_run as of 1.1 (8b1046b)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    h.update(np.rint(np.asarray(xyz, dtype=np.float64) * frame.prec).astype("<i8").tobytes())
+    h.update(np.asarray(frame.box, dtype="<f4").tobytes())
+    h.update(np.asarray([frame.time], dtype="<f4").tobytes())
+    h.update(np.asarray([frame.step, frame.prec], dtype="<f8").tobytes())
+    return h.hexdigest()
+
+
+def test_checksum_unchanged_above_nine_atoms(tmp_path):
+    """Manifests written before 1.2.0 (real proteins: thousands of atoms) still
+    verify: above 9 atoms the per-frame checksum is the 1.1 one, bit for bit."""
+    import hashlib
+
+    path = tmp_path / "s.xtc"
+    write_segment(path, 0, 0, 3)
+    for frame in read_xtc(path):
+        assert frame.x.shape[0] > compact_run.XTC_UNCOMPRESSED_MAX_ATOMS
+        for sel in (slice(None), slice(0, 10)):
+            h = hashlib.sha256()
+            compact_run._frame_digest(h, frame.x[sel], frame)
+            assert h.hexdigest() == _digest_1_1(frame.x[sel], frame)
+
+
+def test_checksum_of_tiny_selection_sees_coordinates(tmp_path):
+    """At <= 9 atoms XTC stores float32 without a precision; the checksum must fold
+    in the coordinates themselves, not the undefined prec read back."""
+    import hashlib
+
+    path = tmp_path / "s.xtc"
+    write_segment(path, 0, 0, 2)
+    a, b = read_xtc(path)
+    small_a, small_b = a.x[:5], b.x[:5]
+    h1, h2, h3 = hashlib.sha256(), hashlib.sha256(), hashlib.sha256()
+    compact_run._frame_digest(h1, small_a, a)
+    compact_run._frame_digest(h2, small_a.copy(), a)
+    bumped = small_a.copy()
+    bumped[2, 1] += 1e-4  # far below any XTC grid a compressed file would use
+    compact_run._frame_digest(h3, bumped, a)
+    assert h1.hexdigest() == h2.hexdigest() != h3.hexdigest()
+
+
+def test_1_1_fixture_full_compact_run(tmp_path, capsys):
+    """The full tool on the checked-in 1.1 run dir (5-atom fake engine): compact,
+    re-verify, then --delete on the copy; every step exits 0."""
+    fixture = REPO / "tests" / "fixtures" / "run_1_1_0"
+    root = tmp_path / "fx"
+    shutil.copytree(fixture, root)
+    run, top = root / "run", root / "top.pdb"
+    rows = compact_run.read_output_log(run)[1]
+    assert run_tool(run, top, "--merge", "2") == 0
+    assert (run / "compact" / "VERIFIED").exists()
+    segs = read_segments(run)
+    assert sum(int(r["n_frames"]) for r in segs) == sum(
+        int(r["frames_this_iteration"]) for r in rows.values()
+    )
+    # Every frame of the merged files equals its source, bit for bit (float32).
+    merged_cache: dict[str, list] = {}
+    for r in segs:
+        k, w = int(r["iteration"]), int(r["walker"])
+        src = read_xtc(run / f"iter_{k}" / f"iteration_{k}_{w}.xtc")
+        merged = merged_cache.setdefault(
+            r["merged_file"], read_xtc(run / "compact" / r["merged_file"])
+        )
+        first = int(r["first_frame_index"])
+        assert len(src) == int(r["n_frames"])
+        for j, sf in enumerate(src):
+            np.testing.assert_array_equal(merged[first + j].x, sf.x)
+    assert run_tool(run, top, "--merge", "2") == 0  # re-verification
+    capsys.readouterr()
+    assert run_tool(run, top, "--merge", "2", "--delete") == 0
+    out = capsys.readouterr().out
+    assert "deleted" in out
+    last = max(rows)
+    for k in rows:
+        left = sorted(p.name for p in (run / f"iter_{k}").glob("iteration_*.xtc"))
+        assert (left != []) == (k == last), (k, left)
+    assert run_tool(run, top, "--merge", "2") == 0  # verifies with sources deleted
+    assert run_tool(run, top, "--merge", "2", "--delete") == 0
+    assert "nothing left to delete" in capsys.readouterr().out
+
+
+def test_verified_state_durable_before_first_unlink(tmp_path, monkeypatch):
+    """Item 4.4 (fsync paths): before the first source is unlinked, manifest.json
+    and VERIFIED were fsynced, compact/ was fsynced (renames durable), and
+    COMPACTED was fsynced and RUN_DIR fsynced after its rename."""
+    if not os.path.exists("/proc/self/fd"):
+        pytest.skip("needs /proc/self/fd to name fsynced files")
+    run, top = build_run(tmp_path)
+    events: list[tuple] = []
+    real_fsync, real_unlink = os.fsync, compact_run._unlink
+
+    def fsync(fd):
+        events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+        return real_fsync(fd)
+
+    def unlink(path):
+        events.append(("unlink", str(path)))
+        return real_unlink(path)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(compact_run, "_unlink", unlink)
+    assert run_tool(run, top, "--delete") == 0
+    first = next(i for i, e in enumerate(events) if e[0] == "unlink")
+    synced = [e[1] for e in events[:first] if e[0] == "fsync"]
+    comp = str(run / "compact")
+    assert any(p.startswith(comp + "/.manifest.json.partial") for p in synced), synced
+    assert any(p.startswith(comp + "/.VERIFIED.partial") for p in synced), synced
+    assert comp in synced  # directory fsync after the renames
+    assert str(run / ".COMPACTED.partial") in synced
+    assert synced[-1] == str(run)  # RUN_DIR fsynced after COMPACTED's rename

@@ -28,10 +28,15 @@ def _prepared_engine(tmp_path, **kw):
 
 
 def _capture_calls(monkeypatch):
+    """Record every subprocess.run; mdrun "writes" its -x trajectory so the engine
+    runs to completion (no exception to tolerate)."""
     calls = []
 
     def fake_run(cmd, **kwargs):
-        calls.append((list(cmd), kwargs))
+        cmd = list(cmd)
+        calls.append((cmd, kwargs))
+        if "mdrun" in cmd:
+            Path(cmd[cmd.index("-x") + 1]).write_bytes(b"xtc")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -39,27 +44,35 @@ def _capture_calls(monkeypatch):
 
 
 def test_launcher_prefixes_mdrun_only(tmp_path, monkeypatch):
+    for var in ("TRAILS_MD_HEAD_HOST", "TRAILS_MD_HEAD_CORES", "TRAILS_MD_HEAD_NODE_CPUS"):
+        monkeypatch.delenv(var, raising=False)  # no head-core prefix on mdrun
     engine = _prepared_engine(
         tmp_path, gromacs_mdrun_launcher=LAUNCHER, gromacs_mdrun_ntomp=48
     )
     calls = _capture_calls(monkeypatch)
+    traj = tmp_path / "out" / "traj.xtc"
     # Drive the engine through the same entry point the walkers use.
-    try:
-        engine.run_production(
-            run_index=0,
-            start_coords=str(tmp_path / "start.gro"),
-            steps=10,
-            traj_out=tmp_path / "out" / "traj.xtc",
-            stride=5,
-            device_index=0,
-        )
-    except Exception:  # post-processing of fake outputs may fail; the calls matter
-        pass
+    ok = engine.run_production(
+        run_index=0,
+        start_coords=str(tmp_path / "start.gro"),
+        steps=10,
+        traj_out=traj,
+        stride=5,
+        device_index=0,
+    )
+    assert ok is True and traj.read_bytes() == b"xtc"
     cmds = [c for c, _ in calls]
-    assert cmds[0][:2] == ["gmx", "grompp"]
-    assert cmds[1][: len(LAUNCHER) + 2] == LAUNCHER + ["gmx", "mdrun"]
-    assert "-ntomp" in cmds[1] and "48" in cmds[1]
-    assert not any(c[0] == "srun" for c in cmds if c[1] == "grompp")
+    assert len(cmds) == 2, cmds
+    grompp, mdrun = cmds
+    # grompp: the bare executable, no launcher word anywhere in the command.
+    assert grompp[:2] == ["gmx", "grompp"]
+    assert not set(LAUNCHER) & set(grompp), grompp
+    # mdrun: exactly the launcher, then gmx mdrun, once; -ntomp 48 as a pair.
+    assert mdrun[: len(LAUNCHER) + 2] == LAUNCHER + ["gmx", "mdrun"]
+    assert mdrun.count("srun") == 1 and mdrun.count("mdrun") == 1
+    i = mdrun.index("-ntomp")
+    assert mdrun[i + 1] == "48"
+    assert mdrun[mdrun.index("-s") + 1] == grompp[grompp.index("-o") + 1]  # its tpr
 
 
 def test_launcher_default_is_empty_and_reaches_engine_from_config(tmp_path):
@@ -172,6 +185,71 @@ def test_density_check_runs_on_resume_and_logs(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         TrailsMDCore(ok, resume=True).validate_preflight()
     assert "g/cm" in caplog.text and "box" in caplog.text.lower()
+
+
+def _water_tpr(tmp_path, gmx: str, edge_nm: float = 3.0):
+    """A real .tpr + .gro of SPC water (gmx solvate + grompp)."""
+    import os
+
+    gro = tmp_path / "w.gro"
+    env = dict(os.environ)
+    subprocess.run(
+        [gmx, "solvate", "-cs", "spc216.gro", "-box", *[str(edge_nm)] * 3, "-o", str(gro)],
+        check=True, capture_output=True, cwd=tmp_path, env=env,
+    )
+    n_atoms = int(gro.read_text().splitlines()[1])
+    top = tmp_path / "w.top"
+    top.write_text(
+        '#include "oplsaa.ff/forcefield.itp"\n#include "oplsaa.ff/spc.itp"\n'
+        f"[ system ]\nwater\n[ molecules ]\nSOL {n_atoms // 3}\n"
+    )
+    mdp = tmp_path / "w.mdp"
+    mdp.write_text("integrator = md\nnsteps = 0\ncutoff-scheme = Verlet\n")
+    tpr = tmp_path / "w.tpr"
+    subprocess.run(
+        [gmx, "grompp", "-f", str(mdp), "-c", str(gro), "-p", str(top), "-o", str(tpr),
+         "-po", str(tmp_path / "mdout.mdp"), "-maxwarn", "5"],
+        check=True, capture_output=True, cwd=tmp_path, env=env,
+    )
+    return tpr, gro, n_atoms
+
+
+def test_density_tpr_plus_gro(tmp_path, monkeypatch):
+    """Item 4.5: the TPR (masses) + GRO (box) path on real GROMACS files, built in
+    the test whenever gmx is on PATH (it is in the project env)."""
+    import shutil
+
+    import MDAnalysis as mda
+
+    from trails_md.preflight import density_g_cm3
+
+    gmx = shutil.which("gmx")
+    if gmx is None:
+        pytest.skip("gmx not on PATH")
+    tpr, gro, n_atoms = _water_tpr(tmp_path, gmx)
+    masses = mda.Universe(str(tpr)).atoms.masses
+    assert len(masses) == n_atoms and masses.sum() > 0
+    box = mda.Universe(str(gro)).dimensions
+    assert np.allclose(box, [30, 30, 30, 90, 90, 90], atol=1e-3)
+    expect = masses.sum() / (box[0] * box[1] * box[2]) * 1.66053906660  # u/A^3 -> g/cm^3
+    d = density_g_cm3(tpr, gro)
+    assert d == pytest.approx(expect, rel=1e-6)
+    assert 0.9 < d < 1.1, d
+
+    # The same masses in a box 5 % longer per edge (the stale-box signature):
+    # ~14 % less dense, refused by the start-up check.
+    u = mda.Universe(str(gro))
+    u.dimensions = [31.5, 31.5, 31.5, 90, 90, 90]
+    big = tmp_path / "big.gro"
+    u.atoms.write(str(big))
+    assert density_g_cm3(tpr, big) == pytest.approx(d / 1.05**3, rel=1e-3)
+    monkeypatch.setattr(TrailsMDCore, "_validate_engine_preflight", lambda s, e: None)
+    monkeypatch.setattr(TrailsMDCore, "_validate_sampling_settings", lambda s, e: None)
+    cfg = _core_config(tmp_path, big, {"topology": str(tpr), "min": 0.95, "max": 1.05})
+    with pytest.raises(ValueError, match="0.95"):
+        TrailsMDCore(cfg, resume=True).validate_preflight()
+    cfg = _core_config(tmp_path, gro, {"topology": str(tpr), "min": 0.95, "max": 1.05})
+    TrailsMDCore(cfg, resume=True).validate_preflight()
 
 
 @pytest.mark.skipif(

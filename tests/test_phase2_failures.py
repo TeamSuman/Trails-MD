@@ -172,6 +172,64 @@ def test_strict_flag_makes_openmm_engine_fail_not_recover():
     assert OpenMMEngine().strict_failures is False
 
 
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "default"])
+def test_openmm_failed_production_strict_fails_default_recovers(
+    tmp_path, monkeypatch, caplog, strict
+):
+    """Item 4.4: the OpenMM failure branch itself, on a real CPU system. A
+    production step that raises fails the walker under strict_failures (False, no
+    trajectory, no recovery); by default the segment is replaced by a minimised
+    restart (True, a full trajectory and a ``.recovered`` marker the core counts in
+    n_failed)."""
+    import logging
+    from pathlib import Path
+
+    pytest.importorskip("openmm")
+    import MDAnalysis as mda
+    from openmm import OpenMMException
+    from openmm.app import Simulation
+
+    from trails_md.engines.openmm import OpenMMEngine
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "alanine_dipeptide"
+    monkeypatch.setenv("OPENMM_CPU_THREADS", "1")
+    steps, stride = 20, 10
+    calls: list[int] = []
+    real_step = Simulation.step
+
+    def flaky_step(self, n):
+        calls.append(n)
+        if n == steps and len([c for c in calls if c == steps]) == 1:
+            raise OpenMMException("Particle coordinate is NaN (injected)")
+        return real_step(self, n)
+
+    monkeypatch.setattr(Simulation, "step", flaky_step)
+    engine = OpenMMEngine(platform_name="CPU", dt=0.002, seed=7, strict_failures=strict)
+    engine.prepare(
+        conf=example / "structure.pdb", top=example / "structure.pdb",
+        system_file=example / "system.py",
+    )
+    traj = tmp_path / "iteration_0_0.xtc"
+    with caplog.at_level(logging.WARNING):
+        ok = engine.run_production(
+            run_index=0, start_coords=None, steps=steps, traj_out=traj, stride=stride,
+            device_index=0,
+        )
+    recovered = Path(f"{traj}.recovered")
+    if strict:
+        assert ok is False
+        assert not traj.exists() and not recovered.exists()
+        assert "Refusing to recover" in caplog.text
+        assert calls.count(steps) == 1  # no second (recovery) production attempt
+    else:
+        assert ok is True
+        assert recovered.exists() and "injected" in recovered.read_text()
+        assert "attempting reinitialize+recovery" in caplog.text
+        assert calls.count(steps) == 2
+        u = mda.Universe(str(example / "structure.pdb"), str(traj))
+        assert len(u.trajectory) == steps // stride
+
+
 def _save_ckpts(manager, iterations):
     history = {}
     for it in iterations:

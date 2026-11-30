@@ -195,9 +195,19 @@ def _fit_deep(monkeypatch, mode, batched, batch_size):
     from trails_md.spaces import model as model_mod
 
     monkeypatch.setattr(model_mod, "BATCHED_PAIR_LOADER", batched)
+    # The 3-frame segment is shorter than lag + 1 = 4: the drop path runs.
+    real_lagged = model_mod._lagged_segments
+    seen: list[tuple[list[int], list[int]]] = []
+
+    def spy_lagged(segments, lagtime, *a, **k):
+        kept = real_lagged(segments, lagtime, *a, **k)
+        seen.append(([len(s) for s in segments], [len(s) for s in kept]))
+        return kept
+
+    monkeypatch.setattr(model_mod, "_lagged_segments", spy_lagged)
     rng = np.random.default_rng(5)
     x = rng.normal(size=(330, 10)).astype(np.float32)
-    lengths = [100, 7, 120, 103]  # the 7-frame segment is shorter than lag + 1
+    lengths = [100, 3, 124, 103]
     model = AdaptiveSpaceModel(
         space_mode=mode, lagtime=3, latent_dim=2, epochs=3, batch_size=batch_size,
         encoder_hidden_dims=[16, 8], decoder_hidden_dims=[8, 16], seed=9,
@@ -205,6 +215,7 @@ def _fit_deep(monkeypatch, mode, batched, batch_size):
     )
     torch.manual_seed(1234)
     model.fit(x, lengths)
+    assert ([100, 3, 124, 103], [100, 124, 103]) in seen, seen  # 3-frame segment dropped
     return model, x, torch.get_rng_state()
 
 

@@ -32,6 +32,9 @@ from tests.test_segment_lengths import (  # noqa: E402
     _write_topology,
 )
 
+# Ragged walkers (item 4.2): real per-walker counts, not 3 x step//stride + 1.
+RAGGED = [GMX_FRAMES, 13, 17]
+
 from trails_md.spaces.model import AdaptiveSpaceModel  # noqa: E402
 
 _FILTERS = (
@@ -135,10 +138,10 @@ def test_feature_type_switch_forces_refit_and_clears_memory(tmp_path, monkeypatc
     monkeypatch.setattr(
         core_mod,
         "run_iteration_parallel",
-        _fake_gromacs_runner(topology, GMX_FRAMES, [True, True, True]),
+        _fake_gromacs_runner(topology, RAGGED, [True, True, True]),
     )
 
-    rows = 3 * GMX_FRAMES
+    rows = sum(RAGGED)
     walkers = [None, None, None]
     snapshots = []
     with caplog.at_level(logging.INFO):
@@ -162,7 +165,7 @@ def test_feature_type_switch_forces_refit_and_clears_memory(tmp_path, monkeypatc
     # Memory was cleared at each switch: each forced fit saw this iteration only.
     assert [f[3] for f in fits] == [rows, rows, rows]
     assert snapshots[1]["memory"] == [(rows, 15)]
-    assert snapshots[1]["lengths"] == [[GMX_FRAMES] * 3]
+    assert snapshots[1]["lengths"] == [RAGGED]
     assert snapshots[2]["memory"] == [(rows, 15), (rows, 15)]
     assert snapshots[3]["memory"] == [(rows, 10)]
     # History in the other feature type leaves the spawning pool; switching back
@@ -214,13 +217,13 @@ def test_feature_type_switch_survives_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(
         core_mod,
         "run_iteration_parallel",
-        _fake_gromacs_runner(topology, GMX_FRAMES, [True, True, True]),
+        _fake_gromacs_runner(topology, RAGGED, [True, True, True]),
     )
     core = TrailsMDCore(cfg)
     walkers = [None, None, None]
     for _ in range(2):
         walkers = core.run_iteration(walkers)["walkers"]
-    rows = 3 * GMX_FRAMES
+    rows = sum(RAGGED)
 
     resumed = TrailsMDCore(cfg, resume=True)
     resumed.restore_checkpoint(resumed.latest_checkpoint_iteration())

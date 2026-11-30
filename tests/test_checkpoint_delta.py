@@ -81,3 +81,49 @@ def test_paths_load_history_reconstructs_full_history(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         load_history(tmp_path, checkpoint=99)
+
+
+def _io_spy(monkeypatch):
+    """Record os.fsync (by file path) and os.replace, in call order."""
+    import os
+
+    events: list[tuple] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd):
+        try:
+            events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+        except OSError:
+            events.append(("fsync", None))
+        return real_fsync(fd)
+
+    def replace(src, dst):
+        events.append(("replace", str(src), str(dst)))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    return events
+
+
+def test_checkpoint_pickles_fsynced_before_rename_marker_last(tmp_path, monkeypatch):
+    """Item 4.4 (fsync paths): every pickle of a checkpoint is fsynced as its temp
+    file before it is renamed into place, and the completion marker is the last
+    rename of ``save`` (a torn checkpoint is never marked complete)."""
+    import os
+
+    if not os.path.exists("/proc/self/fd"):
+        pytest.skip("needs /proc/self/fd to name fsynced files")
+    mgr = CheckpointManager(str(tmp_path / "ck"))
+    events = _io_spy(monkeypatch)
+    mgr.save(iteration=0, space_model=None, scaler=None, bin_state={"a": 1},
+             history={0: {"x": 1}}, sampler_state={"s": 2})
+    replaces = [e for e in events if e[0] == "replace"]
+    assert replaces[-1][2].endswith("format_version")
+    pickles = [e for e in replaces if e[2].endswith(".pkl")]
+    assert {os.path.basename(e[2]) for e in pickles} == {
+        "scaler.pkl", "bin_state.pkl", "history.pkl", "sampler_state.pkl",
+    }
+    for e in pickles:
+        i = events.index(e)
+        assert ("fsync", e[1]) in events[:i], f"{e[1]} renamed without fsync"

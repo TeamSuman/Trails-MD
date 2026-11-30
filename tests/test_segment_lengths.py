@@ -159,8 +159,13 @@ def _write_topology(path):
 
 
 def _fake_gromacs_runner(topology, n_frames, results):
-    """Stand-in for run_iteration_parallel: writes real XTCs of ``n_frames``."""
+    """Stand-in for run_iteration_parallel: writes real XTCs of ``n_frames``.
+
+    ``n_frames``: one count for every walker, or a list with one count per walker
+    index (ragged, as real failed/short walkers are)."""
     import MDAnalysis as mda
+
+    counts = list(n_frames) if isinstance(n_frames, (list, tuple)) else [n_frames] * len(results)
 
     def runner(*, walkers, outdir, iteration, **_):
         outdir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +177,7 @@ def _fake_gromacs_runner(topology, n_frames, results):
             base = u.atoms.positions.copy()
             path = outdir / f"iteration_{iteration}_{idx}.xtc"
             with mda.Writer(str(path), n_atoms=N_ATOMS) as w:
-                for _ in range(n_frames):
+                for _ in range(counts[idx]):
                     u.atoms.positions = base + rng.normal(scale=0.5, size=base.shape)
                     w.write(u.atoms)
         return list(results)
@@ -223,6 +228,17 @@ def test_core_records_real_frame_counts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fs_mod, "vamp2_score", spy_vamp2)
 
+    # The ranking runs (and scores whole walkers) but its winner is pinned, so the
+    # feature type never switches and memory is never cleared: this test is about
+    # segment bookkeeping, not about which type the ragged data favour.
+    real_rank = fs_mod.rank_candidates
+
+    def pinned_rank(candidates, lagtime, *a, **k):
+        ranked = real_rank(candidates, lagtime, *a, **k)
+        return sorted(ranked, key=lambda r: r[0] != "distances")
+
+    monkeypatch.setattr(fs_mod, "rank_candidates", pinned_rank)
+
     fit_lengths: list[list[int]] = []
     real_fit = AdaptiveSpaceModel.fit
 
@@ -232,42 +248,46 @@ def test_core_records_real_frame_counts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(AdaptiveSpaceModel, "fit", spy_fit)
 
-    # Iteration 0: walker 1 fails, the other two write 21 frames each.
+    # Ragged counts (1.2.0 item 4.2): uniform 21-frame walkers could not tell real
+    # per-walker counts from a hard-coded step//stride + 1. The config says
+    # md_engine: openmm, whose expected count is step//stride = 20, while these
+    # GROMACS-like walkers write 21 (and fewer): the frame-count check warns (it is
+    # a warning without strict_failures) and the core keeps the real counts.
+    it0 = [GMX_FRAMES, 99, 13]  # walker 1 fails
+    it1 = [17, GMX_FRAMES, 9]
     monkeypatch.setattr(
         core_mod,
         "run_iteration_parallel",
-        _fake_gromacs_runner(topology, GMX_FRAMES, [True, False, True]),
+        _fake_gromacs_runner(topology, it0, [True, False, True]),
     )
     out = core.run_iteration([None, None, None])
-    assert core.feature_segment_lengths == [[GMX_FRAMES, GMX_FRAMES]]
-    assert [len(f) for f in core.feature_memory] == [2 * GMX_FRAMES]
+    assert core.feature_segment_lengths == [[GMX_FRAMES, 13]]
+    assert [len(f) for f in core.feature_memory] == [GMX_FRAMES + 13]
 
     # Iteration 1: all three survive.
     monkeypatch.setattr(
         core_mod,
         "run_iteration_parallel",
-        _fake_gromacs_runner(topology, GMX_FRAMES, [True, True, True]),
+        _fake_gromacs_runner(topology, it1, [True, True, True]),
     )
     core.run_iteration(out["walkers"])
-    assert core.feature_segment_lengths == [
-        [GMX_FRAMES, GMX_FRAMES],
-        [GMX_FRAMES, GMX_FRAMES, GMX_FRAMES],
-    ]
+    assert core.feature_segment_lengths == [[GMX_FRAMES, 13], it1]
 
     # The model was fitted on the real per-walker segments, never on step//stride.
-    assert fit_lengths == [[GMX_FRAMES] * 2, [GMX_FRAMES] * 5]
+    assert fit_lengths == [[GMX_FRAMES, 13], [GMX_FRAMES, 13, *it1]]
     # Every VAMP-2 call (feature-type ranking, column selection, CV scoring)
     # saw whole walkers only.
     assert seen_lengths, "VAMP-2 scoring paths were not exercised"
-    assert all(lengths and set(lengths) == {GMX_FRAMES} for lengths in seen_lengths)
+    walkers = {GMX_FRAMES, 13, *it1}  # the real per-walker counts
+    assert all(lengths and set(lengths) <= walkers for lengths in seen_lengths), sorted(
+        {tuple(x) for x in seen_lengths}
+    )
+    assert [GMX_FRAMES, 13, *it1] in seen_lengths  # the pooled memory, walker by walker
 
     # A resume rebuilds the same segment bookkeeping from the stored frame records.
     memory = [np.array(f) for f in core.feature_memory]
     core._restore_feature_memory_from_history()
-    assert core.feature_segment_lengths == [
-        [GMX_FRAMES, GMX_FRAMES],
-        [GMX_FRAMES, GMX_FRAMES, GMX_FRAMES],
-    ]
+    assert core.feature_segment_lengths == [[GMX_FRAMES, 13], it1]
     for restored, original in zip(core.feature_memory, memory, strict=True):
         np.testing.assert_allclose(restored, original)
 
