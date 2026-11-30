@@ -12,22 +12,59 @@ not measured optima. Check them on your own system before a long run.
 
 On 48-core nodes, two walkers of 24 threads each gave 21-29 % more aggregate ns/day
 than one walker of 48 threads (+29 % for the 40k-atom system, +21 % for the
-96k-atom one). Each walker must get its own contiguous half of the node: with `srun`, use
-`--cpus-per-task=24 --exact --distribution=block:block --cpu-bind=cores` in the
-launcher, and give each `mdrun` its own `-pinoffset` when it runs with `-pin on`
-(GROMACS numbers cores from 0 for the whole node, so two walkers without offsets
-pin onto the same cores). Benchmark one and two walkers per node for your system
-before a long run: the gain was smaller for the larger system.
+96k-atom one). Benchmark one and two walkers per node for your system before a long
+run: the gain was smaller for the larger system.
 
-## Set `gromacs_mdrun_ntomp` explicitly
+Each walker must stay on its own contiguous half of the node. With `srun`, use
+`--cpus-per-task=24 --exact --distribution=block:block --cpu-bind=cores` in
+`gromacs_mdrun_launcher`. **Pinning needs care.** TRAILS-MD starts every walker's
+`mdrun` with the same command line and has no per-walker `-pinoffset` setting
+(`gromacs_mdrun_extra_args` is the same for all walkers). GROMACS numbers cores from
+0 for the whole node, so with `gromacs_mdrun_pin: "on"` two walkers on one node pin
+onto the same cores. Either leave `gromacs_mdrun_pin` unset (or `"off"`) and rely on
+the step's CPU binding from `srun`, or add the offset on the node, with a wrapper as
+the last element of the launcher (next section). The AdK numbers above were measured
+with `-pin on` and such a wrapper; pinning off was not benchmarked.
 
-Without it, `-ntomp` falls back to `OMP_NUM_THREADS`, then `SLURM_CPUS_PER_TASK`, of
-the environment the walker inherits. A batch script often sets `OMP_NUM_THREADS` to
-the whole node for the head process' analysis, which then gives every walker that
-many threads: with two walkers per node, twice as many threads as cores. 1.2.0 logs
-the fallback as a WARNING in the run header and records the value used in
-`provenance.json`, but only an explicit `gromacs_mdrun_ntomp` (24 in the layout
-above) makes the thread count part of the configuration.
+## Threads: `gromacs_mdrun_ntomp` and `OMP_NUM_THREADS`
+
+Set `gromacs_mdrun_ntomp` explicitly (24 in the layout above). Without it, `-ntomp`
+falls back to `OMP_NUM_THREADS`, then `SLURM_CPUS_PER_TASK`, of the environment the
+walker inherits (1.2.0 logs the fallback as a WARNING in the run header and records
+the value in `provenance.json`).
+
+Setting it is not enough when the batch script exports `OMP_NUM_THREADS` for the
+head process' analysis (e.g. 48): the engine passes the whole environment to
+`mdrun`, and GROMACS stops with a fatal error when `OMP_NUM_THREADS` and `-ntomp`
+differ. Do one of the following:
+
+- do not export `OMP_NUM_THREADS` in the batch script (the head's numerical
+  libraries then choose their own thread counts), or export it equal to
+  `gromacs_mdrun_ntomp`, which also limits the head's analysis to that many threads;
+- or set it per walker on the node, in a wrapper that ends the launcher.
+
+A minimal node-side wrapper (the AdK campaign used a longer version of this):
+
+```bash
+#!/bin/bash
+# mdrun_node.sh -- last element of engine.gromacs_mdrun_launcher, e.g.
+#   [srun, --nodes=1, --ntasks=1, --cpus-per-task=24, --exact,
+#    --distribution=block:block, --cpu-bind=cores, /abs/path/mdrun_node.sh]
+# Runs the "gmx mdrun ..." command it is given on the node srun chose.
+args=("$@")
+for ((j = 0; j < ${#args[@]}; j++)); do       # OMP_NUM_THREADS must equal -ntomp
+    [[ ${args[j]} == -ntomp ]] && export OMP_NUM_THREADS=${args[j + 1]}
+done
+allowed=$(awk '/^Cpus_allowed_list/ {print $2}' /proc/self/status)   # e.g. 24-47
+if [[ " $* " == *" -pin on "* && " $* " != *" -pinoffset "* ]]; then
+    [[ $allowed =~ ^([0-9]+)-([0-9]+)$ ]] || { echo "non-contiguous cores $allowed" >&2; exit 3; }
+    args+=(-pinoffset "${BASH_REMATCH[1]}" -pinstride 1)   # pin inside this step's cores
+fi
+exec "${args[@]}"
+```
+
+The node preflight of a multi-node run checks that this path resolves on every node
+before any MD.
 
 ## Refit interval: about 20 ns of new data
 
@@ -102,7 +139,10 @@ rectangular box sized for the start structure can let an extended conformation
 reach its own periodic image. The AdK pilot's rectangular box had a minimum image
 distance of 64.0 A against a 62.9 A start span plus a 10 A cut-off; plain-MD
 controls in it came within the cut-off of their own image in 9.3 % (open) and 5.5 %
-(closed) of frames, and the systems were rebuilt in a rhombic dodecahedron.
+(closed) of frames. The adaptive runs reached image contact too: in six of the eight
+~1 µs pilot runs some frames came closer than the cut-off, down to 2.5 A, in up to
+12.7 % of a run's frames (only two runs stayed above 10 A). The systems were rebuilt
+in a rhombic dodecahedron.
 
 TRAILS-MD checks this twice. At start-up it warns when the box's minimum image
 distance is smaller than the start structure's heavy-atom span plus the cut-off

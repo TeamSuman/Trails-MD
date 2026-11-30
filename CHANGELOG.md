@@ -366,7 +366,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   and `provenance.json` alone (a run stopped in preflight) are kept and reused, as
   in 1.1.
 - **Iteration 0 is always checkpointed**, also with `checkpoint_freq: 0` (which now
-  disables periodic checkpoints only). With any `checkpoint_freq >= 1` iteration 0
+  disables the periodic and final checkpoints only). With any `checkpoint_freq >= 1` iteration 0
   was already a checkpoint iteration, so those runs write the same checkpoints as in
   1.1.
 - **`adaptive_model.tica_min_frames_per_feature`** (default `None`: unchanged
@@ -423,10 +423,18 @@ All notable changes to Trails-MD are documented here. The format is based on
 ### Known issues
 
 - **`--resume N` with N not the newest checkpoint** leaves the newer checkpoints of
-  the abandoned run in place; a later save can reuse such a directory and pruning
-  can keep a stale one, so a later `--resume latest` can load stale state. Use
-  `--resume latest`, or move the newer `checkpoints/iter_*` directories aside by
-  hand before resuming from an older one.
+  the abandoned run in place; pruning can keep a stale one, so a later `--resume
+  latest` can load stale state. A save also reuses an existing `iter_N` directory
+  that still holds its old completion marker (`format_version`) while the files are
+  rewritten, so a kill during that rewrite leaves a mixed checkpoint that looks
+  complete. Use `--resume latest`, or move the newer `checkpoints/iter_*`
+  directories aside by hand before resuming from an older one.
+- **Checkpoint durability on power loss.** The checkpoint's data files are written
+  to a temporary file, fsynced and renamed, but the completion marker
+  (`format_version`), `history_chain.json` and the checkpoint directory are not
+  fsynced: after a node power loss or file-system client failure (not a process
+  kill), a checkpoint can look complete while a rename inside it was not yet
+  durable.
 - **The fit-pool cap is counted in history entries.** `max_adaptive_memory_frames`
   is converted into a number of iterations from the length of the first kept
   entry, so when entries differ in length (variable walker counts, or one iteration
