@@ -661,3 +661,42 @@ def test_probe_cmdline_read_is_bounded(monkeypatch):
     while time.monotonic() < deadline and head_node._read_cmdline(os.getpid()) is None:
         time.sleep(0.05)
     assert head_node._read_cmdline(os.getpid())
+
+
+def test_probe_stuck_sampler_bounded_and_not_duplicated(monkeypatch):
+    """m5: a sampler stuck in some other /proc read (here the snapshot) delays
+    stop() by at most STOP_JOIN_S, and no second sampler starts while it is alive,
+    so iterations do not pile up blocked threads."""
+    import threading
+
+    from trails_md.execution import head_node
+
+    release = threading.Event()
+
+    def stuck_snapshot():
+        release.wait(60)
+        return {}
+
+    monkeypatch.setattr(head_node, "_snapshot", stuck_snapshot)
+    monkeypatch.setattr(head_node, "_LAST_PROBE_THREAD", None)
+    try:
+        before = threading.active_count()
+        first = head_node.HeadNodeProbe(settle=0.0, window=0.1, poll=0.05, fallback_after=0.3)
+        first.start()
+        time.sleep(0.1)
+        t0 = time.monotonic()
+        assert isinstance(first.stop(), dict)
+        assert time.monotonic() - t0 < 2.5  # STOP_JOIN_S = 1 s (1.1 waited 10 s)
+        assert first._thread is not None and first._thread.is_alive()  # still stuck
+        for _ in range(3):  # later iterations: head-only report, no new sampler
+            probe = head_node.HeadNodeProbe(settle=0.0, window=0.1, poll=0.05, fallback_after=0.3)
+            probe.start()
+            assert probe._thread is None
+            t0 = time.monotonic()
+            assert isinstance(probe.stop(), dict)
+            assert time.monotonic() - t0 < 1.0
+        assert threading.active_count() <= before + 1
+    finally:
+        release.set()
+    first._thread.join(5.0)
+    assert not first._thread.is_alive()

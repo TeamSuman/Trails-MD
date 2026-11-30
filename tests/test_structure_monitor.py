@@ -751,10 +751,11 @@ def test_core_monitor_failure_marks_iteration_na(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(core_mod, "run_iteration_parallel", _contact_runner({(1, 7)}))
     monkeypatch.setattr(SM.StructureMonitor, "CHUNK", 4)
     real = SM.StructureMonitor._process
-    state = {"fail": True}
+    state = {"fail": True, "calls": 0}
 
     def flaky(self, *args, **kwargs):
         if state["fail"]:
+            state["calls"] += 1
             raise ValueError("injected")
         return real(self, *args, **kwargs)
 
@@ -767,7 +768,7 @@ def test_core_monitor_failure_marks_iteration_na(tmp_path, monkeypatch, caplog):
     warns = [r.message for r in caplog.records if "structure monitor failed" in r.message]
     assert len(warns) == 1 and "ValueError" in warns[0], warns
     # No second attempt: the failed recording is not re-read from the trajectories.
-    assert not [r for r in caplog.records if "reads the iteration's trajectories" in r.message]
+    assert state["calls"] == 1
     off = TrailsMDCore(_core_config(tmp_path, top, structure_monitor=False, outdir=str(tmp_path / "off")))
     off.run_iteration([None, None])
     np.testing.assert_array_equal(
