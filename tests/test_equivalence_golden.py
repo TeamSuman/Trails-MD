@@ -31,15 +31,27 @@ BLAS summation order, so ``test_matches_golden`` SKIPS, naming the difference, w
 the Python, numpy, scipy, scikit-learn, torch or deeptime version or the CPU model
 differs from the golden's header. Run it on that partition with that environment.
 
-Not covered: restoring the GLOBAL Python/NumPy/torch RNG on resume
-(``restore_rng_state``). No 1.1.0 path in these configurations draws from it after
-a resume (models reseed torch per fit; spawners and pruning use instance
-generators), so dropping that restore passes this test; it needs its own unit test.
+Not covered here: restoring the GLOBAL Python/NumPy/torch RNG on resume
+(``restore_rng_state``). No path in these configurations draws from it after a
+resume (models reseed torch per fit; spawners and pruning use instance generators),
+so dropping that restore passes this test; ``tests/test_run_robustness.py::
+test_restore_restores_global_rng_state`` covers it.
 
-A behaviour change that cannot keep this record belongs behind a config option
-defaulting to the old behaviour (CHANGELOG "Behaviour"), not in a regenerated golden
-file. Any edit to ``tools/record_golden.py`` fails ``test_golden_header_names_the_
-source`` until the golden is regenerated from 8b1046b's ``trails_md/``.
+Resumed rows (1.2.0 ruling on items 2.17/2.18). 1.1.0 restored the feature memory
+as float64 and re-pruned it from the whole history, so its resumed runs were not
+the uninterrupted run. Only the resumed variants' ``resumed``, ``iterations``,
+``output_log`` and ``refit_log`` were regenerated, with
+``tools/record_golden.py --update-resumed`` (which cannot write the uninterrupted
+variant or a resumed variant's ``before_stop``); the header's ``resumed_rows``
+names the commit that wrote them. ``test_golden_resumed_rows_match_uninterrupted``
+checks that every resumed variant now equals the uninterrupted run to the
+tolerances above.
+
+Any other behaviour change that cannot keep this record belongs behind a config
+option defaulting to the old behaviour (CHANGELOG "Behaviour"), not in a
+regenerated golden file. Any edit to ``tools/record_golden.py`` fails
+``test_golden_header_names_the_source`` until the resumed rows are regenerated
+with the edited recorder (the uninterrupted rows stay those of 8b1046b).
 """
 
 from __future__ import annotations
@@ -246,11 +258,48 @@ def test_golden_header_names_the_source():
     assert header["trails_md_dirty"] is False
     assert header["trails_md_version"] == "1.1.0"
     assert header["trails_md_py_sha1"]["trails_md/core.py"]
+    # The resumed rows were rewritten (2.17/2.18 ruling) by a later commit; the
+    # recorder that did so is the pinned one. The uninterrupted rows keep 8b1046b's.
+    resumed = header.get("resumed_rows")
+    pinned = header["recorder_sha1"]
+    if resumed is not None:
+        assert resumed["source_commit"] and not resumed["source_commit"].startswith("8b1046b")
+        assert resumed["variants"] == ["resume_ckpt3", "resume_ckpt2_rerun3", "resume_ckpt6"]
+        assert sorted(resumed["configs"]) == sorted(_golden()["configs"])
+        pinned = resumed["recorder_sha1"]
     # The golden was made by THIS recorder (CONFIGS, fake engine, fields).
-    assert header["recorder_sha1"] == hashlib.sha1(RECORDER.read_bytes()).hexdigest(), (
+    assert pinned == hashlib.sha1(RECORDER.read_bytes()).hexdigest(), (
         "tools/record_golden.py changed since the golden was recorded: regenerate "
-        "the golden with 8b1046b's trails_md/ and review the diff"
+        "the resumed rows with --update-resumed and review the diff"
     )
+
+
+RESUMED = ("resume_ckpt3", "resume_ckpt2_rerun3", "resume_ckpt6")
+
+
+@pytest.mark.parametrize("config", sorted(_golden()["configs"]))
+def test_golden_resumed_rows_match_uninterrupted(config):
+    """Every resume path continues as the uninterrupted run (to the test tolerances):
+    start structures, per-iteration records and both logs."""
+    variants = _golden()["configs"][config]["variants"]
+    ref = variants["uninterrupted"]
+    by_it = {r["iteration"]: r for r in ref["iterations"]}
+    present = [v for v in RESUMED if v in variants]
+    assert present, "the golden has no resume case for this configuration"
+    diffs: list[str] = []
+    for name in present:
+        var = variants[name]
+        nxt = var["resumed"]["next_iteration"]
+        if var["resumed"]["walker_sha256"] != by_it[nxt - 1]["walker_sha256"]:
+            diffs.append(f"{name}: resumed start structures differ")
+        its = [r["iteration"] for r in var["iterations"]]
+        if its != list(range(nxt, len(ref["iterations"]))):
+            diffs.append(f"{name}: iterations {its}")
+        for rec in var["iterations"]:
+            diffs += compare(by_it[rec["iteration"]], rec, f"{name}/it{rec['iteration']}")
+        for table in ("output_log", "refit_log"):
+            diffs += compare(ref[table], var[table], f"{name}/{table}")
+    assert not diffs, f"{len(diffs)} difference(s):\n" + "\n".join(diffs[:60])
 
 
 @pytest.mark.parametrize("config", sorted(_golden()["configs"]))

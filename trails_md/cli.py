@@ -103,14 +103,31 @@ def run(
     resume: str | int | None = None,
     ignore_missing_history: bool = False,
 ) -> tuple[Path, int]:
-    from trails_md.core import TrailsMDCore
+    from trails_md.core import IncompleteRunError, TrailsMDCore
 
-    sampler = TrailsMDCore(config, resume=resume is not None)
-    lock_fd = acquire_run_lock(sampler.outdir)
+    lock_fd = None
     try:
+        try:
+            sampler = TrailsMDCore(config, resume=resume is not None)
+        except IncompleteRunError as exc:
+            # A fresh run whose outdir holds only the iteration dirs of a run that
+            # completed nothing (e.g. a walker failure in iteration 0, before the
+            # first checkpoint): move them aside -- under the run lock, so a live
+            # head's iteration is never touched -- and start.
+            lock_fd = acquire_run_lock(exc.outdir)
+            from trails_md.core import fresh_run_guard
+
+            try:
+                fresh_run_guard(exc.outdir)  # re-check under the lock
+            except IncompleteRunError as again:
+                again.move_aside()
+            sampler = TrailsMDCore(config, resume=False)
+        if lock_fd is None:
+            lock_fd = acquire_run_lock(sampler.outdir)
         return _run_locked(sampler, iterations, resume, ignore_missing_history)
     finally:
-        os.close(lock_fd)
+        if lock_fd is not None:
+            os.close(lock_fd)
 
 
 def _log_thread_counts() -> None:
@@ -206,8 +223,9 @@ def _run_locked(
 def check_config(config: dict[str, Any]) -> Path:
     from trails_md.core import TrailsMDCore
 
-    # check-config only validates; it never writes iterations, so a used outdir is fine.
-    sampler = TrailsMDCore(config, resume=True)
+    # check-config only validates: a used outdir is fine, and nothing is written
+    # (no outdir, output.log header or checkpoints/ directory).
+    sampler = TrailsMDCore(config, resume=True, check_only=True)
     sampler.validate_preflight()
     return sampler.outdir
 

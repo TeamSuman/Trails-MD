@@ -73,8 +73,12 @@ def test_cli_run_without_resume_refuses_used_outdir(tmp_path, monkeypatch):
 
     _stop_after_construction(monkeypatch)
     (tmp_path / "iter_0").mkdir()
+    # A completed iteration (its checkpoint). An iter_0 alone is a run that died in
+    # iteration 0: cli.run moves it aside and starts (test_run_robustness).
+    (tmp_path / "checkpoints" / "iter_0").mkdir(parents=True)
     with pytest.raises(FileExistsError, match="iter_0"):
         cli.run(minimal_config_dict(tmp_path), iterations=1)
+    assert (tmp_path / "iter_0").is_dir()
 
 
 def test_cli_run_with_resume_passes_guard(tmp_path, monkeypatch):

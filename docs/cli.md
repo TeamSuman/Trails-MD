@@ -20,6 +20,34 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
 | `--check` | off | Preflight only: validate inputs/engine/settings, then exit without running MD. |
 | `--log-level` | `WARNING` | Python logging level (`CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG`). |
 
+### Fresh runs, resumes and the output directory
+
+- **A fresh run refuses a used outdir**: one holding a checkpoint under
+  `checkpoints/`, a data row in `output.log`, or both with `iter_*` directories. Use a
+  new outdir or `--resume`. A header-only `output.log` and an empty `checkpoints/`
+  (a run that stopped in preflight) do not count; the header is rewritten.
+- **A run that died before completing iteration 0** (e.g. a walker on a bad node)
+  leaves `iter_*` directories with no logged row and no checkpoint. Running the same
+  command again moves them to `<outdir>/incomplete_<UTC time>/` (with a WARNING) and
+  starts; no manual clean-up is needed.
+- **Iteration 0 is always checkpointed**, whatever `checkpoint_freq` (also `0`).
+- **Resume is equivalent to the uninterrupted run**: the checkpoint holds the
+  pruned feature memory (which history iterations it keeps, their frame counts),
+  the failure count and the global and instance RNG states. A checkpoint written
+  before 1.2.0 lacks the memory: it is rebuilt from the history with the WARNING
+  `resume from pre-1.2 checkpoint: feature memory rebuilt; not bit-equivalent`.
+- **Settings changed since the checkpoint** are listed in one WARNING
+  (`N setting(s) differ from checkpoint iter_K: key: old -> new; ...`), nested keys
+  by dotted path; the run continues with the new values. With `strict_resume: true`
+  the resume is refused instead. Not compared (they may legitimately change at a
+  resume): `outdir`, `strict_resume`, `checkpoint_freq`, `checkpoint_keep`,
+  `execution.*`, and the stop criteria `spawning.convergence_patience`,
+  `msm.convergence_criteria`, `msm.convergence_mode`, `msm.convergence_patience`.
+  `--iterations` and `--log-level` are command-line flags, never compared.
+- **A torn last `output.log` row** (cut short by a kill) is dropped on resume.
+- **`--check` writes nothing**: no outdir, no `output.log` header, no
+  `checkpoints/`.
+
 ## `trails-md-init`
 
 Write a fully-annotated starter input file.

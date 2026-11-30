@@ -181,7 +181,9 @@ fault-tolerance guidance.
 | --- | --- | --- |
 | `outdir` | `runs/sampler_output` | Output directory. |
 | `random_seed` | `42` | Global seed. |
-| `checkpoint_freq` | `1` | Checkpoint every N iterations. `0` disables checkpointing (logged loudly at startup). |
+| `checkpoint_freq` | `1` | Checkpoint every N iterations; iteration 0 and the last completed iteration are always checkpointed. `0` disables periodic checkpointing (only iteration 0 is checkpointed; logged loudly at startup). |
+| `checkpoint_keep` | `None` | Keep only the newest N checkpoints (`None`: all). The oldest kept one is made self-contained; a pruned directory is renamed before it is deleted, so a kill never leaves a half-deleted `iter_N`. |
+| `strict_resume` | `false` | On `--resume`, the settings saved in the checkpoint are compared key by key (dotted paths) with this config. `false`: one WARNING lists every changed setting and the run continues with the new values; `true`: the resume is refused. Not compared: `outdir`, `strict_resume`, `checkpoint_freq`, `checkpoint_keep`, `execution.*`, `spawning.convergence_patience`, `msm.convergence_criteria`, `msm.convergence_mode`, `msm.convergence_patience` (`trails_md.core.RESUME_IGNORED_SETTINGS`). A checkpoint written before 1.2.0 holds no settings: a WARNING says they cannot be compared. The default is `trails_md.config.STRICT_RESUME_DEFAULT`. |
 | `min_success_fraction` | `1.0` | Fraction of walkers that must succeed to proceed; `< 1.0` tolerates transient failures (see [Execution](execution.md)). |
 | `save_features` | `true` | Write the extracted input features (`features.npz`) per iteration. |
 | `system.initial_trajectory` | `None` | Seed the sampling history from an existing trajectory instead of the single input structure. |

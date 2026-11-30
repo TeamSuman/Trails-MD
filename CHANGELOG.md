@@ -35,6 +35,46 @@ All notable changes to Trails-MD are documented here. The format is based on
   dropped with one WARNING per entry instead of being cut every `step//stride`
   frames, which stitched walkers together whenever the real frame count differed.
   Entries written by 1.1 carry matching records (checked on campaign checkpoints).
+- **A resumed run now continues exactly as the uninterrupted run.** 1.1 did not
+  checkpoint the pruned feature memory: a restore rebuilt it from the whole history
+  and re-pruned it in one draw, so after pruning (more history iterations than
+  `max_adaptive_memory_frames` allows) it held other iterations than the live run
+  (golden record, restore at 6: [71, 71, 71, 71, 71] frames instead of
+  [71, 71, 50, 71, 71]), and the refit and spawns after the resume differed. It also
+  rebuilt the memory as float64 where the live run keeps float32, so every refit
+  after a resume differed in the 6th-9th digit (VAMPNet grid bounds in the 3rd). The
+  checkpoint now holds the kept history iterations and their per-walker frame counts
+  (`sampler_state["feature_memory_iterations"]`, `["feature_segment_lengths"]`); the
+  restore takes exactly those entries, in their stored dtype, without re-pruning.
+  A 1.1 checkpoint is rebuilt as before (float32 kept) with one WARNING
+  `resume from pre-1.2 checkpoint: feature memory rebuilt; not bit-equivalent`. Only
+  the resumed rows of the golden record were regenerated (`tools/record_golden.py
+  --update-resumed`); they now equal the uninterrupted rows.
+- **Failure count across a resume.** `n_failed` continues from the count saved in
+  the checkpoint instead of re-reading `output.log` (a log holding an iteration
+  twice, as an older version's resume left it, was counted twice); a 1.1 checkpoint
+  re-reads the log counting each iteration once. A segment that OpenMM (non-strict)
+  recovered by a minimised restart now counts in `n_failed`: the engine leaves
+  `<trajectory>.recovered` and the core logs a WARNING naming the walkers
+  (`failed_walkers` still counts walkers that failed).
+- **Checkpoint pruning never leaves a half-deleted checkpoint.** A pruned
+  `checkpoints/iter_N` is renamed to `.pruning_iter_N` before it is deleted; a kill
+  during the deletion leaves only the hidden directory, which the next prune removes.
+- **Outdir guard.** A fresh run also refuses an outdir holding a checkpoint or a
+  logged `output.log` row (1.1 looked only for `iter_*` directories). `trails-md
+  --check` no longer writes into the outdir (1.1 created the outdir, an
+  `output.log` header and `checkpoints/`).
+- **A run that died in iteration 0 restarts without clean-up.** Its `iter_*`
+  directories (no logged row, no checkpoint) are moved to
+  `<outdir>/incomplete_<UTC time>/` under the run lock when the same command is run
+  again (1.1 refused the outdir: two pilot runs needed a manual move-aside).
+- **Torn `output.log` row.** On resume, a last row without its newline (or a row
+  with fewer fields than the header) is dropped with a WARNING; 1.1 kept a torn
+  `1` of `12` as a row of iteration 1. 1.1 logs and logs with the 1.2 monitor
+  columns are both handled (the row width is the file's own header's).
+- **Restore keeps the projection of a history entry saved without features** (older
+  checkpoints): it cannot be re-projected and keeps its stored projection with a
+  WARNING, instead of leaving the spawning pool.
 
 ### Performance
 
@@ -82,6 +122,13 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
+- **`strict_resume`** (default `false`, `trails_md.config.STRICT_RESUME_DEFAULT`). On
+  `--resume` the settings saved in the checkpoint (new in 1.2.0) are compared key by
+  key, nested keys by dotted path; one WARNING lists every changed setting
+  (`key: old -> new`). With `true` the resume is refused. Keys that may legitimately
+  change at a resume are not compared: `outdir`, `strict_resume`, `checkpoint_freq`,
+  `checkpoint_keep`, `execution.*` and the stop criteria
+  (`spawning.convergence_patience`, `msm.convergence_*`).
 - **Per-iteration structure monitor** (`structure_monitor`, default on, log only). For
   every new frame, on the protein's heavy atoms made whole: the minimum distance to
   the protein's own periodic images, the radius of gyration and the largest
@@ -147,6 +194,10 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Behaviour
 
+- **Iteration 0 is always checkpointed**, also with `checkpoint_freq: 0` (which now
+  disables periodic checkpoints only). With any `checkpoint_freq >= 1` iteration 0
+  was already a checkpoint iteration, so those runs write the same checkpoints as in
+  1.1.
 - **`adaptive_model.tica_min_frames_per_feature`** (default `None`: unchanged
   sampling). When set, the first TICA fit waits until the fit pool holds that many
   lagged pairs per feature (pairs at `lagtime`, not frames); until then the map is a PCA of the same features,

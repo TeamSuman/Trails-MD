@@ -416,6 +416,11 @@ class OpenMMEngine(MDEngine):
         traj_out_str = str(traj_out)
         if os.path.exists(traj_out_str):
             os.remove(traj_out_str)
+        # Written when this segment is recovered by a minimised restart (below);
+        # the core counts it in n_failed. A stale one from an earlier attempt goes.
+        recovered_marker = traj_out_str + ".recovered"
+        if os.path.exists(recovered_marker):
+            os.remove(recovered_marker)
 
         start_positions, start_box_vectors = self._split_start_state(start_coords)
         start_velocities = (
@@ -507,6 +512,8 @@ class OpenMMEngine(MDEngine):
             self.simulation.currentStep = 0
             self.simulation.step(steps)
             success = True
+            with open(recovered_marker, "w", encoding="utf-8") as handle:
+                handle.write(f"recovered by a minimised restart after: {e}\n")
 
         if success and self.save_endstate:
             self._write_endstate(traj_out_str)

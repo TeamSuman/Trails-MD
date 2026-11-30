@@ -54,6 +54,27 @@ was started without them; ``main()`` also limits the BLAS/OpenMP pools
 Usage::
 
     python tools/record_golden.py --out golden.json [--configs density_pca ...]
+
+Regenerating only the resumed-path rows (``--update-resumed GOLDEN``)::
+
+    python tools/record_golden.py --update-resumed tests/golden/run_1_1_8b1046b.json \
+        --out NEW.json --source-commit <commit of the trails_md/ that runs>
+
+The 1.2.0 ruling for items 2.17/2.18 (resume restored feature memory as float64 and
+re-pruned it, so a resumed run was not the uninterrupted one) allows regenerating
+the resumed variants only. This mode reruns the three resume variants of each
+configuration and replaces their ``resumed``, ``iterations``, ``output_log`` and
+``refit_log`` (log rows restricted to the golden's own columns). It never writes
+the ``uninterrupted`` variant, and it refuses (exit 1, nothing written) when:
+
+- the rerun ``before_stop`` records (iterations run before the stop, on the
+  uninterrupted code path) differ from the golden's -- they are kept as recorded;
+- anything outside those four keys of the resumed variants would change (checked
+  on the JSON text of everything else, before and after).
+
+The header keeps the original recording's fields (8b1046b) and gains
+``resumed_rows`` naming the commit, recorder and environment that wrote the
+resumed rows.
 """
 
 from __future__ import annotations
@@ -472,6 +493,64 @@ def resume_agreement(variants: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+RESUMED_VARIANTS = VARIANTS[1:]
+# Keys of a resumed variant that --update-resumed may replace.
+RESUMED_KEYS = ("resumed", "iterations", "output_log", "refit_log")
+
+
+def _restrict_table(new: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
+    """``new`` log table limited to ``old``'s columns (later columns are not pinned)."""
+    cols = list(old["columns"])
+    rows = [{k: v for k, v in row.items() if k in cols} for row in new["rows"]]
+    return {"columns": cols, "rows": rows}
+
+
+def _without_resumed_rows(record: dict[str, Any]) -> str:
+    """JSON text of everything --update-resumed must leave byte-identical."""
+    import copy
+
+    rest = copy.deepcopy(record)
+    rest["header"].pop("resumed_rows", None)
+    for cfg in rest["configs"].values():
+        cfg.get("info", {}).pop("resume_agreement", None)
+        for variant in RESUMED_VARIANTS:
+            for key in RESUMED_KEYS:
+                cfg["variants"][variant].pop(key, None)
+    return json.dumps(rest, indent=1, sort_keys=True)
+
+
+def update_resumed(
+    golden: dict[str, Any], configs: list[str], work: Path
+) -> tuple[dict[str, Any], list[str]]:
+    """Rerun the resumed variants; return (updated record, refusal reasons)."""
+    import copy
+
+    updated = copy.deepcopy(golden)
+    problems: list[str] = []
+    for name in configs:
+        cfg_rec = updated["configs"][name]
+        for variant in RESUMED_VARIANTS:
+            print(f"  {name}/{variant} ...", flush=True)
+            new = run_variant(name, variant, work)
+            old = cfg_rec["variants"][variant]
+            if new["before_stop"] != old["before_stop"]:
+                problems.append(
+                    f"{name}/{variant}: before_stop (uninterrupted code path) differs "
+                    "from the golden"
+                )
+                continue
+            old["resumed"] = new["resumed"]
+            old["iterations"] = new["iterations"]
+            for table in ("output_log", "refit_log"):
+                old[table] = _restrict_table(new[table], old[table])
+        cfg_rec.setdefault("info", {})["resume_agreement"] = resume_agreement(
+            cfg_rec["variants"]
+        )
+    if _without_resumed_rows(updated) != _without_resumed_rows(golden):
+        problems.append("a key outside the resumed rows would change")
+    return updated, problems
+
+
 def record_config(name: str, work: Path) -> dict[str, Any]:
     variants = {v: run_variant(name, v, work) for v in VARIANTS}
     return {
@@ -587,6 +666,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--configs", nargs="+", default=list(CONFIGS), choices=list(CONFIGS))
     parser.add_argument("--workdir", type=Path, default=None)
     parser.add_argument("--keep", action="store_true", help="keep the run directories")
+    parser.add_argument(
+        "--update-resumed",
+        type=Path,
+        default=None,
+        metavar="GOLDEN",
+        help="rewrite only the resumed-variant rows of GOLDEN (see the module doc)",
+    )
+    parser.add_argument(
+        "--source-commit",
+        default=None,
+        help="commit of the trails_md/ that runs (recorded with --update-resumed; "
+        "needed when running from a git archive)",
+    )
+    parser.add_argument(
+        "--reason",
+        default="1.2.0 items 2.17/2.18: resume restores the checkpointed feature "
+        "memory (kept iterations, stored dtype)",
+    )
     args = parser.parse_args(argv)
 
     limiter = _pin_threads()  # noqa: F841 - kept alive for the whole recording
@@ -599,6 +696,8 @@ def main(argv: list[str] | None = None) -> int:
 
     work = args.workdir or Path(tempfile.mkdtemp(prefix="trails_golden_"))
     work.mkdir(parents=True, exist_ok=True)
+    if args.update_resumed is not None:
+        return _main_update_resumed(args, work)
     record: dict[str, Any] = {
         "header": {
             "format_version": FORMAT_VERSION,
@@ -632,6 +731,59 @@ def main(argv: list[str] | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     print(f"wrote {args.out}", flush=True)
+    return 0
+
+
+def _main_update_resumed(args: argparse.Namespace, work: Path) -> int:
+    golden = json.loads(args.update_resumed.read_text())
+    unknown = [c for c in args.configs if c not in golden["configs"]]
+    if unknown:
+        print(f"REFUSED: configs not in the golden: {unknown}", flush=True)
+        return 1
+    try:
+        updated, problems = update_resumed(golden, args.configs, work)
+    finally:
+        if not args.keep and args.workdir is None:
+            shutil.rmtree(work, ignore_errors=True)
+    if problems:
+        print("REFUSED (nothing written):\n  " + "\n  ".join(problems), flush=True)
+        return 1
+    source = _source_header()
+    if args.source_commit is not None:
+        if source["source_commit"] not in (None, args.source_commit):
+            print(
+                f"REFUSED: --source-commit {args.source_commit} but the tree is at "
+                f"{source['source_commit']}",
+                flush=True,
+            )
+            return 1
+        source["source_commit"] = args.source_commit
+    updated["header"]["resumed_rows"] = {
+        "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "reason": args.reason,
+        "configs": list(args.configs),
+        "variants": list(RESUMED_VARIANTS),
+        "keys": list(RESUMED_KEYS),
+        **{
+            k: source[k]
+            for k in (
+                "recorder_sha1",
+                "recorder_git_status",
+                "trails_md_file",
+                "trails_md_version",
+                "source_commit",
+                "trails_md_dirty",
+                "trails_md_py_sha1_combined",
+            )
+        },
+        **_env_header(),
+    }
+    for name in args.configs:
+        agreement = updated["configs"][name]["info"]["resume_agreement"]
+        print(f"{name}: resume_agreement {json.dumps(agreement, sort_keys=True)}", flush=True)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(updated, indent=1, sort_keys=True) + "\n")
+    print(f"wrote {args.out} (resumed rows only)", flush=True)
     return 0
 
 

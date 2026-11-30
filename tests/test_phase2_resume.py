@@ -412,7 +412,9 @@ def test_final_checkpoint_disabled_when_freq_zero(tmp_path, topology, monkeypatc
     cfg = _config(tmp_path, topology, checkpoint_freq=0)
     _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
     cli.run(cfg, 3)
-    assert _ckpts(tmp_path / "run") == []
+    # No periodic or final checkpoint; iteration 0 is always checkpointed (1.2.0,
+    # item 3.3: a run lost after iteration 0 resumes instead of starting over).
+    assert _ckpts(tmp_path / "run") == [0]
 
 
 def test_final_checkpoint_on_convergence_break(tmp_path, topology, monkeypatch, no_engine):

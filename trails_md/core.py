@@ -46,30 +46,168 @@ def refuse_if_compacted(outdir: Path) -> None:
         )
 
 
+# Settings that may legitimately differ between a checkpoint and the config of the
+# run that resumes it; ``restore_checkpoint`` does not report them (nor does
+# ``strict_resume`` refuse them). Dotted paths; an entry also covers every key below
+# it. Where and how walkers are launched, how often checkpoints are kept, when the
+# run stops and the outdir's spelling do not change what is sampled.
+RESUME_IGNORED_SETTINGS: tuple[str, ...] = (
+    "outdir",  # the resumed run's own directory (spelling may differ)
+    "strict_resume",
+    "checkpoint_freq",
+    "checkpoint_keep",
+    "execution",  # scheduler, walltime, partition, workers, head pinning
+    "spawning.convergence_patience",  # stop criteria
+    "msm.convergence_criteria",
+    "msm.convergence_mode",
+    "msm.convergence_patience",
+)
+
+PRE_1_2_MEMORY_WARNING = (
+    "resume from pre-1.2 checkpoint: feature memory rebuilt; not bit-equivalent"
+)
+
+
+def _flatten_settings(value: Any, prefix: str = "") -> dict[str, Any]:
+    """Nested config dict -> {dotted.path: leaf value} (lists are leaves)."""
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, sub in value.items():
+            out.update(_flatten_settings(sub, f"{prefix}.{key}" if prefix else str(key)))
+        return out
+    return {prefix: value}
+
+
+def _resume_ignored(key: str) -> bool:
+    return any(key == ign or key.startswith(ign + ".") for ign in RESUME_IGNORED_SETTINGS)
+
+
+def _setting_text(value: Any) -> str:
+    try:
+        return json.dumps(value)
+    except (TypeError, ValueError):
+        return repr(value)
+
+
+def _log_data_rows(path: Path) -> list[int]:
+    """Iterations of the data rows of an output.log (empty when absent)."""
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        field = line.split("\t", 1)[0]
+        if field.isdigit() and "\t" in line:
+            rows.append(int(field))
+    return rows
+
+
+class IncompleteRunError(FileExistsError):
+    """A fresh run's outdir holds only iteration directories of a run that never
+    completed an iteration (no logged row, no checkpoint): e.g. a walker failure in
+    iteration 0. ``trails_md.cli.run`` moves them aside under the run lock and
+    starts; other callers see the same refusal as for a used outdir."""
+
+    def __init__(self, outdir: Path, dirs: list[Path]):
+        self.outdir = Path(outdir)
+        self.dirs = list(dirs)
+        super().__init__(
+            f"outdir {outdir} holds {len(dirs)} iteration dir(s) ({dirs[0].name}...) "
+            "of a run that completed no iteration (no output.log row, no checkpoint). "
+            "Move them aside or rerun with the trails-md command, which does so."
+        )
+
+    def move_aside(self) -> Path:
+        """Move the incomplete iteration dirs to ``<outdir>/incomplete_<UTC time>/``."""
+        stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+        backup = self.outdir / f"incomplete_{stamp}"
+        suffix = 1
+        while backup.exists():
+            backup = self.outdir / f"incomplete_{stamp}_{suffix}"
+            suffix += 1
+        backup.mkdir()
+        for path in self.dirs:
+            os.replace(path, backup / path.name)
+        logging.warning(
+            "outdir %s: moved %d iteration dir(s) of a run that completed no iteration "
+            "(%s) to %s; starting a fresh run.",
+            self.outdir,
+            len(self.dirs),
+            ", ".join(p.name for p in self.dirs[:5]),
+            backup,
+        )
+        return backup
+
+
+def fresh_run_guard(outdir: Path) -> None:
+    """Refuse a fresh run in an outdir that holds any trace of a completed iteration.
+
+    Used: a checkpoint under ``checkpoints/`` (complete or not), a data row in
+    ``output.log``, or an ``iter_*`` directory next to either. Not used: a
+    header-only ``output.log`` and an empty ``checkpoints/`` (a run stopped before
+    any MD, e.g. in preflight). ``iter_*`` dirs alone (no row, no checkpoint) raise
+    :class:`IncompleteRunError`.
+    """
+    outdir = Path(outdir)
+    if not outdir.is_dir():
+        return
+    hint = "Use a new outdir, or --resume to continue the run."
+    ckpt_root = outdir / "checkpoints"
+    ckpts = (
+        sorted(p.name for p in ckpt_root.iterdir() if p.name.startswith("iter_"))
+        if ckpt_root.is_dir()
+        else []
+    )
+    if ckpts:
+        raise FileExistsError(
+            f"outdir {outdir} already holds checkpoints ({ckpt_root}/{ckpts[-1]}, "
+            f"{len(ckpts)} in all); a fresh run would mix with or overwrite them. {hint}"
+        )
+    rows = _log_data_rows(outdir / "output.log")
+    if rows:
+        raise FileExistsError(
+            f"outdir {outdir} already holds a run: output.log logs {len(rows)} "
+            f"iteration(s) (last {rows[-1]}). {hint}"
+        )
+    dirs = sorted(
+        (p for p in outdir.glob("iter_*") if p.is_dir()), key=lambda p: p.name
+    )
+    if dirs:
+        raise IncompleteRunError(outdir, dirs)
+
+
 class TrailsMDCore:
     """Main orchestrator for the Trails-MD framework."""
 
-    def __init__(self, config_dict: dict[str, Any], resume: bool = False):
+    def __init__(
+        self,
+        config_dict: dict[str, Any],
+        resume: bool = False,
+        check_only: bool = False,
+    ):
+        """``check_only``: validation only (``trails-md --check``); nothing is
+        written, not even the outdir."""
         try:
             self.config = TrailsMDConfig(**config_dict)
         except ValidationError as e:
             logging.error(f"Configuration validation failed: {e}")
             raise
+        # The settings as given, before the run mutates any (adaptive n_bins);
+        # saved in every checkpoint and compared on resume (strict_resume).
+        self._input_settings = self.config.model_dump(mode="json")
 
         self.outdir = Path(self.config.outdir)
-        if not resume and self.outdir.is_dir():
-            used = sorted(p.name for p in self.outdir.glob("iter_*") if p.is_dir())
-            if used:
-                raise FileExistsError(
-                    f"outdir {self.outdir} already contains {used[0]} "
-                    f"({len(used)} iteration dir(s)); a fresh run would mix with or "
-                    "overwrite it. Use a new outdir, or --resume to continue the run."
-                )
-        self.outdir.mkdir(parents=True, exist_ok=True)
+        if not resume and not check_only:
+            fresh_run_guard(self.outdir)
         self.output_log = self.outdir / "output.log"
-        self._ensure_output_log_header()
         # One row per refit of a learned space (see _write_refit_diagnostics).
         self.refit_log = self.outdir / "refit_log.tsv"
+        if not check_only:
+            self.outdir.mkdir(parents=True, exist_ok=True)
+            if not resume and not _log_data_rows(self.output_log):
+                # A header left by a run that never logged a row described that
+                # run's settings: write this run's.
+                self.output_log.unlink(missing_ok=True)
+            self._ensure_output_log_header()
 
         # Initialize SeedManager
         self.seed_manager = SeedManager(self.config.random_seed)
@@ -77,12 +215,15 @@ class TrailsMDCore:
 
         # Initialize Checkpoint Manager
         self.checkpoint_manager = CheckpointManager(
-            str(self.outdir / "checkpoints"), keep=self.config.checkpoint_keep
+            str(self.outdir / "checkpoints"),
+            keep=self.config.checkpoint_keep,
+            create=not check_only,
         )
         if self.config.checkpoint_freq == 0:
             logging.warning(
-                "checkpoint_freq=0: checkpointing is DISABLED. A walltime kill or "
-                "node failure will lose the whole run with nothing to resume from."
+                "checkpoint_freq=0: periodic checkpointing is DISABLED (only iteration 0 "
+                "is checkpointed). A walltime kill or node failure will lose every "
+                "iteration after 0."
             )
 
         # Terminal progress reporter (presentation only).
@@ -182,6 +323,10 @@ class TrailsMDCore:
         # Per-walker frame counts of each feature_memory entry (parallel list, pruned
         # together): lagged pairs must never straddle two walkers' trajectories.
         self.feature_segment_lengths: list[list[int]] = []
+        # History iteration of each feature_memory entry (parallel list, pruned
+        # together). Checkpointed: a restore takes exactly these entries instead of
+        # re-pruning the whole history in one draw (which kept other iterations).
+        self.feature_memory_iterations: list[int] = []
         self.adaptive_space_version = 0
         self.walker_parents = []
         self.last_occupied_bins = None
@@ -346,6 +491,7 @@ class TrailsMDCore:
                 ignore_missing_history=ignore_missing_history,
             )
         )
+        self._check_resume_settings(sampler_state, iteration)
         if self.space_model is not None:
             if hasattr(self.space_model, "ensure_config_defaults"):
                 self.space_model.ensure_config_defaults(
@@ -355,7 +501,7 @@ class TrailsMDCore:
         if (sampler_state or {}).get("selected_feature_type") is not None:
             # The memory rebuilt next holds only entries of the selected type.
             self.selected_feature_type = sampler_state["selected_feature_type"]
-        self._restore_feature_memory_from_history()
+        self._restore_feature_memory_from_history(sampler_state)
         self._restore_walker_parents_from_history()
         self._restore_sampler_state(sampler_state)
         # After the sampler state, so _fs_apply uses the restored feature-selection
@@ -370,7 +516,47 @@ class TrailsMDCore:
         # log holds each iteration once (the re-run appends the row again).
         self._truncate_output_log(iteration)
         self._truncate_refit_log(iteration)
+        if (sampler_state or {}).get("n_failed") is not None:
+            # Counted up to the checkpoint; output.log rows are not re-read (a log
+            # left with a duplicated row by an older version would count it twice).
+            self._failed_so_far = int(sampler_state["n_failed"])
         self._state_prob_cache = {}
+
+    def _check_resume_settings(self, state: dict[str, Any] | None, iteration: int) -> None:
+        """Compare the checkpoint's settings with this run's, key by key.
+
+        Changed settings are listed in one WARNING (``strict_resume``: refused with
+        a ValueError, before anything is restored or rewritten). Keys in
+        ``RESUME_IGNORED_SETTINGS`` are not compared. A checkpoint written before
+        1.2.0 holds no settings: one WARNING says they cannot be compared.
+        """
+        saved = (state or {}).get("config")
+        if not isinstance(saved, dict):
+            logging.warning(
+                "Checkpoint iter_%d holds no settings (written before 1.2.0): settings "
+                "changed since then cannot be detected on this resume.",
+                iteration,
+            )
+            return
+        old, new = _flatten_settings(saved), _flatten_settings(self._input_settings)
+        changes = [
+            f"{key}: {_setting_text(old.get(key, '<unset>'))} -> "
+            f"{_setting_text(new.get(key, '<unset>'))}"
+            for key in sorted(set(old) | set(new))
+            if not _resume_ignored(key) and old.get(key, "<unset>") != new.get(key, "<unset>")
+        ]
+        if not changes:
+            return
+        text = (
+            f"{len(changes)} setting(s) differ from checkpoint iter_{iteration}: "
+            + "; ".join(changes)
+        )
+        if self.config.strict_resume:
+            raise ValueError(
+                f"Resume refused (strict_resume: true): {text}. Restore the checkpoint's "
+                "settings, or set strict_resume: false to continue with the new ones."
+            )
+        logging.warning("Resume: %s. The run continues with the new values.", text)
 
     def _refresh_restored_projections(self) -> None:
         if self.space_model is None or not is_adaptive_space(self.config.space_mode):
@@ -382,6 +568,27 @@ class TrailsMDCore:
             and (entry.get("features") is not None or "space_version" in entry)
             and entry.get("space_version") != self.adaptive_space_version
         )
+        # An entry saved without features (older checkpoints) cannot be
+        # re-projected. It keeps its stored projection: dropping it here would take
+        # its frames out of the pool the checkpoint's spawn indices refer to.
+        no_features = [
+            it
+            for it in stale
+            if self.history[it].get("features") is None
+            and self.history[it].get("projection") is not None
+        ]
+        if no_features:
+            logging.warning(
+                "Restore: history iteration(s) %s have no stored features and cannot "
+                "be re-projected into the current map (space_version %d); they keep "
+                "their stored projection (an older map).",
+                no_features if len(no_features) <= 10
+                else f"{no_features[:5]}...{no_features[-5:]}",
+                self.adaptive_space_version,
+            )
+        stale = [
+            it for it in stale if self.history[it].get("features") is not None
+        ]
         if not stale:
             return
         start = time.perf_counter()
@@ -837,6 +1044,21 @@ class TrailsMDCore:
             for idx in ok_indices
         ]
         self._validate_trajectory_files(trajectories)
+        # Segments an engine recovered by a minimised restart (OpenMM, non-strict)
+        # report success but are replacements: counted as failures in n_failed.
+        recovered = [
+            idx
+            for idx, path in zip(ok_indices, trajectories, strict=True)
+            if Path(f"{path}.recovered").exists()
+        ]
+        if recovered:
+            logging.warning(
+                "Iteration %d: walker(s) %s were recovered by a minimised restart "
+                "(see <trajectory>.recovered); their segments are replacements, "
+                "counted in n_failed.",
+                self.iteration,
+                recovered,
+            )
         trajectory_topology = (
             self.config.system.trajectory_topology_file or self.config.system.top_file
         )
@@ -881,8 +1103,10 @@ class TrailsMDCore:
                     # nor fitted alongside the new type's.
                     self.feature_memory = []
                     self.feature_segment_lengths = []
+                    self.feature_memory_iterations = []
                 self.feature_memory.append(features)
                 self.feature_segment_lengths.append(list(segment_lengths))
+                self.feature_memory_iterations.append(self.iteration)
                 self._prune_feature_memory()
 
             # Train or update the Space Model (cadence decided by RetrainController)
@@ -1237,7 +1461,9 @@ class TrailsMDCore:
         self._maybe_build_msm()
 
         current_iteration = self.iteration - 1
-        do_checkpoint = (
+        # Iteration 0 is always checkpointed (also with checkpoint_freq 0): a run
+        # that dies later is then resumable without starting over.
+        do_checkpoint = current_iteration == 0 or (
             self.config.checkpoint_freq > 0
             and current_iteration % self.config.checkpoint_freq == 0
         )
@@ -1261,6 +1487,7 @@ class TrailsMDCore:
             trajectories=trajectories,
             checkpointed=do_checkpoint,
             monitor_summary=monitor_summary,
+            recovered_walkers=len(recovered),
         )
 
         # Save the checkpoint LAST, after occupancy/resolution/convergence and
@@ -1802,11 +2029,14 @@ class TrailsMDCore:
         max_frames = getattr(self.config, "max_adaptive_memory_frames", 50000)
         first_len = len(self.feature_memory[0]) if len(self.feature_memory[0]) > 0 else 1
         max_iters = max(5, max_frames // first_len)
-        if len(self.feature_segment_lengths) != len(self.feature_memory):
+        if len(self.feature_segment_lengths) != len(self.feature_memory) or len(
+            self.feature_memory_iterations
+        ) != len(self.feature_memory):
             raise RuntimeError(
                 f"feature_segment_lengths ({len(self.feature_segment_lengths)} "
-                f"entries) is out of step with feature_memory "
-                f"({len(self.feature_memory)} entries)."
+                f"entries) or feature_memory_iterations "
+                f"({len(self.feature_memory_iterations)}) is out of step with "
+                f"feature_memory ({len(self.feature_memory)} entries)."
             )
         n_entries = len(self.feature_memory)
         if n_entries > max_iters:
@@ -1834,14 +2064,96 @@ class TrailsMDCore:
             self.feature_segment_lengths = [
                 self.feature_segment_lengths[i] for i in keep
             ]
+            self.feature_memory_iterations = [
+                self.feature_memory_iterations[i] for i in keep
+            ]
 
-    def _restore_feature_memory_from_history(self) -> None:
-        """Rebuild adaptive feature memory from checkpointed history when possible."""
+    def _restore_feature_memory_from_history(
+        self, state: dict[str, Any] | None = None
+    ) -> None:
+        """Restore adaptive feature memory: exactly the checkpointed entries when the
+        checkpoint names them (1.2.0+), else rebuilt from the whole history.
+
+        Features keep the dtype they were stored with (float32 from extraction), as
+        the live run holds them; a float64 copy fits a different model.
+        """
         if not is_adaptive_space(self.config.space_mode):
             return
 
+        state = state or {}
+        kept = state.get("feature_memory_iterations")
+        if kept is not None and self._restore_kept_feature_memory(
+            [int(it) for it in kept], state.get("feature_segment_lengths")
+        ):
+            pass
+        else:
+            if kept is None and getattr(self.config, "aggregate_memory", False):
+                logging.warning(PRE_1_2_MEMORY_WARNING)
+            self._rebuild_feature_memory_from_history()
+
+        versions = [
+            entry.get("space_version")
+            for entry in self.history.values()
+            if isinstance(entry, dict) and entry.get("space_version") is not None
+        ]
+        if versions:
+            self.adaptive_space_version = max(int(version) for version in versions)
+
+    def _restore_kept_feature_memory(
+        self, kept: list[int], lengths: list[list[int]] | None
+    ) -> bool:
+        """Memory = the history features of ``kept``, in order, not re-pruned.
+
+        False (memory untouched) with one WARNING when an entry cannot be taken
+        as the live run held it; the caller then rebuilds from the history.
+        """
+        memory, seg_lengths, problems = [], [], []
+        for pos, iteration in enumerate(kept):
+            entry = self.history.get(iteration)
+            features = entry.get("features") if isinstance(entry, dict) else None
+            if features is None:
+                problems.append(f"{iteration} (no stored features)")
+                continue
+            if not self._history_entry_in_current_type(entry):
+                problems.append(f"{iteration} (another feature type)")
+                continue
+            features = np.asarray(features)
+            stored = (
+                [int(n) for n in lengths[pos]]
+                if lengths is not None and pos < len(lengths)
+                else None
+            )
+            if stored is not None and sum(stored) == len(features):
+                seg = stored
+            else:
+                segments = self._segment_projection_by_walker(
+                    features, entry.get("frames"), iteration=iteration,
+                    purpose="feature memory",
+                )
+                if segments is None:
+                    problems.append(f"{iteration} (no matching frame records)")
+                    continue
+                seg = [len(segment) for segment in segments]
+            memory.append(features)
+            seg_lengths.append(seg)
+        if problems:
+            logging.warning(
+                "Restore: the checkpointed feature memory names history iteration(s) "
+                "that cannot be restored as kept: %s. Feature memory rebuilt from the "
+                "history instead; not bit-equivalent to the uninterrupted run.",
+                ", ".join(problems),
+            )
+            return False
+        self.feature_memory = memory
+        self.feature_segment_lengths = seg_lengths
+        self.feature_memory_iterations = list(kept)
+        return True
+
+    def _rebuild_feature_memory_from_history(self) -> None:
+        """Pre-1.2 restore: every history entry of the current type, re-pruned."""
         self.feature_memory = []
         self.feature_segment_lengths = []
+        self.feature_memory_iterations = []
         for iteration in sorted(self.history):
             entry = self.history[iteration]
             if not isinstance(entry, dict):
@@ -1849,7 +2161,7 @@ class TrailsMDCore:
             features = entry.get("features")
             if features is None or not self._history_entry_in_current_type(entry):
                 continue
-            features = np.asarray(features, dtype=float)
+            features = np.asarray(features)
             # The stored frame records carry each walker's real frame count.
             segments = self._segment_projection_by_walker(
                 features, entry.get("frames"), iteration=iteration, purpose="feature memory"
@@ -1858,6 +2170,7 @@ class TrailsMDCore:
                 continue
             self.feature_memory.append(features)
             self.feature_segment_lengths.append([len(segment) for segment in segments])
+            self.feature_memory_iterations.append(int(iteration))
         self._prune_feature_memory()
 
         versions = [
@@ -1913,6 +2226,18 @@ class TrailsMDCore:
                 path: (int(n), int(size), float(mtime))
                 for path, (n, size, mtime) in self._traj_lengths.items()
             },
+            # The feature memory as the live run holds it: which history entries
+            # (after pruning) and their per-walker frame counts. A restore takes
+            # exactly these; a checkpoint without them (1.1) is rebuilt and re-pruned.
+            "feature_memory_iterations": [int(it) for it in self.feature_memory_iterations],
+            "feature_segment_lengths": [
+                [int(n) for n in lengths] for lengths in self.feature_segment_lengths
+            ],
+            # Failed (and recovered) segments up to this iteration: the resumed
+            # count starts here, not from re-reading output.log.
+            "n_failed": int(self._cumulative_failed()),
+            # The settings this run was started with, compared on resume.
+            "config": self._input_settings,
         }
 
     def _pbc_selections_in_use(self) -> list[str]:
@@ -3170,38 +3495,68 @@ class TrailsMDCore:
     def _truncate_output_log(self, iteration: int) -> None:
         """Keep header lines and data rows with iteration <= ``iteration``.
 
-        Rewritten atomically (temp file, fsync, rename). Column-agnostic, so a log
-        written before the n_failed column existed is kept as it is. The
+        Rewritten atomically (temp file, fsync, rename). The row width is the
+        file's own header's, so a 1.1 log (with or without n_failed) and a 1.2 log
+        (monitor columns appended) are kept as they are. A torn row -- the last line
+        without its newline, or a data row with fewer fields than the header, left
+        by a kill during the append -- is dropped whatever iteration it seems to
+        start with (a torn "1" of "12" must not pass for iteration 1). The
         cumulative failure counter is reset and rebuilt from the kept rows.
         """
         self._failed_so_far = None
         if not self.output_log.exists():
             return
+        text = self.output_log.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        n_columns = next(
+            (len(ln.split("\t")) for ln in lines if ln.startswith("iteration\t")), None
+        )
         kept: list[str] = []
         dropped: list[int] = []
+        torn: list[str] = []
         logged: set[int] = set()
-        for line in self.output_log.read_text(encoding="utf-8").splitlines():
-            field = line.split("\t", 1)[0]
-            if field.isdigit():
-                if int(field) > iteration:
-                    dropped.append(int(field))
-                    continue
-                logged.add(int(field))
+        for index, line in enumerate(lines):
+            if line.startswith("#") or line.startswith("iteration\t"):
+                kept.append(line)
+                continue
+            last_unterminated = index == len(lines) - 1 and not text.endswith("\n")
+            fields = line.split("\t")
+            if (
+                last_unterminated
+                or not fields[0].isdigit()
+                or (n_columns is not None and len(fields) < n_columns)
+            ):
+                if line.strip():
+                    torn.append(line)
+                continue
+            field = fields[0]
+            if int(field) > iteration:
+                dropped.append(int(field))
+                continue
+            logged.add(int(field))
             kept.append(line)
+        if torn:
+            logging.warning(
+                "output.log: dropped %d torn row(s) (cut short by a kill while being "
+                "written): %s",
+                len(torn),
+                "; ".join(repr(t[:60]) for t in torn[:3]),
+            )
         if iteration not in logged:
             logging.warning(
                 "output.log has no row for restored checkpoint iteration %d "
                 "(log written by an older version, or edited).",
                 iteration,
             )
-        if not dropped:
+        if not dropped and not torn:
             return
-        logging.warning(
-            "output.log: dropped rows for iteration(s) %s, newer than restored "
-            "checkpoint iter_%d; they are re-run.",
-            dropped,
-            iteration,
-        )
+        if dropped:
+            logging.warning(
+                "output.log: dropped rows for iteration(s) %s, newer than restored "
+                "checkpoint iter_%d; they are re-run.",
+                dropped,
+                iteration,
+            )
         tmp = self.output_log.with_name(self.output_log.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as handle:
             handle.write("\n".join(kept) + "\n")
@@ -3235,10 +3590,18 @@ class TrailsMDCore:
             total = 0
             if "failed_walkers" in cols:
                 col = cols.index("failed_walkers")
+                # One count per iteration (the last row wins): a log resumed by a
+                # version without truncation can hold an iteration twice.
+                per_iteration: dict[int, int] = {}
                 for line in self.output_log.read_text(encoding="utf-8").splitlines():
                     parts = line.split("\t")
-                    if line[:1].isdigit() and len(parts) > col and parts[col].isdigit():
-                        total += int(parts[col])
+                    if (
+                        parts[0].isdigit()
+                        and len(parts) == len(cols)
+                        and parts[col].isdigit()
+                    ):
+                        per_iteration[int(parts[0])] = int(parts[col])
+                total = sum(per_iteration.values())
             self._failed_so_far = total
         return self._failed_so_far
 
@@ -3257,12 +3620,14 @@ class TrailsMDCore:
         trajectories: list[str],
         checkpointed: bool = False,
         monitor_summary: dict[str, Any] | None = None,
+        recovered_walkers: int = 0,
     ) -> None:
         points_array = np.asarray(points)
         frames_this_iteration = len(points_array)
         successful_walkers = sum(1 for value in success if value)
         failed_walkers = len(success) - successful_walkers
-        n_failed = self._cumulative_failed() + failed_walkers
+        # n_failed: failed segments plus segments recovered by a minimised restart.
+        n_failed = self._cumulative_failed() + failed_walkers + recovered_walkers
         self._failed_so_far = n_failed
         exploration_fraction = (
             occupied_bins / total_bins

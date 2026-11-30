@@ -3,6 +3,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+# Default of ``strict_resume`` (the owner may flip it; keep it in this one place).
+# False: a setting changed since the checkpoint is reported with one WARNING and the
+# run continues with the new value; True: the resume is refused.
+STRICT_RESUME_DEFAULT = False
+
 
 class DensityCheck(BaseModel):
     """Start-up guard: refuse to run if the start box density is out of range."""
@@ -574,6 +579,11 @@ class TrailsMDConfig(BaseModel):
     # Older checkpoints are deleted after each write; the oldest kept one is made
     # self-contained (full history) so every kept checkpoint stays loadable.
     checkpoint_keep: int | None = None
+    # On --resume the settings saved in the checkpoint are compared key by key with
+    # this config (keys that legitimately change at a resume are ignored, see
+    # trails_md.core.RESUME_IGNORED_SETTINGS). False: one WARNING lists every
+    # changed setting; True: the resume is refused.
+    strict_resume: bool = STRICT_RESUME_DEFAULT
     save_features: bool = True
     retrain_freq: int = 1
     # CV-retraining policy: "fixed" (every retrain_freq iters) or "vamp_adaptive"

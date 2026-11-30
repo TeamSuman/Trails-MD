@@ -21,6 +21,9 @@ CHECKPOINT_FORMAT_VERSION = 2
 # checkpoint directory is complete and safe to resume from.
 _COMPLETION_MARKER = "format_version"
 
+# Temporary name of a checkpoint directory being deleted by ``prune``.
+_PRUNING_PREFIX = ".pruning_"
+
 # CV methods whose projection network lives in ``space_model.fitted`` as a
 # torch module and is additionally snapshotted as ``model.pt``.
 _TORCH_ENCODER_MODES = ("tvae", "vampnet", "spib")
@@ -122,12 +125,13 @@ def reconstruct_history(
 class CheckpointManager:
     """Handles serialization and reconstruction of the sampler state to allow exact deterministic restarts."""
 
-    def __init__(self, checkpoint_dir: str, keep: int | None = None):
+    def __init__(self, checkpoint_dir: str, keep: int | None = None, create: bool = True):
         if keep is not None and keep < 1:
             raise ValueError("keep must be >= 1 (or None to keep every checkpoint)")
         self.keep = keep
         self.checkpoint_dir = Path(checkpoint_dir)
-        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        if create:  # False: read-only use (``trails-md --check``)
+            self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     def save(
         self,
@@ -214,6 +218,7 @@ class CheckpointManager:
         point leaves a loadable set (the rewrite is a superset; chains are updated
         before any deletion). Incomplete directories are never touched.
         """
+        self._finish_interrupted_prunes()
         iters = _complete_checkpoint_iters(self.checkpoint_dir)
         if len(iters) <= keep:
             return []
@@ -236,7 +241,15 @@ class CheckpointManager:
             os.replace(tmp, chain_file)
 
         for it in doomed:
-            shutil.rmtree(self.checkpoint_dir / f"iter_{it}")
+            # Rename first (atomic), then delete: a kill during the deletion leaves
+            # a hidden ``.pruning_iter_N`` (never read as a checkpoint; removed by
+            # the next prune), not a half-deleted ``iter_N``.
+            doomed_dir = self.checkpoint_dir / f"iter_{it}"
+            trash = self.checkpoint_dir / f"{_PRUNING_PREFIX}iter_{it}"
+            if trash.exists():
+                shutil.rmtree(trash)
+            os.replace(doomed_dir, trash)
+            shutil.rmtree(trash)
         logging.info(
             "Pruned checkpoints %s in %.2f s (rewrote %d bytes of history into iter_%d).",
             doomed,
@@ -245,6 +258,15 @@ class CheckpointManager:
             base,
         )
         return doomed
+
+    def _finish_interrupted_prunes(self) -> None:
+        """Delete what an interrupted prune left under its temporary names."""
+        if not self.checkpoint_dir.is_dir():
+            return
+        for trash in self.checkpoint_dir.glob(f"{_PRUNING_PREFIX}iter_*"):
+            if trash.is_dir():
+                shutil.rmtree(trash)
+                logging.info("Removed %s left by an interrupted checkpoint prune.", trash)
 
     def load(
         self,
