@@ -23,13 +23,22 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
 ### Fresh runs, resumes and the output directory
 
 - **A fresh run refuses a used outdir**: one holding a checkpoint under
-  `checkpoints/`, a data row in `output.log`, or both with `iter_*` directories. Use a
-  new outdir or `--resume`. A header-only `output.log` and an empty `checkpoints/`
-  (a run that stopped in preflight) do not count; the header is rewritten.
-- **A run that died before completing iteration 0** (e.g. a walker on a bad node)
-  leaves `iter_*` directories with no logged row and no checkpoint. Running the same
-  command again moves them to `<outdir>/incomplete_<UTC time>/` (with a WARNING) and
-  starts; no manual clean-up is needed.
+  `checkpoints/`, a data row in `output.log`, or an `iter_*` directory other than
+  `iter_0`. Use a new outdir or `--resume`. A header-only `output.log` and an empty
+  `checkpoints/` (a run that stopped in preflight) do not count (the header is kept,
+  as in 1.1).
+- **A first attempt that completed no iteration** (e.g. a walker on a bad node, or
+  a kill, in iteration 0) leaves no logged row and no checkpoint. If the outdir then
+  holds only `iter_0/` and the attempt's own files, running the same command again
+  moves all of them under the run lock to `<outdir>/incomplete_<UTC time>/` (one
+  WARNING naming the backup and each item; nothing is deleted) and starts. The files
+  moved are `trails_md.core.FIRST_ATTEMPT_ARTEFACTS`: `iter_0/`, the header-only
+  `output.log`, `refit_log.tsv`, `refit_<k>_saliency.npz`,
+  `recycling_basis_state.npz`, `convergence.json` and their `.tmp` files. Lock files
+  (`*.lock`, the run lock), an empty `checkpoints/` and earlier `incomplete_*`
+  backups stay where they are. Anything else next to the leftovers (another
+  `iter_*`, or files TRAILS-MD does not write, such as a campaign script's
+  `mdlogs/`) keeps the refusal, naming what was found: move those yourself.
 - **Iteration 0 is always checkpointed**, whatever `checkpoint_freq` (also `0`).
 - **Resume is equivalent to the uninterrupted run**: the checkpoint holds the
   pruned feature memory (which history iterations it keeps, their frame counts),

@@ -352,6 +352,94 @@ def test_failed_iteration0_restarts_without_cleanup(tmp_path, topology, monkeypa
     assert (backups[0] / "iter_0" / "iteration_0_0.xtc").read_bytes() == b"partial"
 
 
+def _data_rows(path):
+    return [ln for ln in Path(path).read_text().splitlines() if ln[:1].isdigit()]
+
+
+def test_failed_first_attempt_after_refit_is_moved_completely(
+    tmp_path, topology, monkeypatch, no_engine, caplog
+):
+    """Killed after the iteration-0 refit, before its output.log row: the rerun
+    holds exactly what a clean run holds; the attempt's files are in the backup.
+    (Reviewer probe, fix round 1: 1.2.0 first left a stale refit_log row.)"""
+    from trails_md import cli
+    from trails_md.core import TrailsMDCore
+
+    real = TrailsMDCore._append_iteration_log
+    calls = {"n": 0}
+
+    def dying(self, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise _Killed("walltime kill before the iteration-0 row")
+        return real(self, **kw)
+
+    monkeypatch.setattr(TrailsMDCore, "_append_iteration_log", dying)
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    cfg = _config(tmp_path, topology)
+    with pytest.raises(_Killed):
+        cli.run(cfg, 2)
+    outdir = tmp_path / "run"
+    left = sorted(p.name for p in outdir.iterdir())
+    assert "refit_log.tsv" in left and "refit_0_saliency.npz" in left
+    stale_refit = (outdir / "refit_log.tsv").read_bytes()
+
+    with caplog.at_level(logging.WARNING):
+        _, done = cli.run(cfg, 2)
+    assert done == 2
+    monkeypatch.setattr(TrailsMDCore, "_append_iteration_log", real)
+    cli.run(_config(tmp_path, topology, name="clean"), 2)
+    clean = tmp_path / "clean"
+    for name in ("refit_log.tsv", "output.log"):
+        got = [r.split("\t")[0] for r in _data_rows(outdir / name)]
+        assert got == [r.split("\t")[0] for r in _data_rows(clean / name)], name
+    assert _logged(outdir) == [0, 1]
+
+    backups = sorted(outdir.glob("incomplete_*"))
+    assert len(backups) == 1
+    moved = sorted(p.name for p in backups[0].iterdir())
+    assert moved == ["iter_0", "output.log", "refit_0_saliency.npz", "refit_log.tsv"]
+    assert (backups[0] / "refit_log.tsv").read_bytes() == stale_refit
+    assert (outdir / ".run.lock").exists()  # the lock stays where it is
+    hits = [r.getMessage() for r in caplog.records if "moved its leftovers" in r.getMessage()]
+    assert len(hits) == 1
+    assert str(backups[0]) in hits[0]
+    for name in moved:
+        assert name in hits[0]
+
+
+def test_iteration_dirs_beyond_iter0_are_refused(tmp_path, topology, monkeypatch, no_engine):
+    """iter_0..iter_2 with no row and no checkpoint cannot be a run that completed
+    no iteration: refused, nothing moved. (Reviewer probe, fix round 1.)"""
+    from trails_md import cli
+
+    outdir = tmp_path / "run"
+    for k in range(3):
+        (outdir / f"iter_{k}").mkdir(parents=True)
+        (outdir / f"iter_{k}" / f"iteration_{k}_0.xtc").write_bytes(b"data")
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    with pytest.raises(FileExistsError, match=r"iter_1.*iter_2"):
+        cli.run(_config(tmp_path, topology), 1)
+    assert not list(outdir.glob("incomplete_*"))
+    assert sorted(p.name for p in outdir.iterdir() if p.name.startswith("iter_")) == [
+        "iter_0", "iter_1", "iter_2"
+    ]
+
+
+def test_first_attempt_next_to_unknown_files_is_refused(tmp_path, topology, monkeypatch, no_engine):
+    from trails_md import cli
+
+    outdir = tmp_path / "run"
+    (outdir / "iter_0").mkdir(parents=True)
+    (outdir / "refit_log.tsv").write_text("iteration\tx\n0\t1\n")
+    (outdir / "mdlogs").mkdir()  # not written by TRAILS-MD
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    with pytest.raises(FileExistsError, match=r"mdlogs/"):
+        cli.run(_config(tmp_path, topology), 1)
+    assert not list(outdir.glob("incomplete_*"))
+    assert (outdir / "iter_0").is_dir() and (outdir / "refit_log.tsv").exists()
+
+
 # --------------------------------------------------------------------------- #
 # 2.8: failure count
 # --------------------------------------------------------------------------- #

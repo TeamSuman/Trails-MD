@@ -64,10 +64,6 @@ All notable changes to Trails-MD are documented here. The format is based on
   logged `output.log` row (1.1 looked only for `iter_*` directories). `trails-md
   --check` no longer writes into the outdir (1.1 created the outdir, an
   `output.log` header and `checkpoints/`).
-- **A run that died in iteration 0 restarts without clean-up.** Its `iter_*`
-  directories (no logged row, no checkpoint) are moved to
-  `<outdir>/incomplete_<UTC time>/` under the run lock when the same command is run
-  again (1.1 refused the outdir: two pilot runs needed a manual move-aside).
 - **Torn `output.log` row.** On resume, a last row without its newline (or a row
   with fewer fields than the header) is dropped with a WARNING; 1.1 kept a torn
   `1` of `12` as a row of iteration 1. 1.1 logs and logs with the 1.2 monitor
@@ -194,6 +190,19 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Behaviour
 
+- **A first attempt that completed no iteration is moved aside, not refused.** When
+  a fresh `trails-md` run finds an outdir with no `output.log` row and no
+  checkpoint, holding `iter_0/` and/or the first attempt's own outdir-level files
+  (`output.log` header, `refit_log.tsv`, `refit_<k>_saliency.npz`,
+  `recycling_basis_state.npz`, `convergence.json` and their `.tmp` files:
+  `trails_md.core.FIRST_ATTEMPT_ARTEFACTS`) and nothing else, it moves all of them
+  under the run lock to `<outdir>/incomplete_<UTC time>/` (one WARNING naming the
+  backup and each item; nothing is deleted; lock files, an empty `checkpoints/` and
+  earlier backups stay) and starts. 1.1 refused the outdir (two AdK pilot runs that
+  lost a walker in iteration 0 needed a manual move-aside). Any `iter_*` other than
+  `iter_0`, or any other entry next to the leftovers (e.g. a campaign script's
+  `mdlogs/`), keeps the refusal, naming what was found. A header-only `output.log`
+  alone (a run stopped in preflight) is kept and reused, as in 1.1.
 - **Iteration 0 is always checkpointed**, also with `checkpoint_freq: 0` (which now
   disables periodic checkpoints only). With any `checkpoint_freq >= 1` iteration 0
   was already a checkpoint iteration, so those runs write the same checkpoints as in

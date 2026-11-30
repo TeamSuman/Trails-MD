@@ -101,39 +101,69 @@ def _log_data_rows(path: Path) -> list[int]:
     return rows
 
 
-class IncompleteRunError(FileExistsError):
-    """A fresh run's outdir holds only iteration directories of a run that never
-    completed an iteration (no logged row, no checkpoint): e.g. a walker failure in
-    iteration 0. ``trails_md.cli.run`` moves them aside under the run lock and
-    starts; other callers see the same refusal as for a used outdir."""
+# Outdir-level files a first attempt writes before its first output.log row
+# (besides iter_0/), which a fresh run would read, append to or overwrite. When a
+# fresh run finds them with iter_0/ and nothing else of the run, they are moved,
+# with iter_0/, to ``incomplete_<UTC time>/`` (see :class:`IncompleteRunError`).
+FIRST_ATTEMPT_ARTEFACTS: tuple[str, ...] = (
+    r"iter_0",  # the iteration directory (trajectories, features, cvs)
+    r"output\.log(\.tmp)?",  # header only: a row means a completed iteration
+    r"refit_log\.tsv(\.tmp)?",  # the iteration-0 refit row
+    r"refit_\d+_saliency(\.tmp)?\.npz",
+    r"recycling_basis_state\.npz(\.tmp\.npz)?",  # reloaded by a later run
+    r"convergence\.json",
+)
+# Never moved and never a reason to refuse: lock files (the run lock), an empty
+# checkpoints/ and earlier incomplete_* backups.
+_LOCK_SUFFIX = ".lock"
+_BACKUP_PREFIX = "incomplete_"
 
-    def __init__(self, outdir: Path, dirs: list[Path]):
+
+def _first_attempt_artefact(path: Path) -> bool:
+    import re
+
+    if path.name == "iter_0":
+        return path.is_dir()
+    return path.is_file() and any(
+        re.fullmatch(pattern, path.name) for pattern in FIRST_ATTEMPT_ARTEFACTS[1:]
+    )
+
+
+class IncompleteRunError(FileExistsError):
+    """A fresh run's outdir holds exactly the leftovers of a first attempt that
+    completed no iteration (no output.log row, no checkpoint): ``iter_0/`` and/or
+    the files of ``FIRST_ATTEMPT_ARTEFACTS``, nothing else of a run. E.g. a walker
+    failure or a kill in iteration 0. ``trails_md.cli.run`` moves them aside under
+    the run lock and starts; other callers see the same refusal as for a used
+    outdir."""
+
+    def __init__(self, outdir: Path, items: list[Path]):
         self.outdir = Path(outdir)
-        self.dirs = list(dirs)
+        self.items = list(items)
         super().__init__(
-            f"outdir {outdir} holds {len(dirs)} iteration dir(s) ({dirs[0].name}...) "
-            "of a run that completed no iteration (no output.log row, no checkpoint). "
-            "Move them aside or rerun with the trails-md command, which does so."
+            f"outdir {outdir} holds the leftovers of a first attempt that completed "
+            f"no iteration (no output.log row, no checkpoint): "
+            f"{', '.join(p.name for p in self.items)}. Move them aside, or rerun with "
+            "the trails-md command, which moves them to incomplete_<UTC time>/."
         )
 
     def move_aside(self) -> Path:
-        """Move the incomplete iteration dirs to ``<outdir>/incomplete_<UTC time>/``."""
+        """Move every leftover to ``<outdir>/incomplete_<UTC time>/`` (never delete)."""
         stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
-        backup = self.outdir / f"incomplete_{stamp}"
+        backup = self.outdir / f"{_BACKUP_PREFIX}{stamp}"
         suffix = 1
         while backup.exists():
-            backup = self.outdir / f"incomplete_{stamp}_{suffix}"
+            backup = self.outdir / f"{_BACKUP_PREFIX}{stamp}_{suffix}"
             suffix += 1
         backup.mkdir()
-        for path in self.dirs:
+        for path in self.items:
             os.replace(path, backup / path.name)
         logging.warning(
-            "outdir %s: moved %d iteration dir(s) of a run that completed no iteration "
-            "(%s) to %s; starting a fresh run.",
+            "outdir %s: a first attempt completed no iteration; moved its leftovers to "
+            "%s: %s. Starting a fresh run.",
             self.outdir,
-            len(self.dirs),
-            ", ".join(p.name for p in self.dirs[:5]),
             backup,
+            ", ".join(p.name for p in self.items),
         )
         return backup
 
@@ -141,11 +171,13 @@ class IncompleteRunError(FileExistsError):
 def fresh_run_guard(outdir: Path) -> None:
     """Refuse a fresh run in an outdir that holds any trace of a completed iteration.
 
-    Used: a checkpoint under ``checkpoints/`` (complete or not), a data row in
-    ``output.log``, or an ``iter_*`` directory next to either. Not used: a
-    header-only ``output.log`` and an empty ``checkpoints/`` (a run stopped before
-    any MD, e.g. in preflight). ``iter_*`` dirs alone (no row, no checkpoint) raise
-    :class:`IncompleteRunError`.
+    Used (FileExistsError): a checkpoint under ``checkpoints/`` (complete or not),
+    a data row in ``output.log``, an ``iter_*`` directory other than ``iter_0``, or
+    leftovers of a first attempt next to anything not in
+    ``FIRST_ATTEMPT_ARTEFACTS`` (lock files, an empty ``checkpoints/`` and earlier
+    ``incomplete_*`` backups aside). Leftovers of a first attempt alone raise
+    :class:`IncompleteRunError`. A header-only ``output.log`` alone (a run stopped
+    before any MD, e.g. in preflight) does not count, as in 1.1.
     """
     outdir = Path(outdir)
     if not outdir.is_dir():
@@ -168,11 +200,40 @@ def fresh_run_guard(outdir: Path) -> None:
             f"outdir {outdir} already holds a run: output.log logs {len(rows)} "
             f"iteration(s) (last {rows[-1]}). {hint}"
         )
-    dirs = sorted(
-        (p for p in outdir.glob("iter_*") if p.is_dir()), key=lambda p: p.name
+    later = sorted(
+        p.name for p in outdir.glob("iter_*") if p.is_dir() and p.name != "iter_0"
     )
-    if dirs:
-        raise IncompleteRunError(outdir, dirs)
+    attempt: list[Path] = []
+    other: list[str] = []
+    for path in sorted(outdir.iterdir(), key=lambda p: p.name):
+        name = path.name
+        if name.endswith(_LOCK_SUFFIX) or (
+            path.is_dir() and name.startswith(_BACKUP_PREFIX)
+        ):
+            continue
+        if name == "checkpoints" and path.is_dir() and not any(path.iterdir()):
+            continue
+        if _first_attempt_artefact(path):
+            attempt.append(path)
+        else:
+            other.append(name + ("/" if path.is_dir() else ""))
+    if later:
+        raise FileExistsError(
+            f"outdir {outdir} holds iteration dir(s) {later} with no output.log row and "
+            "no checkpoint: not the leftovers of a first attempt (only iter_0 can be), "
+            f"so nothing is moved. {hint}"
+        )
+    started = [p for p in attempt if p.name != "output.log"]
+    if not started:
+        return  # nothing, or a header-only output.log: a fresh run starts
+    if other:
+        raise FileExistsError(
+            f"outdir {outdir} holds the leftovers of a first attempt "
+            f"({', '.join(p.name for p in attempt)}) next to entries that are not a "
+            f"TRAILS-MD run's own: {', '.join(other)}; nothing is moved. Move them "
+            f"yourself. {hint}"
+        )
+    raise IncompleteRunError(outdir, attempt)
 
 
 class TrailsMDCore:
@@ -203,10 +264,6 @@ class TrailsMDCore:
         self.refit_log = self.outdir / "refit_log.tsv"
         if not check_only:
             self.outdir.mkdir(parents=True, exist_ok=True)
-            if not resume and not _log_data_rows(self.output_log):
-                # A header left by a run that never logged a row described that
-                # run's settings: write this run's.
-                self.output_log.unlink(missing_ok=True)
             self._ensure_output_log_header()
 
         # Initialize SeedManager
