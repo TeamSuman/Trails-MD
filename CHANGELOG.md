@@ -162,9 +162,38 @@ All notable changes to Trails-MD are documented here. The format is based on
   written by 1.1 runs
   are ignored, not deleted. In the replay above, the 1.2.0 passes wrote or touched
   none of the 19,998 sidecar files (count and newest mtime unchanged).
+- **Smaller, cheaper checkpoints (item 1.5).** Measured on the AdK pilot
+  (`tica_seg100`, iteration 624: 5,671 distance features): a checkpoint was the
+  693 MB TICA model plus a 31 MB history delta. The model is not reachable twice
+  within one checkpoint (no duplicated array); it was rewritten unchanged at every
+  checkpoint between refits, and pruning rewrote the oldest kept delta to the full
+  history (4.76 GB, 6.1 s on node-local disk). Now: (1) a model whose pickle is
+  byte-identical to the previous checkpoint's is a hard link to that file (one
+  serialisation plus a 0.1 s byte comparison; a new model is written as before);
+  (2) pruning moves the deltas of the deleted checkpoints, unchanged, to
+  `checkpoints/history_archive/` and rewrites no kept file (6.09 s to 0.09 s for the
+  pilot set); (3) the scaler is pickled once, inside the model (`scaler.pkl` holds
+  a marker; `load` returns the model's own scaler object); (4) no `model.pt` for
+  neural CVs (a copy of the encoder weights already in `space_model.pkl`). On
+  Lustre, a checkpoint without a refit writes 31 MB instead of 724 MB (0.72 s to
+  0.58 s); one after a refit takes 0.98 s instead of 0.73 s (the serialisation is
+  no longer streamed). Checkpoint format 3; 1.1.x (format 2) directories resume,
+  and are pruned the same way. Sampling is unchanged (golden record).
 
 ### Added
 
+- **Per-phase timing in `output.log` (item 3.1).** Seven columns after
+  `frac_image_contact`: `launch_s`, `md_s`, `extract_s`, `project_s`, `fit_s`,
+  `spawn_s`, `checkpoint_s`. In each row the first six sum to `total_s`
+  (`launch_s + md_s = runner_s`, the other four `= analysis_s`). `checkpoint_s`
+  of row k is the span between iteration k-1's analysis end and iteration k's
+  runner start (iteration k-1's checkpoint save and prune and the bookkeeping
+  around it), outside `total_s` as before; it lags one row because a row is
+  written before its checkpoint, and is `NA` on the first row a process writes.
+  `launch_s` ends when the first walker enters its engine's production call
+  (each walker writes `iter_<k>/.md_start_<i>`, read and removed by the core).
+  Boundaries: `docs/performance.md`, "Per-phase timing in output.log". A log
+  started by 1.1 keeps its columns on resume.
 - **Node preflight before any MD in a multi-node run.** When
   `gromacs_mdrun_launcher` starts with `srun`, the backend is `local` and the SLURM
   allocation has two or more nodes, every node is checked first (fresh runs and
@@ -252,6 +281,11 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Behaviour
 
+- **`trails-md-log --append` follows the existing file.** Rows take the existing
+  `output.log`'s own columns (a 1.1 log keeps its 16, a 1.2 log its 25; columns the
+  tool cannot know are `NA`) and iterations already logged are not written again
+  (1.1 appended every iteration again, in the 16-column layout). A new file gets
+  the 1.2 header.
 - **A first attempt that completed no iteration is moved aside, not refused.** When
   a fresh `trails-md` run finds an outdir with no `output.log` row and no
   checkpoint, holding `iter_0/` and/or the first attempt's own outdir-level files

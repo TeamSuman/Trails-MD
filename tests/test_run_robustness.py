@@ -602,7 +602,8 @@ def test_prune_interrupted_leaves_no_partial_dir(tmp_path, monkeypatch):
     assert sorted(hist) == [0, 1, 2]
     # The next save finishes the interrupted removal.
     _save(manager, [3], history)
-    assert sorted(p.name for p in root.iterdir()) == ["iter_2", "iter_3"]
+    # Pruned deltas are kept (moved, not rewritten) in history_archive/.
+    assert sorted(p.name for p in root.iterdir()) == ["history_archive", "iter_2", "iter_3"]
     _, _, _, hist, _ = manager.load(2)
     assert sorted(hist) == [0, 1, 2]
 
@@ -613,7 +614,7 @@ def test_prune_keep_one(tmp_path):
     root = tmp_path / "ck"
     manager = CheckpointManager(str(root), keep=1)
     history = _save(manager, range(4))
-    assert sorted(p.name for p in root.iterdir()) == ["iter_3"]
+    assert sorted(p.name for p in root.iterdir()) == ["history_archive", "iter_3"]
     _, _, bins, hist, state = manager.load(3)
     assert bins == {"b": 3} and state == {"it": 3}
     assert hist == history

@@ -21,6 +21,32 @@ most on HPC therefore are:
 2. **Fill the GPU** — a small system uses a fraction of a modern GPU; run several
    walkers per card.
 
+### Per-phase timing in `output.log`
+
+Every row of `output.log` (runs started by 1.2.0 or later) carries seven wall-clock
+columns, in seconds, after `frac_image_contact`. Read them instead of reconstructing
+phases from log timestamps. `runner_s`, `analysis_s` and `total_s` keep their 1.1
+meaning (`total_s = runner_s + analysis_s`).
+
+| Column | Covers (row k, iteration k) |
+|---|---|
+| `launch_s` | From the runner start (`run_iteration`, just before the walkers are dispatched) to the moment the first walker enters its engine's production call: worker process start, imports, seeding, engine construction and `prepare`. Each walker writes a mark `iter_k/.md_start_<i>` right before `run_production`; the core reads the earliest and removes the marks. `NA` when no walker wrote one (a custom `run_iteration_parallel`), or when every mark predates the runner start (a scheduler backend on nodes whose clocks run behind the head node's). |
+| `md_s` | From that moment to the end of the runner (all walkers returned; head-node probe stopped). Includes everything inside the engine call: `grompp` for GROMACS, later waves when there are more walkers than workers, and the queue wait of the scheduler backends. With `launch_s` = `NA` it is the whole runner span. `launch_s + md_s == runner_s`. |
+| `extract_s` | Start of the analysis to the start of the refit decision: trajectory checks, frame-count checks, feature extraction (with the structure monitor reading the same frames), `features.npz`, the feature memory update. Also, after projection: the physical CVs of `system.project_file`, `cvs.npz` and the monitor summary. In a physical (fixed) space, the CV extraction itself (there is no `project_s`). |
+| `fit_s` | The refit decision (with `retrain_policy: vamp_adaptive`, scoring the current map), and when a refit happens the fit, the re-projection of the history into the new map, and the refit diagnostics (`refit_log.tsv`, saliency). Near zero on iterations without a refit. |
+| `project_s` | Projecting this iteration's features into the map. |
+| `spawn_s` | Frame records, the history-file checks, the spawner (scoring, `spawner.sample`), the start-structure extraction from the chosen frames (`extract_positions_by_indices`, which reads the history trajectories), velocity inheritance and the history entry. Ends where `analysis_s` ends. |
+| `checkpoint_s` | From the end of iteration k-1's analysis to the start of iteration k's runner: iteration k-1's occupancy/convergence/MSM bookkeeping, its `output.log` row, **its checkpoint save and prune**, the banner, and iteration k's pre-MD checks. The checkpoint usually dominates. It lags one row because row k-1 is written before its checkpoint (so a kill between the two re-runs the iteration instead of losing its row). `NA` on the first row a process writes (iteration 0, or the first row after a resume). |
+
+In row k, `launch_s + md_s + extract_s + project_s + fit_s + spawn_s == total_s`
+(by construction; the six are differences of the same clock readings). `checkpoint_s`
+is outside `total_s`, as the checkpoint always was. Over a run, the sum of all seven
+columns of all rows equals the wall clock from the first runner start to the last
+analysis end, except iteration 0's pre-MD checks and the few statements between the
+runner end and the analysis start (walker-success checks), which no column covers;
+the test bounds that remainder by 1 s. The last iteration's checkpoint appears in no
+row (the manager logs its time: `Checkpoint iter_N saved in ... s`).
+
 ## 1. Maximal GPU utilization
 
 ### 1a. Pack multiple walkers per GPU (biggest single win for small systems)

@@ -375,8 +375,13 @@ def test_delete_keeps_last_iteration_and_checkpoints(tmp_path):
     # Last iteration untouched, sidecars included.
     assert {p.name: p.read_bytes() for p in (run / "iter_2").iterdir() if p.is_file()} == last_before
     assert any(n.endswith("_offsets.npz") for n in last_before)
-    # Last two complete checkpoints kept; the oldest kept one is self-contained.
-    assert sorted(p.name for p in (run / "checkpoints").iterdir()) == ["iter_1", "iter_2"]
+    # Last two complete checkpoints kept; the pruned one's history delta is moved to
+    # history_archive/ (1.2.0; 1.1 rewrote the oldest kept one self-contained).
+    assert sorted(p.name for p in (run / "checkpoints").iterdir()) == [
+        "history_archive",
+        "iter_1",
+        "iter_2",
+    ]
     assert set(reconstruct_history(run / "checkpoints", 2)) == {0, 1, 2}
     assert (run / "compact" / "VERIFIED").exists()
     assert_compact_matches_sources(run, frames)

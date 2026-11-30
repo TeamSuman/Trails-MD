@@ -15,7 +15,19 @@ from typing import Any
 
 # On-disk checkpoint format version. Bump when the layout changes; ``load``
 # tolerates older checkpoints (a missing version file is treated as v1).
-CHECKPOINT_FORMAT_VERSION = 2
+# 3 (1.2.0): pruning moves the history delta of a deleted checkpoint into
+# ``history_archive/`` instead of rewriting the oldest kept delta (see ``prune``);
+# version 2 (1.1.x) directories are read and pruned the same way.
+CHECKPOINT_FORMAT_VERSION = 3
+
+# Where ``prune`` keeps the history deltas of deleted checkpoints, as
+# ``delta_<iteration>.pkl`` (moved there by rename, never rewritten).
+HISTORY_ARCHIVE = "history_archive"
+
+# Stored in ``scaler.pkl`` (format 3) when the scaler is the space model's own
+# ``scaler`` attribute: it is pickled once, inside ``space_model.pkl``, and
+# ``load`` returns that same object.
+SCALER_IN_SPACE_MODEL = "trails_md:scaler-is-space_model.scaler"
 
 # Marker file written last by ``save``; its presence is the sole signal that a
 # checkpoint directory is complete and safe to resume from.
@@ -46,6 +58,28 @@ def _atomic_pickle(obj: Any, path: Path) -> None:
     os.replace(tmp, path)
 
 
+def _atomic_write_bytes(data: bytes, path: Path) -> None:
+    """``_atomic_pickle`` for bytes already pickled."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def _fsync_dir(path: Path) -> None:
+    """Make renames inside ``path`` durable (best effort; not all filesystems)."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def _is_complete_checkpoint(iter_dir: Path) -> bool:
     """A checkpoint dir is resumable only once its completion marker exists."""
     return (iter_dir / _COMPLETION_MARKER).exists()
@@ -66,32 +100,57 @@ def _complete_checkpoint_iters(checkpoint_root: Path) -> list[int]:
     )
 
 
+def _archived_delta_iters(checkpoint_root: Path) -> list[int]:
+    """Iterations whose history delta ``prune`` moved into ``history_archive/``."""
+    archive = checkpoint_root / HISTORY_ARCHIVE
+    if not archive.is_dir():
+        return []
+    out = []
+    for path in archive.glob("delta_*.pkl"):
+        number = path.name.removeprefix("delta_").removesuffix(".pkl")
+        if number.isdigit():
+            out.append(int(number))
+    return sorted(out)
+
+
+def _delta_file(checkpoint_root: Path, iteration: int) -> Path | None:
+    """The history delta written by checkpoint ``iteration``: in its own directory,
+    or in ``history_archive/`` once that checkpoint was pruned. None if neither."""
+    own = checkpoint_root / f"iter_{iteration}" / "history.pkl"
+    if own.exists():
+        return own
+    archived = checkpoint_root / HISTORY_ARCHIVE / f"delta_{iteration}.pkl"
+    return archived if archived.exists() else None
+
+
 def reconstruct_history(
     checkpoint_root: Path, iteration: int, ignore_missing: bool = False
 ) -> dict[Any, Any]:
-    """Merge the per-checkpoint delta ``history.pkl`` files (for all iterations
-    ``<= iteration``) into the full cumulative history.
+    """Merge the delta history files (for all iterations ``<= iteration``) into
+    the full cumulative history.
 
-    Each key normally lives in exactly one delta; on overlap the newer checkpoint
-    wins. If required deltas are missing or unreadable, raises RuntimeError
-    unless ``ignore_missing=True`` is passed.
+    A delta lives in its checkpoint's ``iter_<k>/history.pkl``, or in
+    ``history_archive/delta_<k>.pkl`` after that checkpoint was pruned. The deltas
+    merged are those of the complete checkpoints ``<= iteration`` plus the archived
+    ones that the checkpoint's ``history_chain.json`` lists (all archived ones
+    ``<= iteration`` for a checkpoint without a chain file). Each key normally
+    lives in exactly one delta; on overlap the newer checkpoint wins. If required
+    deltas are missing or unreadable, raises RuntimeError unless
+    ``ignore_missing=True`` is passed.
     """
-    iters = [it for it in _complete_checkpoint_iters(checkpoint_root) if it <= iteration]
+    iters = {it for it in _complete_checkpoint_iters(checkpoint_root) if it <= iteration}
 
     # Integrity check: each checkpoint records the delta chain it depends on. If a
     # required delta was pruned/lost after the fact, the reconstructed history is
     # incomplete — surface that LOUDLY instead of silently dropping keys.
     chain_file = checkpoint_root / f"iter_{iteration}" / "history_chain.json"
+    required: list[int] | None = None
     if chain_file.exists():
         try:
             required = [int(x) for x in json.loads(chain_file.read_text())]
         except (json.JSONDecodeError, OSError, ValueError, TypeError):
             required = []
-        missing = [
-            r
-            for r in required
-            if not (checkpoint_root / f"iter_{r}" / "history.pkl").exists()
-        ]
+        missing = [r for r in required if _delta_file(checkpoint_root, r) is None]
         if missing:
             msg = (
                 f"Delta-checkpoint history chain is broken: history deltas for "
@@ -102,11 +161,15 @@ def reconstruct_history(
             if not ignore_missing:
                 raise RuntimeError(msg)
             logging.error(msg)
+    archived = [it for it in _archived_delta_iters(checkpoint_root) if it <= iteration]
+    if required is not None:
+        archived = [it for it in archived if it in set(required)]
+    iters.update(archived)
 
     full: dict[Any, Any] = {}
-    for it in iters:
-        hist_file = checkpoint_root / f"iter_{it}" / "history.pkl"
-        if not hist_file.exists():
+    for it in sorted(iters):
+        hist_file = _delta_file(checkpoint_root, it)
+        if hist_file is None:
             continue
         try:
             with open(hist_file, "rb") as handle:
@@ -130,6 +193,8 @@ class CheckpointManager:
             raise ValueError("keep must be >= 1 (or None to keep every checkpoint)")
         self.keep = keep
         self.checkpoint_dir = Path(checkpoint_dir)
+        # Bytes, path and stat of the model pickle this manager wrote last.
+        self._last_model: dict[str, Any] | None = None
         if create:  # False: read-only use (``trails-md --check``)
             self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
@@ -147,26 +212,26 @@ class CheckpointManager:
         iter_dir = self.checkpoint_dir / f"iter_{iteration}"
         iter_dir.mkdir(exist_ok=True)
 
-        # 1. Save Space Model (TVAE or TICA). The pickle holds the whole model,
-        # TICA estimator included; the estimator is no longer written a second
-        # time as ``model.pkl`` (``load`` reads that file only when
-        # ``space_model.pkl`` is absent, so older two-file checkpoints still load).
+        # 1. Save Space Model (TVAE or TICA). The pickle holds the whole model:
+        # TICA estimator, torch encoder and scaler included. Nothing of it is
+        # written a second time: no ``model.pkl`` (1.0), no ``model.pt`` (1.1.x, a
+        # copy of the encoder weights already in the pickle), and the scaler file
+        # names the model's scaler instead of pickling it again. ``load`` still
+        # reads those files from older checkpoints. A model whose pickle is
+        # byte-identical to the previous checkpoint's (no refit in between) is a
+        # hard link to that file instead of a second copy (``_save_space_model``).
+        model_note = ""
         if space_model is not None:
-            _atomic_pickle(space_model, iter_dir / "space_model.pkl")
+            model_note = self._save_space_model(space_model, iter_dir / "space_model.pkl")
+        stale_pt = iter_dir / "model.pt"
+        if stale_pt.exists():  # left by an older version in a rewritten directory
+            stale_pt.unlink()
 
-        if (
-            hasattr(space_model, "type")
-            and space_model.type in _TORCH_ENCODER_MODES
-            and getattr(space_model, "fitted", None) is not None
-        ):
-            import torch
-
-            tmp = iter_dir / "model.pt.tmp"
-            torch.save(space_model.fitted.state_dict(), tmp)
-            os.replace(tmp, iter_dir / "model.pt")
-
-        # 2. Save Feature Scaler
-        _atomic_pickle(scaler, iter_dir / "scaler.pkl")
+        # 2. Save Feature Scaler (a marker when it is the model's own scaler).
+        if space_model is not None and scaler is getattr(space_model, "scaler", None):
+            _atomic_pickle(SCALER_IN_SPACE_MODEL, iter_dir / "scaler.pkl")
+        else:
+            _atomic_pickle(scaler, iter_dir / "scaler.pkl")
 
         # 3. Save Bins & Spawn History
         _atomic_pickle(bin_state, iter_dir / "bin_state.pkl")
@@ -185,7 +250,12 @@ class CheckpointManager:
         # checkpoints plus this one). reconstruct_history() uses it to detect and
         # loudly report a broken chain (a delta pruned/lost after the fact) rather
         # than silently returning an incomplete history.
-        chain = sorted(set(_complete_checkpoint_iters(self.checkpoint_dir)) | {iteration})
+        # Deltas archived by pruning stay part of the chain.
+        chain = sorted(
+            set(_complete_checkpoint_iters(self.checkpoint_dir))
+            | {it for it in _archived_delta_iters(self.checkpoint_dir) if it < iteration}
+            | {iteration}
+        )
         tmp = iter_dir / "history_chain.json.tmp"
         tmp.write_text(json.dumps(chain))
         os.replace(tmp, iter_dir / "history_chain.json")
@@ -198,47 +268,90 @@ class CheckpointManager:
         tmp.write_text(str(CHECKPOINT_FORMAT_VERSION))
         os.replace(tmp, iter_dir / "format_version")
         logging.info(
-            "Checkpoint iter_%d saved in %.2f s (%d bytes on disk).",
+            "Checkpoint iter_%d saved in %.2f s (%d bytes written%s).",
             iteration,
             time.perf_counter() - start,
-            sum(p.stat().st_size for p in iter_dir.iterdir() if p.is_file()),
+            sum(
+                p.stat().st_size
+                for p in iter_dir.iterdir()
+                if p.is_file() and not (model_note and p.name == "space_model.pkl")
+            ),
+            model_note,
         )
 
         if self.keep is not None:
             self.prune(self.keep)
 
+    def _save_space_model(self, space_model: Any, path: Path) -> str:
+        """Write the model pickle, or hard-link the previous checkpoint's identical one.
+
+        Returns a note for the log when linked ("" when written). The model is
+        pickled once, to bytes, which are compared with the bytes of the model file
+        this manager wrote last (kept in memory: a byte comparison costs ~0.1 s for a
+        0.7 GB TICA model, a digest ~0.8 s). Equal bytes: the new file is a hard
+        link to that file (checked unchanged since: inode, size, mtime). Checkpoint
+        files are only ever replaced, never modified in place, so linked bytes
+        cannot change under a link. Any failure to link (file gone, another
+        filesystem, no hard links) falls back to writing.
+        """
+        data = pickle.dumps(space_model)
+        last = self._last_model
+        if last is not None and last["path"] != path and last["data"] == data:
+            tmp = path.with_name(path.name + ".tmp")
+            try:
+                st = os.stat(last["path"])
+                if (st.st_ino, st.st_size, st.st_mtime_ns) == last["stat"]:
+                    if tmp.exists():
+                        tmp.unlink()
+                    os.link(last["path"], tmp)
+                    # rename() onto a link of the same inode does nothing and
+                    # leaves tmp behind (POSIX): the target already holds the bytes.
+                    os.replace(tmp, path)
+                    if tmp.exists():
+                        tmp.unlink()
+                    self._last_model = {**last, "path": path}
+                    return f"; model unchanged, hard-linked to {last['path'].parent.name}"
+            except OSError:
+                pass
+        _atomic_write_bytes(data, path)
+        st = os.stat(path)
+        self._last_model = {
+            "data": data,
+            "path": path,
+            "stat": (st.st_ino, st.st_size, st.st_mtime_ns),
+        }
+        return ""
+
     def prune(self, keep: int) -> list[int]:
         """Delete all but the newest ``keep`` complete checkpoints; return those deleted.
 
-        History is stored as backward-chaining deltas, so deleting an old checkpoint
-        would break every newer one. To stay safe the OLDEST KEPT checkpoint is first
-        made self-contained: its ``history.pkl`` is rewritten (atomically) to the full
-        history up to it, and every kept checkpoint's ``history_chain.json`` drops the
-        pruned iterations. Only then are the old directories removed. A crash at any
-        point leaves a loadable set (the rewrite is a superset; chains are updated
-        before any deletion). Incomplete directories are never touched.
+        History is stored as backward-chaining deltas, so a deleted checkpoint's
+        delta is still needed by every newer one. It is moved (one rename, the bytes
+        unchanged) to ``history_archive/delta_<k>.pkl`` before the directory is
+        removed; ``reconstruct_history`` reads it there. No kept file is rewritten:
+        neither a kept delta nor a kept ``history_chain.json`` (1.1.0 rewrote the
+        oldest kept delta to the full history, O(history) bytes per prune). A crash
+        at any point leaves a loadable set: a delta is in its directory or in the
+        archive, and an interrupted deletion is finished by the next prune.
+        Incomplete directories are never touched.
         """
         self._finish_interrupted_prunes()
         iters = _complete_checkpoint_iters(self.checkpoint_dir)
         if len(iters) <= keep:
             return []
         start = time.perf_counter()
-        kept, doomed = iters[-keep:], iters[:-keep]
-        base = kept[0]
-
-        full = reconstruct_history(self.checkpoint_dir, base)
-        base_history = self.checkpoint_dir / f"iter_{base}" / "history.pkl"
-        _atomic_pickle(full, base_history)
-        rewritten = base_history.stat().st_size
-
-        for it in kept:
-            chain_file = self.checkpoint_dir / f"iter_{it}" / "history_chain.json"
-            if not chain_file.exists():  # pre-chain checkpoint: nothing to rewrite
-                continue
-            chain = [c for c in json.loads(chain_file.read_text()) if c not in doomed]
-            tmp = chain_file.with_name(chain_file.name + ".tmp")
-            tmp.write_text(json.dumps(chain))
-            os.replace(tmp, chain_file)
+        doomed = iters[:-keep]
+        archive = self.checkpoint_dir / HISTORY_ARCHIVE
+        archive.mkdir(exist_ok=True)
+        moved = moved_bytes = 0
+        for it in doomed:
+            delta = self.checkpoint_dir / f"iter_{it}" / "history.pkl"
+            if delta.exists():
+                moved_bytes += delta.stat().st_size
+                os.replace(delta, archive / f"delta_{it}.pkl")
+                moved += 1
+        _fsync_dir(archive)
+        _fsync_dir(self.checkpoint_dir)
 
         for it in doomed:
             # Rename first (atomic), then delete: a kill during the deletion leaves
@@ -251,11 +364,13 @@ class CheckpointManager:
             os.replace(doomed_dir, trash)
             shutil.rmtree(trash)
         logging.info(
-            "Pruned checkpoints %s in %.2f s (rewrote %d bytes of history into iter_%d).",
+            "Pruned checkpoints %s in %.2f s (%d history delta(s), %d bytes, moved "
+            "unchanged to %s/; no kept file rewritten).",
             doomed,
             time.perf_counter() - start,
-            rewritten,
-            base,
+            moved,
+            moved_bytes,
+            HISTORY_ARCHIVE,
         )
         return doomed
 
@@ -316,9 +431,16 @@ class CheckpointManager:
                 with open(iter_dir / "model.pkl", "rb") as f:
                     space_model.model = pickle.load(f)
 
-        # 2. Load scaler
+        # 2. Load scaler (format 3: the model's own scaler, stored once).
         with open(iter_dir / "scaler.pkl", "rb") as f:
             scaler = pickle.load(f)
+        if isinstance(scaler, str) and scaler == SCALER_IN_SPACE_MODEL:
+            if space_model is None or not hasattr(space_model, "scaler"):
+                raise RuntimeError(
+                    f"{iter_dir}/scaler.pkl refers to the space model's scaler, "
+                    "but the checkpoint holds no space model."
+                )
+            scaler = space_model.scaler
 
         # 3. Load bins & reconstruct the full (delta-checkpointed) history.
         with open(iter_dir / "bin_state.pkl", "rb") as f:

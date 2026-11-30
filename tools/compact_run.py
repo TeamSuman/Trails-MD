@@ -33,8 +33,9 @@ removes, for every verified segment except those of the protected iterations (th
 highest ``iter_*`` directory and the highest logged iteration), the source
 ``iteration_<k>_<i>.xtc``, its ``.gpu.json`` sidecar and the hidden MDAnalysis
 ``.<name>_offsets.npz``/``.lock`` files; then prunes ``checkpoints/`` to the last two
-complete checkpoints through ``CheckpointManager.prune`` (which makes the oldest kept
-checkpoint self-contained). Nothing else is removed: ``*.endstate.npz`` (full-system
+complete checkpoints through ``CheckpointManager.prune`` (which moves the history
+deltas of the pruned checkpoints to ``checkpoints/history_archive/``; 1.1.x made the
+oldest kept checkpoint self-contained instead). Nothing else is removed: ``*.endstate.npz`` (full-system
 positions + velocities), ``cvs.npz``, ``features.npz``, ``failed_walker_*`` quarantine
 folders and stray files stay. Before the first source is unlinked, ``RUN_DIR/COMPACTED``
 is written durably; the core refuses to resume a run carrying it.

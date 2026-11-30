@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import re
 
 import numpy as np
 import pytest
@@ -438,7 +439,9 @@ def test_core_logs_monitor_columns_and_contact_warning(tmp_path, monkeypatch, ca
     with caplog.at_level(logging.INFO):
         core.run_iteration([None, None])
     header, rows = _log_rows(core.outdir / "output.log")
-    assert header[-2:] == ["min_image_A_min", "frac_image_contact"]
+    # Monitor columns follow n_failed (the 1.2.0 phase-timing columns come after).
+    i = header.index("n_failed")
+    assert header[i + 1 : i + 3] == ["min_image_A_min", "frac_image_contact"]
     frames = [_compact(10 * w + k) for w in range(2) for k in range(20)]
     frames[20 + 7] = _extended(7)
     truth = [brute_min_image(f, np.diag(BOX[:3]))[0] for f in frames]
@@ -473,7 +476,8 @@ def test_resumed_1_1_log_keeps_its_columns(tmp_path, monkeypatch):
     top = tmp_path / "top.pdb"
     _write_pdb(top, _compact(0), BOX)
     core = TrailsMDCore(_core_config(tmp_path, top))
-    old = core.output_log.read_text().replace("\tmin_image_A_min\tfrac_image_contact", "")
+    # Cut the header after n_failed: the 1.1 layout (no monitor or phase columns).
+    old = re.sub(r"\tmin_image_A_min\t[^\n]*", "", core.output_log.read_text())
     core.output_log.write_text(old)
     core._append_iteration_log(
         iteration=0, runner_time=0.0, other_time=0.0, success=[True], points=np.zeros((3, 2)),

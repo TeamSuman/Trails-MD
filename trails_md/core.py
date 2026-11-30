@@ -23,6 +23,7 @@ from trails_md.checkpoints.manager import CheckpointManager
 from trails_md.config import TrailsMDConfig
 from trails_md.engines.amber import amber_trajectory_suffix
 from trails_md.engines.base import EngineFactory
+from trails_md.logs import OUTPUT_LOG_COLUMNS, PHASE_COLUMNS
 from trails_md.paths import build_frame_records, map_global_frame
 from trails_md.reporting import IterationReporter
 from trails_md.spaces import FeatureExtractor
@@ -407,6 +408,9 @@ class TrailsMDCore:
         # Iteration of the newest checkpoint this process saved or restored; lets
         # save_final_checkpoint() skip an iteration that is already checkpointed.
         self._last_checkpoint_iteration: int | None = None
+        # End of the last analysis phase this process ran (checkpoint_s of the
+        # next output.log row); None until then, and again after a restore.
+        self._analysis_end_time: float | None = None
         # Iteration of the newest refit of the learned space (checkpointed): the
         # frames that existed then are the reference set of the next refit's
         # overlap_prev.
@@ -583,6 +587,7 @@ class TrailsMDCore:
         self._refresh_restored_projections()
         self.iteration = iteration + 1
         self._last_checkpoint_iteration = iteration
+        self._analysis_end_time = None
         # Iterations after the checkpoint are re-run: drop their log rows so the
         # log holds each iteration once (the re-run appends the row again).
         self._truncate_output_log(iteration)
@@ -981,6 +986,16 @@ class TrailsMDCore:
         import time
 
         runner_start_time = time.time()
+        # checkpoint_s of this row: the span since the previous iteration's analysis
+        # ended (its post-analysis bookkeeping, log row, checkpoint save and prune,
+        # banner, and this iteration's pre-MD checks). Unknown on the first
+        # iteration a process runs.
+        previous_end = getattr(self, "_analysis_end_time", None)
+        between_time = None if previous_end is None else runner_start_time - previous_end
+        from trails_md.execution.base import clear_md_start_marks, earliest_md_start
+
+        iteration_dir_md = self.outdir / f"iter_{self.iteration}"
+        clear_md_start_marks(iteration_dir_md)
 
         engine_kwargs = {
             k: v for k, v in self.config.engine.model_dump().items() if k != "md_engine"
@@ -1037,7 +1052,20 @@ class TrailsMDCore:
                 head_report = probe.stop()
         self._log_head_node(head_report)
 
-        runner_time = time.time() - runner_start_time
+        runner_end_time = time.time()
+        runner_time = runner_end_time - runner_start_time
+        md_start = earliest_md_start(iteration_dir_md, runner_start_time)
+        phases: dict[str, float | None] = {name: 0.0 for name in PHASE_COLUMNS}
+        if md_start is None:
+            # No walker reported its MD start (a custom runner): launch unknown,
+            # the whole runner span is counted as MD.
+            phases["launch_s"] = None
+            phases["md_s"] = runner_time
+        else:
+            md_start = min(md_start, runner_end_time)
+            phases["launch_s"] = md_start - runner_start_time
+            phases["md_s"] = runner_end_time - md_start
+        phases["checkpoint_s"] = between_time
         n_walkers = len(results)
         n_ok = sum(1 for ok in results if ok)
         min_fraction = getattr(self.config, "min_success_fraction", 1.0)
@@ -1088,6 +1116,15 @@ class TrailsMDCore:
                 "stopping before CV extraction." + detail + hint
             )
         other_start_time = time.time()
+        # Analysis phases: each lap adds the time since the previous lap to one
+        # column, so extract+project+fit+spawn == analysis_s exactly.
+        lap_time = [other_start_time]
+
+        def lap(name: str, now: float | None = None) -> None:
+            now = time.time() if now is None else now
+            phases[name] += now - lap_time[0]
+            lap_time[0] = now
+
         if len(self.walker_parents) != len(walkers):
             self.walker_parents = [None for _ in walkers]
 
@@ -1186,6 +1223,7 @@ class TrailsMDCore:
                 self.feature_memory_iterations.append(self.iteration)
                 self._prune_feature_memory()
 
+            lap("extract_s")
             # Train or update the Space Model (cadence decided by RetrainController)
             has_model = self.space_model is not None
             # tica_min_frames_per_feature: an interim PCA map is not "the model";
@@ -1282,14 +1320,17 @@ class TrailsMDCore:
                 self.retrain_controller.notify_skipped()
                 refit = None
 
+            lap("fit_s")
             # Project onto latent space (project only current iteration features for history tracking)
             logging.info("Projecting features to latent space...")
             points = self.space_model.project(
                 self._fs_apply(features), input_key=self._adaptive_input_key()
             )
+            lap("project_s")
             if refit is not None:
                 self._write_refit_diagnostics(refit, points)
                 self._last_refit_iteration = self.iteration
+            lap("fit_s")
         else:
             # Physical fixed space
             if self.config.system.project_file:
@@ -1321,6 +1362,7 @@ class TrailsMDCore:
         monitor_summary = self._finish_structure_monitor(
             feature_extractor, trajectories, ok_indices
         )
+        lap("extract_s")
 
         expected_frames = self.config.spawning.step // self.config.spawning.stride
         current_frame_records = build_frame_records(
@@ -1472,7 +1514,10 @@ class TrailsMDCore:
 
         self.iteration += 1
         self.walker_parents = next_walker_parents
-        other_time = time.time() - other_start_time
+        other_end_time = time.time()
+        other_time = other_end_time - other_start_time
+        lap("spawn_s", other_end_time)
+        self._analysis_end_time = other_end_time
 
         # Compute bin occupancy for logging
         occupied_bins = None
@@ -1565,6 +1610,7 @@ class TrailsMDCore:
             checkpointed=do_checkpoint,
             monitor_summary=monitor_summary,
             recovered_walkers=len(recovered),
+            phases=phases,
         )
 
         # Save the checkpoint LAST, after occupancy/resolution/convergence and
@@ -3707,11 +3753,7 @@ class TrailsMDCore:
             "# adaptive_feature_pbc_link_fraction="
             f"{self.config.adaptive_feature_pbc_link_fraction}",
             (
-                "iteration\trunner_s\tanalysis_s\ttotal_s\t"
-                "successful_walkers\tfailed_walkers\tframes_this_iteration\t"
-                "cumulative_frames\toccupied_bins\ttotal_bins\texploration_fraction\t"
-                "spawn_indices\tcvs_file\ttrajectory_dir\tcheckpoint_dir\tn_failed\t"
-                "min_image_A_min\tfrac_image_contact"
+                "\t".join(OUTPUT_LOG_COLUMNS)
             ),
         ]
         self.output_log.write_text("\n".join(header) + "\n", encoding="utf-8")
@@ -3845,6 +3887,7 @@ class TrailsMDCore:
         checkpointed: bool = False,
         monitor_summary: dict[str, Any] | None = None,
         recovered_walkers: int = 0,
+        phases: dict[str, float | None] | None = None,
     ) -> None:
         points_array = np.asarray(points)
         frames_this_iteration = len(points_array)
@@ -3888,6 +3931,10 @@ class TrailsMDCore:
             row.append(_log_float(monitor_summary.get("min_image_A_min"), 3))
         if "frac_image_contact" in columns:
             row.append(_log_float(monitor_summary.get("frac_image_contact"), 6))
+        phases = phases or {}
+        for name in PHASE_COLUMNS:
+            if name in columns:
+                row.append(_log_float(phases.get(name), 6))
         with self.output_log.open("a", encoding="utf-8") as handle:
             handle.write("\t".join(str(value) for value in row) + "\n")
             # Durable before the checkpoint that follows it (node crash, not
