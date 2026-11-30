@@ -107,6 +107,54 @@ def test_model_pickled_once(tmp_path):
     assert not os.path.samefile(third, tmp_path / "ck" / "iter_3" / "space_model.pkl")
 
 
+class _Killed(BaseException):
+    """A walltime kill: not an Exception, so nothing in the save path catches it."""
+
+
+def test_killed_link_leaves_no_shared_tmp_write(tmp_path, monkeypatch):
+    """Fix round 1 (review I1). A kill between os.link and os.replace leaves
+    ``iter_1/space_model.pkl.tmp`` as a hard link to iter_0's model inside the
+    incomplete iter_1. The resumed process then writes iter_1's (new) model: that
+    write must go to a fresh inode, never through the stale link into iter_0."""
+    import trails_md.checkpoints.manager as mgr_mod
+
+    root = tmp_path / "ck"
+    manager = CheckpointManager(str(root))
+    model = CountingModel()
+    model.weights = np.full(10, 1.0)
+    manager.save(0, model, model.scaler, {}, {0: {"x": 0}}, {"s": 0})
+    old_file = root / "iter_0" / "space_model.pkl"
+    old_bytes = old_file.read_bytes()
+    old_ino = old_file.stat().st_ino
+
+    real_replace = mgr_mod.os.replace
+
+    def dying_replace(src, dst, *a, **k):
+        if str(src).endswith("space_model.pkl.tmp") and Path(src).stat().st_nlink > 1:
+            raise _Killed("killed between os.link and os.replace")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(mgr_mod.os, "replace", dying_replace)
+    with pytest.raises(_Killed):  # unchanged model: the link path
+        manager.save(1, model, model.scaler, {}, {0: {"x": 0}, 1: {"x": 1}}, {"s": 1})
+    monkeypatch.setattr(mgr_mod.os, "replace", real_replace)
+    stale = root / "iter_1" / "space_model.pkl.tmp"
+    assert stale.exists() and os.path.samefile(stale, old_file)  # the hazard is set up
+    assert CheckpointManager(str(root)).latest_iteration() == 0  # iter_1 incomplete
+
+    # Resumed process (no link record): iteration 1 is re-run with a new model.
+    resumed = CheckpointManager(str(root))
+    model.weights = np.full(10, 2.0)
+    resumed.save(1, model, model.scaler, {}, {0: {"x": 0}, 1: {"x": 1}}, {"s": 1})
+
+    assert old_file.stat().st_ino == old_ino
+    assert old_file.read_bytes() == old_bytes  # iter_0's model untouched
+    assert np.array_equal(resumed.load(0)[0].weights, np.full(10, 1.0))
+    assert np.array_equal(resumed.load(1)[0].weights, np.full(10, 2.0))
+    assert not os.path.samefile(old_file, root / "iter_1" / "space_model.pkl")
+    assert not list(root.rglob("*.tmp"))
+
+
 def test_model_pickled_once_torch_encoder(tmp_path):
     """The torch encoder is inside space_model.pkl; no model.pt copy of its weights."""
     torch = pytest.importorskip("torch")

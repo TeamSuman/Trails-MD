@@ -41,6 +41,31 @@ _PRUNING_PREFIX = ".pruning_"
 _TORCH_ENCODER_MODES = ("tvae", "vampnet", "spib")
 
 
+def _open_fresh(tmp: Path, mode: str = "wb"):
+    """Open ``tmp`` for writing as a NEW inode: unlink, then O_CREAT|O_EXCL.
+
+    A temporary file left by a kill can be a hard link to another checkpoint's
+    file (``_save_space_model`` links ``space_model.pkl.tmp`` to the previous
+    model before renaming it). Opening it with "wb" would truncate and rewrite
+    that shared inode, i.e. the older, complete checkpoint. Every temporary file
+    this module writes goes through here.
+    """
+    try:
+        tmp.unlink()
+    except FileNotFoundError:
+        pass
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    return os.fdopen(fd, mode)
+
+
+def _atomic_write_text(text: str, path: Path) -> None:
+    """Write ``text`` to a fresh ``<path>.tmp``, then rename it onto ``path``."""
+    tmp = path.with_name(path.name + ".tmp")
+    with _open_fresh(tmp, "w") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
 def _atomic_pickle(obj: Any, path: Path) -> None:
     """Pickle ``obj`` to ``path`` atomically (write tmp, fsync, then os.replace).
 
@@ -51,7 +76,7 @@ def _atomic_pickle(obj: Any, path: Path) -> None:
     power-loss / networked-FS client failover, not just a process kill.
     """
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as handle:
+    with _open_fresh(tmp) as handle:
         pickle.dump(obj, handle)
         handle.flush()
         os.fsync(handle.fileno())
@@ -61,7 +86,7 @@ def _atomic_pickle(obj: Any, path: Path) -> None:
 def _atomic_write_bytes(data: bytes, path: Path) -> None:
     """``_atomic_pickle`` for bytes already pickled."""
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as handle:
+    with _open_fresh(tmp) as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
@@ -256,17 +281,13 @@ class CheckpointManager:
             | {it for it in _archived_delta_iters(self.checkpoint_dir) if it < iteration}
             | {iteration}
         )
-        tmp = iter_dir / "history_chain.json.tmp"
-        tmp.write_text(json.dumps(chain))
-        os.replace(tmp, iter_dir / "history_chain.json")
+        _atomic_write_text(json.dumps(chain), iter_dir / "history_chain.json")
 
         if sampler_state is not None:
             _atomic_pickle(sampler_state, iter_dir / "sampler_state.pkl")
 
         # Write the format marker last: its presence signals a complete checkpoint.
-        tmp = iter_dir / "format_version.tmp"
-        tmp.write_text(str(CHECKPOINT_FORMAT_VERSION))
-        os.replace(tmp, iter_dir / "format_version")
+        _atomic_write_text(str(CHECKPOINT_FORMAT_VERSION), iter_dir / "format_version")
         logging.info(
             "Checkpoint iter_%d saved in %.2f s (%d bytes written%s).",
             iteration,
@@ -301,8 +322,7 @@ class CheckpointManager:
             try:
                 st = os.stat(last["path"])
                 if (st.st_ino, st.st_size, st.st_mtime_ns) == last["stat"]:
-                    if tmp.exists():
-                        tmp.unlink()
+                    tmp.unlink(missing_ok=True)
                     os.link(last["path"], tmp)
                     # rename() onto a link of the same inode does nothing and
                     # leaves tmp behind (POSIX): the target already holds the bytes.
