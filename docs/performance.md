@@ -139,7 +139,10 @@ shared Lustre/GPFS filesystem this is heavy metadata traffic.
   / cadence; reuse clustering across iterations (`msm.stable_clustering` already
   supports comparable microstates).
 - **Bounded feature memory (implemented):** `max_adaptive_memory_frames` caps the
-  reprojected feature history so retraining cost does not grow without bound.
+  fit pool, so the fit itself does not grow with the run (the cap is counted in
+  history entries: `max(5, cap // frames of the oldest kept entry)` entries). The
+  history re-projection after each refit, and MaxEnt's state probabilities, still
+  cover every frame (section 6).
 - **Parallelize the implied-timescale sweep (quick win):** the `lagtimes` diagnostic
   sweep is embarrassingly parallel.
 
@@ -149,6 +152,44 @@ Deterministic per-walker seeds are threaded to all engines, and GROMACS `ld-seed
 is pinned. Bitwise GPU reproducibility (OpenMM `DeterministicForces`, CUDA
 non-determinism) costs performance and is off by default; enable only when exact
 reproduction is required.
+
+## 6. Refit-side cost (1.2.0, items 1.6-1.8)
+
+Measured on Xeon Gold 6240R nodes (48 cores, exclusive), real AdK distance features
+(5,671 per frame, from the stage-2 smoke checkpoint, tiled), arm settings (hidden
+`[256, 128]`, 50 epochs, full batch, lag 20). Fit pool 48,480 frames = what the
+50k cap keeps at 1,616 frames per iteration; history 200,000 frames. The 1.1 and
+1.2 columns ran on the same node in one job (1.1 = `BATCHED_PAIR_LOADER = False`),
+with identical final losses and projections.
+
+| One refit (seconds) | TVAE 1.1 | TVAE 1.2 | MaxEnt 1.1 | MaxEnt 1.2 |
+| --- | --- | --- | --- | --- |
+| fit (48,480 frames) | 96.9 | 39.9 | 141.2 | 29.2 |
+| of which state network | | | 69.9 | 14.2 |
+| re-project history (200k) | 7.4 | 7.4 | 7.4 | 7.4 |
+| state probabilities of the history (200k) | | | 7.3 | 7.3 |
+| fit diagnostics, saliency, current frames | 1.0 | 1.0 | 0.9 | 0.9 |
+
+- **The fit dominates and is bounded by the cap.** Half of the TVAE fit and two
+  thirds of the MaxEnt fit was DataLoader collation (one numpy row per sample,
+  `as_tensor`, `torch.stack`). Batches are now fetched with one `index_select`
+  from the same sampler: same RNG draws, same batches, bit-identical networks.
+- **History re-projection is O(history) and stays float64 by default.** With MKL
+  (numpy) and torch, a frame's projected bits depend on how many frames share the
+  call (all six model types; at one thread and at 48), so entries are neither
+  stacked nor split: one call per entry, memory bounded by one iteration's frames.
+  `projection_dtype: float32` (a behaviour change) projects in 4 MiB chunks within
+  each entry: 200k frames, tica 14.6 to 5.0 s, pca 9.1 to 2.9 s, tvae 7.6 to 3.5 s,
+  vampnet 7.0 to 3.3 s; numpy peak 283 to 19 MiB (tica). Larger chunks are slower
+  for tica (16 MiB 8.1 s, whole entries 8.2 s), smaller ones too (1 MiB 6.2 s).
+- **SPIB k-means** (`adaptive_model.spib_kmeans_threads`): 39 s single-threaded at
+  48,480 x 5,671; scikit-learn's seeded k-means 12.4 s at 4 threads, 10.5-11.0 s at
+  12-48. Its labels were the same at every thread count and in two processes; its
+  centres differed in the last bits between calls, so it is not guaranteed
+  bit-reproducible. deeptime's threaded Lloyd iterations (same seeded k-means++
+  start) gave different labels from call to call in one process.
+- **Held-out diagnostic** (`refit_heldout_every`): about one more fit per pca/tica
+  refit; thin it for long runs.
 
 ## Priority summary
 

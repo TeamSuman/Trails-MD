@@ -57,12 +57,18 @@ RESUME_IGNORED_SETTINGS: tuple[str, ...] = (
     "strict_resume",
     "checkpoint_freq",
     "checkpoint_keep",
+    "refit_heldout_every",  # a diagnostic; never changes what is sampled
     "execution",  # scheduler, walltime, partition, workers, head pinning
     "spawning.convergence_patience",  # stop criteria
     "msm.convergence_criteria",
     "msm.convergence_mode",
     "msm.convergence_patience",
 )
+
+# projection_dtype: float32 only: history re-projection in chunks of at most this
+# many bytes of float32 input per call (rows = bytes // (4 * input columns)); small
+# enough to keep the scaled copy and the projection in cache.
+PROJECTION_CHUNK_BYTES = 4 * 2**20
 
 PRE_1_2_MEMORY_WARNING = (
     "resume from pre-1.2 checkpoint: feature memory rebuilt; not bit-equivalent"
@@ -1796,6 +1802,7 @@ class TrailsMDCore:
 
         key = self._adaptive_input_key()
         other_type: list[int] = []
+        todo: list[int] = []
         for iteration in sorted(self.history):
             if only is not None and iteration not in only:
                 continue
@@ -1818,10 +1825,14 @@ class TrailsMDCore:
                     other_type.append(iteration)
                 entry["projection"] = None
                 continue
-            entry["projection"] = self.space_model.project(
-                self._fs_apply(np.asarray(features, dtype=float)), input_key=key
-            )
-            entry["space_version"] = self.adaptive_space_version
+            todo.append(iteration)
+        projections = self._project_history_entries(
+            [self.history[it]["features"] for it in todo],
+            lambda block: self.space_model.project(block, input_key=key),
+        )
+        for iteration, projection in zip(todo, projections, strict=True):
+            self.history[iteration]["projection"] = projection
+            self.history[iteration]["space_version"] = self.adaptive_space_version
         if other_type:
             logging.warning(
                 "History iteration(s) %s hold features of another feature type than "
@@ -1830,6 +1841,52 @@ class TrailsMDCore:
                 other_type if len(other_type) <= 10 else f"{other_type[:5]}...{other_type[-5:]}",
                 self._current_feature_type(),
             )
+
+    def _project_history_entries(
+        self, arrays: list[np.ndarray], project: Any
+    ) -> list[np.ndarray]:
+        """``project`` of each history entry's (selected) features.
+
+        ``projection_dtype: float64`` (default): one float64 call per entry, the
+        1.1 code path. Entries are deliberately neither stacked nor split: with
+        MKL and torch the bits of a row's projection depend on how many rows
+        share its call (measured for pca, tica, tvae, vampnet, deep-tica and spib;
+        1.2.0 Task 10),
+        so any other batch shape would change spawn decisions. Memory is bounded
+        by the largest entry (one iteration's frames), not by the history.
+        ``float32``: the stored features are projected without the float64 copy,
+        in chunks of at most ``PROJECTION_CHUNK_BYTES`` of float32 input (cache
+        sized: faster, bounded memory). Chunks start at each entry's first row, so
+        an entry's projection depends on that entry only (a restore that
+        re-projects a subset gives the live run's bits).
+        """
+        if getattr(self.config, "projection_dtype", "float64") != "float32":
+            return [
+                project(self._fs_apply(np.asarray(array, dtype=float))) for array in arrays
+            ]
+        out: list[np.ndarray] = []
+        for array in arrays:
+            array = np.asarray(array)
+            cols = (
+                len(self.feature_selection_indices)
+                if self.feature_selection_indices is not None
+                else int(array.shape[-1])
+            )
+            rows = max(1, PROJECTION_CHUNK_BYTES // (4 * max(1, cols)))
+            if len(array) <= rows:
+                out.append(project(self._fs_apply(np.asarray(array, dtype=np.float32))))
+                continue
+            out.append(
+                np.concatenate(
+                    [
+                        project(
+                            self._fs_apply(np.asarray(array[a : a + rows], dtype=np.float32))
+                        )
+                        for a in range(0, len(array), rows)
+                    ]
+                )
+            )
+        return out
 
     # ------------------------------------------------------------------ #
     # Per-refit diagnostics: refit_log.tsv and refit_<k>_saliency.npz
@@ -1924,8 +1981,14 @@ class TrailsMDCore:
         }
         # Thread counts right after the fit (measured here when the caller did not).
         row.update(refit.get("threads_after") or thread_counts())
+        # refit_heldout_every: the held-out diagnostic fit on the 1st refit and every
+        # k-th after it (0: never); the refit's number is its refit_log row.
+        every = int(getattr(self.config, "refit_heldout_every", 1))
+        heldout = every > 0 and self._refit_log_rows() % every == 0
         try:
-            info = self.space_model.fit_diagnostics(fit_input, refit["fit_lengths"])
+            info = self.space_model.fit_diagnostics(
+                fit_input, refit["fit_lengths"], heldout=heldout
+            )
             row.update({k: info[k] for k in ("score_name", "score", "loss_final")})
             row.update(
                 {k: info.get(k) for k in ("score_heldout", "n_states", "warm_started")}

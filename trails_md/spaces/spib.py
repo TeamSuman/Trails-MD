@@ -84,9 +84,30 @@ def _kl_to_standard_normal(mean: torch.Tensor, log_var: torch.Tensor) -> torch.T
     return -0.5 * torch.mean(torch.sum(1 + log_var - mean.pow(2) - log_var.exp(), dim=1))
 
 
-def _state_labels(features: np.ndarray, n_states: int, seed: int) -> np.ndarray:
-    """Initial discrete states via k-means (deeptime, then sklearn fallback)."""
+def _state_labels(
+    features: np.ndarray, n_states: int, seed: int, threads: int = 1
+) -> np.ndarray:
+    """Initial discrete states via k-means (deeptime, then sklearn fallback).
+
+    ``threads`` 1 (default): the 1.1 call, deeptime's single-threaded k-means,
+    unchanged. Above 1: scikit-learn's k-means (one seeded k-means++ start,
+    ``random_state=seed``, at most 100 Lloyd iterations) on ``threads`` threads.
+    Measured on AdK (48,480 x 5,671): its labels were the same at 1 and 48
+    threads and across runs, but its centres differ in the last bits from run to
+    run, so it is not guaranteed bit-reproducible; deeptime's own threaded Lloyd
+    iterations were not even run-to-run reproducible (1.2.0 Task 10). The labels
+    differ from the threads=1 labels (another implementation).
+    """
     n_states = max(2, min(n_states, len(features)))
+    if threads > 1:
+        from sklearn.cluster import KMeans as SKMeans
+        from threadpoolctl import threadpool_limits
+
+        # threadpool_limits restores the OpenMP/BLAS counts on exit; the outer
+        # guard also restores torch's (which shares the OpenMP runtime here).
+        with preserve_thread_counts(), threadpool_limits(limits=int(threads)):
+            model = SKMeans(n_clusters=n_states, n_init=1, max_iter=100, random_state=seed)
+            return np.asarray(model.fit_predict(features), dtype=np.int64)
     try:
         from deeptime.clustering import KMeans
 
@@ -121,6 +142,7 @@ def train_spib(
     refine_tol: float = 0.01,
     encoder: SPIBEncoder | None = None,
     refine_fix: bool = False,
+    kmeans_threads: int = 1,
 ) -> tuple[SPIBEncoder, dict]:
     """Train SPIB and return ``(encoder, info)``.
 
@@ -158,6 +180,8 @@ def train_spib(
         without the further training -- the model that produced a self-consistent
         labelling is the result. The returned encoder differs whenever refinement
         converges, hence opt-in.
+    kmeans_threads:
+        Threads of the initial k-means (:func:`_state_labels`); 1 is the 1.1 path.
     encoder:
         Warm start: continue training this encoder (from a previous fit, same input
         width and architecture) instead of a freshly initialised one. The initial
@@ -170,8 +194,8 @@ def train_spib(
     input_size = stacked.shape[1]
     # Timing record (logged once at the end; read-only, changes nothing).
     t_fit, cpu_fit = time.perf_counter(), time.process_time()
-    threads_kmeans = torch.get_num_threads()
-    labels_all = _state_labels(stacked, n_states, seed)
+    threads_kmeans = torch.get_num_threads() if kmeans_threads <= 1 else int(kmeans_threads)
+    labels_all = _state_labels(stacked, n_states, seed, threads=kmeans_threads)
     kmeans_s = time.perf_counter() - t_fit
     train_s: list[float] = []
     train_threads: list[int] = []

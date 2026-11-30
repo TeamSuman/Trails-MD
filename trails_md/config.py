@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -178,6 +178,12 @@ class AdaptiveModelConfig(BaseModel):
     # before stopping. True: stop without that training (one training fewer per
     # converged fit; changes the result whenever refinement converges).
     spib_refine_fix: bool = False
+    # Threads of SPIB's initial k-means. 1 (default): the 1.1 single-threaded
+    # deeptime k-means, unchanged. Above 1: scikit-learn's seeded k-means on this
+    # many threads (another implementation: other initial labels, so another SPIB
+    # model; not guaranteed bit-reproducible). The process' OpenMP/BLAS/torch
+    # thread counts are restored afterwards. See docs/performance.md.
+    spib_kmeans_threads: int = 1
     # spawn_scheme: entropy only: number of softmax outputs (states) of the
     # MaxEnt VAMPNet state network (Kleiman & Shukla, JCTC 2023 used 8).
     vampnet_n_states: int = 8
@@ -200,6 +206,13 @@ class AdaptiveModelConfig(BaseModel):
     # eigenvalue cutoff ``epsilon``. Not deeptime's own ``var_cutoff``, which
     # sets the output dimension and would override latent_dim.
     tica_var_cutoff: float | None = None
+
+    @field_validator("spib_kmeans_threads")
+    @classmethod
+    def validate_spib_kmeans_threads(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("spib_kmeans_threads must be >= 1")
+        return value
 
     @field_validator("tica_min_frames_per_feature")
     @classmethod
@@ -594,6 +607,17 @@ class TrailsMDConfig(BaseModel):
     retrain_max_interval: int | None = None
     aggregate_memory: bool = True
     max_adaptive_memory_frames: int = 50000
+    # Precision of the re-projection of the whole history after each refit (done
+    # in stacked batches of bounded memory). "float64" (default): bit-identical to
+    # 1.1. "float32": the stored float32 features are scaled and projected without
+    # the float64 copy -- less memory traffic, projections differ in the last bits
+    # (a spawn choice can differ where two frames are nearly tied).
+    projection_dtype: Literal["float64", "float32"] = "float64"
+    # Held-out diagnostic fit of pca / tica (refit_log.tsv score_heldout; a second
+    # fit on the oldest ~80 % of the fit pool). 1: every refit; k: the 1st refit and
+    # every k-th after it (refits 1, k+1, 2k+1, ...); 0: never. NA where it did not
+    # run. Diagnostic only: never changes what is sampled.
+    refit_heldout_every: int = 1
     adaptive_feature_type: str = "distances"
     # Encoding for angular (phi_psi) input features before CV learning:
     # "raw" (default, legacy) feeds radians directly; "sincos" applies the
@@ -721,6 +745,13 @@ class TrailsMDConfig(BaseModel):
             raise ValueError(
                 "checkpoint_freq must be >= 0 (0 disables checkpointing)"
             )
+        return value
+
+    @field_validator("refit_heldout_every")
+    @classmethod
+    def _refit_heldout_every(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("refit_heldout_every must be >= 0 (0: never)")
         return value
 
     @field_validator("checkpoint_keep")

@@ -180,6 +180,25 @@ All notable changes to Trails-MD are documented here. The format is based on
   no longer streamed). Checkpoint format 3; 1.1.x (format 2) directories resume,
   and are pruned the same way. Sampling is unchanged (golden record).
 
+- **Deep refits fetch each batch at once (item 1.8).** TVAE, VAMPNet and the MaxEnt
+  state network were fed by a DataLoader that converted one numpy row per sample and
+  stacked them (`torch.stack`, `as_tensor` and deeptime's per-item indexing were
+  about half of a TVAE fit and two thirds of a MaxEnt fit at the 50k cap). The same
+  sampler (same RNG draws, same batches) now gets each batch with one
+  `index_select`: the fitted networks are bit-identical (test and golden record).
+  AdK, 48,480 x 5,671 features, arm settings, same node: TVAE fit 96.9 s to 39.9 s,
+  MaxEnt fit 141.2 s to 29.2 s (state network 69.9 s to 14.2 s), identical final
+  losses and projections; profile in `docs/performance.md`. Costs one extra copy of the time-lagged pairs
+  (2.2 GB at that size) during the fit.
+- **History re-projection (item 1.6).** Stacking or splitting history entries cannot
+  be made exact: with MKL and torch the bits of a frame's projection depend on how
+  many frames share the call (measured for pca, tica, tvae, vampnet, deep-tica and
+  spib), so the default path stays one float64 call per entry (memory bounded by one
+  iteration's frames). The opt-in `projection_dtype: float32` (Behaviour) projects
+  the stored float32 features in 4 MiB chunks within each entry: at 200k frames x
+  5,671 features, tica 14.6 s to 5.0 s, pca 9.1 s to 2.9 s, tvae 7.6 s to 3.5 s,
+  vampnet 7.0 s to 3.3 s; numpy peak 283 MiB to 19 MiB (tica).
+
 ### Added
 
 - **Per-phase timing in `output.log` (item 3.1).** Seven columns after
@@ -279,6 +298,17 @@ All notable changes to Trails-MD are documented here. The format is based on
   than 0.9 of the cores it was given (min of its threads and its CPU set) in the
   probe window; healthy walkers in the Task 5 runs used 0.995.
 
+- **`refit_heldout_every`** (default `1`: every refit, as before). The held-out
+  diagnostic fit of pca / tica (`score_heldout`) costs about one more fit per refit
+  (+2.8 s against a 3.0 s fit at 50k x 1,598; ~47 min over 1,000 refits). `k` runs
+  it on the 1st refit and every k-th after it, `0` never; `NA` where it did not run.
+  Diagnostic only: sampling is unchanged and the key is not compared on resume.
+- **`adaptive_model.spib_kmeans_threads`** (default `1`). See Behaviour.
+- **`projection_dtype`** (default `float64`). See Behaviour.
+- **Fit-pool cap test** (`test_fit_pool_cap_applied`): for TVAE and MaxEnt the frames
+  given to each refit grow to `max_adaptive_memory_frames` and stay there while the
+  history grows past it; `refit_log.tsv` `n_frames` records them.
+
 ### Behaviour
 
 - **`trails-md-log --append` follows the existing file.** Rows take the existing
@@ -327,6 +357,21 @@ All notable changes to Trails-MD are documented here. The format is based on
   campaign's "always 5 rounds" was not this: on the AdK smoke pool the per-frame
   churn after the collapse to 2 states fluctuates at 0.007-0.019 per round, so 0.01
   is at the noise floor and was not reached within 5 rounds.
+- **`projection_dtype: float32`** (default `float64`: unchanged sampling). The
+  history re-projection after each refit uses the stored float32 features without
+  the float64 copy, in 4 MiB chunks within each entry (an entry's projection
+  depends on that entry only, so a resumed run re-projects as the live run did).
+  Projections differ from float64 in the last bits (max 6e-5 for tica, 3e-7 for
+  tvae on AdK), so a spawn choice can differ where frames are nearly tied.
+- **`adaptive_model.spib_kmeans_threads` > 1** (default `1`: the 1.1
+  single-threaded deeptime k-means, unchanged). Above 1 SPIB's initial labels come
+  from scikit-learn's seeded k-means on that many threads: another implementation,
+  so other initial labels and another SPIB model, and not guaranteed
+  bit-reproducible (on AdK its labels were identical across thread counts and runs,
+  its centres were not). deeptime's own threaded k-means was rejected: with the
+  same seeded k-means++ start its labels changed from call to call in one process.
+  AdK, 48,480 x 5,671: 39.1 s (1 thread) to 11.0 s (48 threads). Thread counts are
+  restored afterwards.
 
 ## [1.1.0] — 2026-08-16
 

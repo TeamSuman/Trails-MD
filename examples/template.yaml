@@ -93,6 +93,8 @@ retrain_policy: fixed                   # fixed | vamp_adaptive (retrain on VAMP
 # retrain_max_interval: 20
 aggregate_memory: true
 max_adaptive_memory_frames: 50000
+# projection_dtype: float64             # history re-projection after a refit: float64 (exact) | float32 (last-bit differences)
+# refit_heldout_every: 1                # pca/tica held-out diagnostic fit: 1 every refit | k: 1st and every k-th | 0 never
 
 adaptive_model:                         # hyperparameters for learned CVs
   lagtime: 5                            # in FRAMES, so lag time = lagtime x stride x dt
@@ -108,6 +110,7 @@ adaptive_model:                         # hyperparameters for learned CVs
   tvae_beta: 1.0                        # TVAE only: KL weight in mse + beta*kld/n_features
   spib_n_states: 10                     # SPIB only
   spib_beta: 0.001                      # SPIB only
+  # spib_kmeans_threads: 1              # SPIB only: k-means threads (1: the 1.1 single-threaded path)
   # tica_min_frames_per_feature: 5        # TICA only: interim PCA map until lagged pairs >= 5 x features (default off)
   # tica_var_cutoff: 0.95                 # TICA only: whiten on the C0 directions holding 95 % of the variance (default off)
 

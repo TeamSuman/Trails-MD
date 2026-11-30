@@ -87,6 +87,57 @@ def _lagged_segments(
     return kept
 
 
+# Deep fits (tvae, vampnet, the MaxEnt state network) fetch each batch of
+# time-lagged pairs with one index_select instead of one numpy row per sample
+# that DataLoader's default collate converts and stacks -- about half of a TVAE /
+# MaxEnt refit at 48k x 5,671 (1.2.0 Task 10 profile). The sampler, its RNG
+# draws and the batch values and layout are unchanged: the fit is bit-identical
+# (tests/test_refit_cost.py). False restores the per-sample loader.
+BATCHED_PAIR_LOADER = True
+
+
+class _BatchedPairs:
+    """Map-style dataset over the pairs of a deeptime time-lagged dataset, in its
+    order, with batched fetching (``__getitems__``). Holds one copy of the pairs."""
+
+    def __init__(self, dataset: Any):
+        import torch
+
+        x, y = dataset[0 : len(dataset)]  # deeptime: all pairs, concatenated in order
+        self._dataset = dataset
+        self.x = torch.from_numpy(np.ascontiguousarray(x))
+        self.y = torch.from_numpy(np.ascontiguousarray(y))
+
+    def __len__(self) -> int:
+        return len(self.x)
+
+    def __getitem__(self, index):
+        return self._dataset[index]
+
+    def __getitems__(self, indices):
+        import torch
+
+        idx = torch.as_tensor(indices, dtype=torch.long)
+        # What default_collate makes of [(x_i, y_i), ...]: a list of two stacked,
+        # contiguous tensors.
+        return [self.x.index_select(0, idx), self.y.index_select(0, idx)]
+
+
+def _as_is(batch):
+    return batch
+
+
+def _pair_loader(dataset: Any, batch_size: int, shuffle: bool):
+    """``DataLoader(dataset, batch_size, shuffle)``, fetching a batch at a time."""
+    from torch.utils.data import DataLoader
+
+    if not BATCHED_PAIR_LOADER:
+        return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle)
+    return DataLoader(
+        _BatchedPairs(dataset), batch_size=batch_size, shuffle=shuffle, collate_fn=_as_is
+    )
+
+
 def _heldout_split(segment_lengths: Sequence[int]) -> int | None:
     """Number of oldest segments in the ~80 % training part of a held-out check.
 
@@ -179,6 +230,8 @@ class AdaptiveSpaceModel:
         # and whether its stop rule skips the training after convergence.
         "spib_refine_tol": 0.01,
         "spib_refine_fix": False,
+        # 1.2.0: threads of SPIB's initial k-means; 1 is the 1.1 single-threaded path.
+        "spib_kmeans_threads": 1,
         # Softmax state network for spawn_scheme: entropy (vampnet only). Off by
         # default, so a checkpoint written before it existed restores without one.
         "vampnet_n_states": 8,
@@ -213,6 +266,7 @@ class AdaptiveSpaceModel:
         spib_refine_rounds: int = 5,
         spib_refine_tol: float = 0.01,
         spib_refine_fix: bool = False,
+        spib_kmeans_threads: int = 1,
         vampnet_n_states: int = 8,
         vampnet_state_head: bool = False,
         warm_start: bool = False,
@@ -240,6 +294,7 @@ class AdaptiveSpaceModel:
         self.spib_refine_rounds = int(spib_refine_rounds)
         self.spib_refine_tol = float(spib_refine_tol)
         self.spib_refine_fix = bool(spib_refine_fix)
+        self.spib_kmeans_threads = int(spib_kmeans_threads)
         self.vampnet_n_states = int(vampnet_n_states)
         self.vampnet_state_head = bool(vampnet_state_head)
         self.warm_start = bool(warm_start)
@@ -500,7 +555,6 @@ class AdaptiveSpaceModel:
             import torch
             from deeptime.decomposition.deep import TVAE
             from deeptime.util.data import TrajectoryDataset
-            from torch.utils.data import DataLoader
 
             from .tvae import TVAEBottleneckDecoder, TVAEBottleneckEncoder
 
@@ -532,11 +586,7 @@ class AdaptiveSpaceModel:
             dataset = TrajectoryDataset.from_trajectories(self.lagtime, traj_list)
 
             # Simple dataloader without validation split for brevity
-            loader_train = DataLoader(
-                dataset,
-                batch_size=self._batch_size(n_frames),
-                shuffle=False,
-            )
+            loader_train = _pair_loader(dataset, self._batch_size(n_frames), shuffle=False)
 
             self.model.fit(loader_train, n_epochs=self.epochs)
             losses = self.model.train_losses
@@ -639,7 +689,6 @@ class AdaptiveSpaceModel:
             from deeptime.decomposition.deep import VAMPNet
             from deeptime.util.data import TrajectoryDataset
             from deeptime.util.torch import MLP
-            from torch.utils.data import DataLoader
 
             if warm_net is not None:
                 lobe = warm_net.train().to(self.device)
@@ -652,11 +701,7 @@ class AdaptiveSpaceModel:
                 lobe=lobe, learning_rate=self.learning_rate, device=self.device
             )
             dataset = TrajectoryDataset.from_trajectories(self.lagtime, traj_list)
-            loader_train = DataLoader(
-                dataset,
-                batch_size=self._batch_size(n_frames),
-                shuffle=True,
-            )
+            loader_train = _pair_loader(dataset, self._batch_size(n_frames), shuffle=True)
             if self.warm_start:
                 # Batch order independent of whether a lobe was just initialised.
                 torch.manual_seed(self.seed)
@@ -693,6 +738,7 @@ class AdaptiveSpaceModel:
                 refine_rounds=self.spib_refine_rounds,
                 refine_tol=self.spib_refine_tol,
                 refine_fix=self.spib_refine_fix,
+                kmeans_threads=self.spib_kmeans_threads,
                 encoder=warm_net,
             )
             if self.spib_info.get("loss_final") is not None:
@@ -792,7 +838,6 @@ class AdaptiveSpaceModel:
         from deeptime.decomposition.deep import VAMPNet
         from deeptime.util.data import TrajectoryDataset
         from deeptime.util.torch import MLP
-        from torch.utils.data import DataLoader
 
         import time
 
@@ -816,7 +861,7 @@ class AdaptiveSpaceModel:
             ).to(self.device)
         estimator = VAMPNet(lobe=net, learning_rate=self.learning_rate, device=self.device)
         dataset = TrajectoryDataset.from_trajectories(self.lagtime, traj_list)
-        loader = DataLoader(dataset, batch_size=self._batch_size(n_frames), shuffle=True)
+        loader = _pair_loader(dataset, self._batch_size(n_frames), shuffle=True)
         estimator.fit(loader, n_epochs=self.epochs)
         scores = estimator.train_scores
         if len(scores):
@@ -854,7 +899,7 @@ class AdaptiveSpaceModel:
     # ------------------------------------------------------------------ #
 
     def fit_diagnostics(
-        self, features: np.ndarray, segment_lengths: Sequence[int]
+        self, features: np.ndarray, segment_lengths: Sequence[int], heldout: bool = True
     ) -> dict[str, Any]:
         """``score_name``, ``score``, ``loss_final`` and the health facts of the last fit.
 
@@ -865,7 +910,9 @@ class AdaptiveSpaceModel:
         methods (None otherwise). ``score_heldout`` (see :meth:`heldout_score`),
         ``n_states`` (spib: states left after refinement) and ``warm_started``
         (deep methods: 1 if the fit continued from the previous weights) are None
-        where they do not apply.
+        where they do not apply. ``heldout=False`` skips the held-out diagnostic
+        fit of pca / tica (``score_heldout`` None; deep-tica's comes free from its
+        validation split and is still reported).
         """
         self.ensure_config_defaults()
         info = {
@@ -881,7 +928,8 @@ class AdaptiveSpaceModel:
         if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
             info["warm_started"] = int(bool(self.last_fit_info.get("warm_started", False)))
         try:
-            info["score_heldout"] = self.heldout_score(features, segment_lengths)
+            if heldout or self.type == "deep-tica":
+                info["score_heldout"] = self.heldout_score(features, segment_lengths)
         except Exception as exc:  # noqa: BLE001 - a diagnostic never stops a run
             logging.warning("held-out score failed: %s", exc)
         if self._linear_kind() == "pca":
