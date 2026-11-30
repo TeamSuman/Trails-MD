@@ -766,6 +766,8 @@ def test_core_monitor_failure_marks_iteration_na(tmp_path, monkeypatch, caplog):
     assert rows[0]["min_image_A_min"] == "NA" and rows[0]["frac_image_contact"] == "NA"
     warns = [r.message for r in caplog.records if "structure monitor failed" in r.message]
     assert len(warns) == 1 and "ValueError" in warns[0], warns
+    # No second attempt: the failed recording is not re-read from the trajectories.
+    assert not [r for r in caplog.records if "reads the iteration's trajectories" in r.message]
     off = TrailsMDCore(_core_config(tmp_path, top, structure_monitor=False, outdir=str(tmp_path / "off")))
     off.run_iteration([None, None])
     np.testing.assert_array_equal(
