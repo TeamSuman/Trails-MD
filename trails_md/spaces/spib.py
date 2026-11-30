@@ -120,6 +120,7 @@ def train_spib(
     refine_rounds: int = 5,
     refine_tol: float = 0.01,
     encoder: SPIBEncoder | None = None,
+    refine_fix: bool = False,
 ) -> tuple[SPIBEncoder, dict]:
     """Train SPIB and return ``(encoder, info)``.
 
@@ -150,6 +151,13 @@ def train_spib(
         existed.
     refine_tol:
         Stop early once fewer than this fraction of frames change label in a round.
+    refine_fix:
+        Where the stop rule acts. ``False`` (1.1 behaviour): the round whose churn
+        is below ``refine_tol`` still retrains on its new labels before stopping,
+        one training more than convergence needs. ``True``: stop in that round
+        without the further training -- the model that produced a self-consistent
+        labelling is the result. The returned encoder differs whenever refinement
+        converges, hence opt-in.
     encoder:
         Warm start: continue training this encoder (from a previous fit, same input
         width and architecture) instead of a freshly initialised one. The initial
@@ -243,6 +251,7 @@ def train_spib(
     # variational information bottleneck onto a fixed k-means partition, which is a
     # different method.
     label_changes: list[float] = []
+    converged = False
     for _ in range(max(0, int(refine_rounds))):
         encoder.eval()
         predictor.eval()
@@ -261,9 +270,14 @@ def train_spib(
             break
         labels_all = new_labels.astype(np.int64)
         n_states_eff = len(uniq)
+        if refine_fix and changed < refine_tol:
+            # Self-consistent: the model that produced these labels is final.
+            converged = True
+            break
         _, y_np, _ = lagged_pairs(labels_all)
         predictor = train_once(y_np, n_states_eff)
         if changed < refine_tol:
+            converged = True
             break
 
     encoder.eval()
@@ -280,6 +294,8 @@ def train_spib(
         "n_states_initial": int(n_states),
         "n_states_final": int(len(np.unique(labels_all))),
         "refine_rounds_run": len(label_changes),
+        "refine_converged": converged,
+        "trainings": len(train_s),
         "loss_final": last_loss[0] if last_loss else None,
     }
     return encoder.to("cpu"), info

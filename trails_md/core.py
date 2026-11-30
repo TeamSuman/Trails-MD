@@ -205,6 +205,9 @@ class TrailsMDCore:
         self.feature_selection_indices = None
         self.last_feature_selection = None
         self.selected_feature_type = None
+        # (previous, new) when THIS iteration's feature-type ranking changed the
+        # selected type; forces a refit on fresh memory (reset every iteration).
+        self._feature_type_switch: tuple[str, str] | None = None
         fs_cfg = getattr(self.config, "feature_selection", None)
         if fs_cfg is not None and fs_cfg.enabled:
             from trails_md.spaces.feature_selection import FeatureSelector
@@ -349,6 +352,9 @@ class TrailsMDCore:
                     **self._adaptive_model_kwargs()
                 )
             self.space_model.scaler = self.scaler
+        if (sampler_state or {}).get("selected_feature_type") is not None:
+            # The memory rebuilt next holds only entries of the selected type.
+            self.selected_feature_type = sampler_state["selected_feature_type"]
         self._restore_feature_memory_from_history()
         self._restore_walker_parents_from_history()
         self._restore_sampler_state(sampler_state)
@@ -856,15 +862,12 @@ class TrailsMDCore:
             segment_lengths = [
                 feature_extractor._trajectory_length(path) for path in trajectories
             ]
+            self._feature_type_switch = None
             features = self._extract_adaptive_features(
                 feature_extractor, trajectories, segment_lengths
             )
-            if sum(segment_lengths) != len(features):
-                raise ValueError(
-                    f"Iteration {self.iteration}: trajectories hold "
-                    f"{sum(segment_lengths)} frames {segment_lengths} but "
-                    f"{len(features)} feature rows were extracted."
-                )
+            self._check_feature_rows(features, segment_lengths)
+            switch = self._feature_type_switch
 
             if self.config.save_features:
                 np.savez_compressed(
@@ -873,6 +876,11 @@ class TrailsMDCore:
                 )
 
             if self.config.aggregate_memory:
+                if switch is not None:
+                    # Features of the previous type can neither be stacked with
+                    # nor fitted alongside the new type's.
+                    self.feature_memory = []
+                    self.feature_segment_lengths = []
                 self.feature_memory.append(features)
                 self.feature_segment_lengths.append(list(segment_lengths))
                 self._prune_feature_memory()
@@ -882,12 +890,25 @@ class TrailsMDCore:
             # tica_min_frames_per_feature: an interim PCA map is not "the model";
             # the first TICA fit is tried every iteration until it is possible.
             interim = has_model and getattr(self.space_model, "interim_pca", False)
-            current_cv_score = None
-            if has_model and not interim and self.config.retrain_policy == "vamp_adaptive":
-                current_cv_score = self._cv_vamp_score(features, segment_lengths)
-            do_retrain = self.retrain_controller.should_retrain(
-                self.iteration, has_model and not interim, current_cv_score
-            )
+            if switch is not None and has_model:
+                # The map was trained on the previous type: it cannot project (or
+                # be scored on) this iteration's features. Refit now.
+                do_retrain = True
+                self.retrain_controller.last_reason = (
+                    f"feature type changed ({switch[0]} -> {switch[1]}); "
+                    "refit forced in the same iteration"
+                )
+            else:
+                current_cv_score = None
+                if (
+                    has_model
+                    and not interim
+                    and self.config.retrain_policy == "vamp_adaptive"
+                ):
+                    current_cv_score = self._cv_vamp_score(features, segment_lengths)
+                do_retrain = self.retrain_controller.should_retrain(
+                    self.iteration, has_model and not interim, current_cv_score
+                )
 
             if do_retrain:
                 if self.space_model is None:
@@ -917,8 +938,9 @@ class TrailsMDCore:
                     fit_lengths = list(segment_lengths)
 
                 # Old-map projection of the overlap reference set, taken before
-                # feature selection or the fit can change the map.
-                overlap_ref = self._overlap_reference()
+                # feature selection or the fit can change the map. Across a
+                # feature-type change the two maps share no inputs: no overlap.
+                overlap_ref = [] if switch is not None else self._overlap_reference()
                 old_ref_projection = (
                     self._project_reference(overlap_ref) if has_model else None
                 )
@@ -927,15 +949,12 @@ class TrailsMDCore:
 
                 threads_before = thread_counts()
                 fit_start = time.perf_counter()
-                # The input identity matters only to a warm-started refit; with
-                # warm start off the call is exactly the historical one.
-                fit_kwargs = (
-                    {"input_key": self._adaptive_input_key()}
-                    if getattr(self.space_model, "warm_start", False)
-                    else {}
-                )
+                # The input identity keys warm start and is recorded by the model,
+                # which then refuses to project any other inputs.
                 self.space_model.fit(
-                    self._fs_apply(fit_features), fit_lengths, **fit_kwargs
+                    self._fs_apply(fit_features),
+                    fit_lengths,
+                    input_key=self._adaptive_input_key(),
                 )
                 fit_seconds = time.perf_counter() - fit_start
                 # Recorded AFTER the fit (a fit that changes a pool shows here).
@@ -964,7 +983,9 @@ class TrailsMDCore:
 
             # Project onto latent space (project only current iteration features for history tracking)
             logging.info("Projecting features to latent space...")
-            points = self.space_model.project(self._fs_apply(features))
+            points = self.space_model.project(
+                self._fs_apply(features), input_key=self._adaptive_input_key()
+            )
             if refit is not None:
                 self._write_refit_diagnostics(refit, points)
                 self._last_refit_iteration = self.iteration
@@ -1137,6 +1158,9 @@ class TrailsMDCore:
         if is_adaptive_space(self.config.space_mode):
             self.history[self.iteration]["features"] = features
             self.history[self.iteration]["space_version"] = self.adaptive_space_version
+            # Which feature type the stored features are (a later type change
+            # must not feed them to a map trained on another type).
+            self.history[self.iteration]["feature_type"] = self._current_feature_type()
         if monitor_summary is not None:
             # Per-frame image distances (exact below cap_A) of this iteration, so a
             # later spawn step (also after a resume) can exclude contact frames.
@@ -1420,6 +1444,8 @@ class TrailsMDCore:
         if self.space_model is None:
             return
 
+        key = self._adaptive_input_key()
+        other_type: list[int] = []
         for iteration in sorted(self.history):
             if only is not None and iteration not in only:
                 continue
@@ -1436,10 +1462,24 @@ class TrailsMDCore:
                     )
                     entry["projection"] = None
                 continue
+            if not self._history_entry_in_current_type(entry):
+                # Kept (features and all): it rejoins if its type is selected again.
+                if entry.get("projection") is not None:
+                    other_type.append(iteration)
+                entry["projection"] = None
+                continue
             entry["projection"] = self.space_model.project(
-                self._fs_apply(np.asarray(features, dtype=float))
+                self._fs_apply(np.asarray(features, dtype=float)), input_key=key
             )
             entry["space_version"] = self.adaptive_space_version
+        if other_type:
+            logging.warning(
+                "History iteration(s) %s hold features of another feature type than "
+                "the current %r: their frames leave the spawning pool (they rejoin if "
+                "that feature type is selected again).",
+                other_type if len(other_type) <= 10 else f"{other_type[:5]}...{other_type[-5:]}",
+                self._current_feature_type(),
+            )
 
     # ------------------------------------------------------------------ #
     # Per-refit diagnostics: refit_log.tsv and refit_<k>_saliency.npz
@@ -1463,6 +1503,7 @@ class TrailsMDCore:
             if isinstance(self.history[it], dict)
             and it <= self._last_refit_iteration
             and self.history[it].get("features") is not None
+            and self._history_entry_in_current_type(self.history[it])
         ]
         total = sum(n for _, n in blocks)
         if total == 0:
@@ -1481,12 +1522,14 @@ class TrailsMDCore:
         """Current-map projection of the reference frames (None if there are none)."""
         if not ref or self.space_model is None:
             return None
+        key = self._adaptive_input_key()
         parts = [
             np.asarray(
                 self.space_model.project(
                     self._fs_apply(
                         np.asarray(self.history[it]["features"], dtype=float)[rows]
-                    )
+                    ),
+                    input_key=key,
                 ),
                 dtype=float,
             )
@@ -1740,11 +1783,14 @@ class TrailsMDCore:
                 probs = np.full((n, self.space_model.vampnet_n_states), np.nan)
             else:
                 probs = self.space_model.state_probabilities(
-                    self._fs_apply(np.asarray(feats, dtype=float))
+                    self._fs_apply(np.asarray(feats, dtype=float)),
+                    input_key=self._adaptive_input_key(),
                 )
             self._state_prob_cache[it] = (version, probs)
             parts.append(probs)
-        current = self.space_model.state_probabilities(self._fs_apply(current_features))
+        current = self.space_model.state_probabilities(
+            self._fs_apply(current_features), input_key=self._adaptive_input_key()
+        )
         self._state_prob_cache[self.iteration] = (version, current)
         parts.append(current)
         return np.vstack(parts)
@@ -1801,18 +1847,17 @@ class TrailsMDCore:
             if not isinstance(entry, dict):
                 continue
             features = entry.get("features")
-            if features is not None:
-                features = np.asarray(features, dtype=float)
-                self.feature_memory.append(features)
-                # The stored frame records carry each walker's real frame count.
-                self.feature_segment_lengths.append(
-                    [
-                        len(segment)
-                        for segment in self._segment_projection_by_walker(
-                            features, entry.get("frames")
-                        )
-                    ]
-                )
+            if features is None or not self._history_entry_in_current_type(entry):
+                continue
+            features = np.asarray(features, dtype=float)
+            # The stored frame records carry each walker's real frame count.
+            segments = self._segment_projection_by_walker(
+                features, entry.get("frames"), iteration=iteration, purpose="feature memory"
+            )
+            if segments is None:
+                continue
+            self.feature_memory.append(features)
+            self.feature_segment_lengths.append([len(segment) for segment in segments])
         self._prune_feature_memory()
 
         versions = [
@@ -2403,6 +2448,26 @@ class TrailsMDCore:
                 "; ".join(problems[:5]),
             )
 
+    def _current_feature_type(self) -> str:
+        return self.selected_feature_type or self.config.adaptive_feature_type
+
+    def _history_entry_in_current_type(self, entry: dict[str, Any]) -> bool:
+        """True unless the entry's features are tagged with another feature type
+        (entries written before 1.2.0 carry no tag and count as current)."""
+        tag = entry.get("feature_type")
+        return tag is None or tag == self._current_feature_type()
+
+    def _check_feature_rows(
+        self, features: np.ndarray, segment_lengths: list[int], ftype: str | None = None
+    ) -> None:
+        if sum(segment_lengths) != len(features):
+            what = "" if ftype is None else f" ({ftype})"
+            raise ValueError(
+                f"Iteration {self.iteration}: trajectories hold "
+                f"{sum(segment_lengths)} frames {segment_lengths} but "
+                f"{len(features)} feature rows{what} were extracted."
+            )
+
     def _adaptive_input_key(self) -> tuple:
         """Which features feed the adaptive model: (feature type, selected columns).
 
@@ -2481,6 +2546,9 @@ class TrailsMDCore:
                 logging.warning("Skipping feature type %r: %s", ftype, exc)
         if not extracted:
             return self._extract_feature_type(feature_extractor, trajectories, default_type)
+        for ftype, feats in extracted.items():
+            # Before _split, whose generic error would hide which data is short.
+            self._check_feature_rows(feats, segment_lengths, ftype)
 
         candidate_trajs = {
             ftype: _split(feats, segment_lengths) for ftype, feats in extracted.items()
@@ -2490,6 +2558,8 @@ class TrailsMDCore:
         if best != self.selected_feature_type:
             # Column indices are tied to a feature type; reset on a type change.
             self.feature_selection_indices = None
+            if self.selected_feature_type is not None:
+                self._feature_type_switch = (self.selected_feature_type, best)
             logging.info(
                 "VAMP-2 feature-type selection -> %s (scores: %s)",
                 best,
@@ -2505,7 +2575,11 @@ class TrailsMDCore:
         if self.space_model is None:
             return None
         try:
-            latent = np.asarray(self.space_model.project(self._fs_apply(features)))
+            latent = np.asarray(
+                self.space_model.project(
+                    self._fs_apply(features), input_key=self._adaptive_input_key()
+                )
+            )
         except Exception:  # noqa: BLE001 - scoring is best-effort
             return None
         if latent.ndim == 1:
@@ -2612,9 +2686,10 @@ class TrailsMDCore:
                 projection = projection.reshape(-1, 1)
             if target_dim is not None and projection.shape[1] != target_dim:
                 continue
-            for segment in self._segment_projection_by_walker(
-                projection, entry.get("frames")
-            ):
+            segments = self._segment_projection_by_walker(
+                projection, entry.get("frames"), iteration=iteration, purpose="MSM"
+            )
+            for segment in segments or []:
                 if len(segment) > 1:
                     trajs.append(segment)
         return trajs
@@ -2629,15 +2704,20 @@ class TrailsMDCore:
         return None
 
     def _segment_projection_by_walker(
-        self, projection: np.ndarray, frames: list[dict[str, Any]] | None
-    ):
-        """Yield one contiguous projection segment per walker.
+        self,
+        projection: np.ndarray,
+        frames: list[dict[str, Any]] | None,
+        iteration: Any = None,
+        purpose: str = "history",
+    ) -> list[np.ndarray] | None:
+        """One contiguous segment per walker, or None (entry dropped).
 
         Uses the stored frame records (row-aligned 1:1 with ``projection``) to
-        find exact per-walker boundaries. Falls back to a constant
-        ``step//stride`` slice only for legacy history entries written before
-        frame-record storage (or when the record count does not match the
-        projection length).
+        find exact per-walker boundaries. A legacy entry without frame records,
+        or one whose record count does not match its rows, is dropped with a
+        WARNING: slicing it by a constant ``step//stride`` would stitch walkers
+        together wherever the real frame count differs (GROMACS writes
+        ``step//stride + 1``; failed or truncated walkers differ again).
         """
         n = len(projection)
         if frames and len(frames) == n:
@@ -2649,25 +2729,20 @@ class TrailsMDCore:
                     groups[walker] = []
                     order.append(walker)
                 groups[walker].append(row)
-            for walker in order:
-                yield projection[groups[walker]]
-            return
+            return [projection[groups[walker]] for walker in order]
 
-        if not getattr(self, "_warned_msm_frame_fallback", False):
-            logging.debug(
-                "MSM trajectory segmentation: a history entry has no per-walker "
-                "frame records; falling back to constant step//stride slicing."
+        warned = self.__dict__.setdefault("_warned_frame_records", set())
+        if (purpose, iteration) not in warned:  # once per entry and use, not per call
+            warned.add((purpose, iteration))
+            logging.warning(
+                "History iteration %s dropped from the %s: %s frame records for %d "
+                "rows; per-walker boundaries unknown (not sliced by step//stride).",
+                iteration,
+                purpose,
+                "no" if not frames else len(frames),
+                n,
             )
-            self._warned_msm_frame_fallback = True
-        frames_per_walker = self.config.spawning.step // self.config.spawning.stride
-        if frames_per_walker <= 0:
-            yield projection
-            return
-        n_walkers = int(np.ceil(n / frames_per_walker))
-        for walker in range(n_walkers):
-            yield projection[
-                walker * frames_per_walker : (walker + 1) * frames_per_walker
-            ]
+        return None
 
     def _maybe_build_msm(self) -> None:
         """Estimate the MSM for the just-completed iteration and update convergence."""

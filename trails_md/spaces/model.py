@@ -166,6 +166,10 @@ class AdaptiveSpaceModel:
         "spib_n_states": 10,
         "spib_beta": 1e-3,
         "spib_refine_rounds": 5,
+        # 1.2.0 (defaults reproduce 1.1): label-churn tolerance of the refinement,
+        # and whether its stop rule skips the training after convergence.
+        "spib_refine_tol": 0.01,
+        "spib_refine_fix": False,
         # Softmax state network for spawn_scheme: entropy (vampnet only). Off by
         # default, so a checkpoint written before it existed restores without one.
         "vampnet_n_states": 8,
@@ -198,6 +202,8 @@ class AdaptiveSpaceModel:
         spib_n_states: int = 10,
         spib_beta: float = 1e-3,
         spib_refine_rounds: int = 5,
+        spib_refine_tol: float = 0.01,
+        spib_refine_fix: bool = False,
         vampnet_n_states: int = 8,
         vampnet_state_head: bool = False,
         warm_start: bool = False,
@@ -223,6 +229,8 @@ class AdaptiveSpaceModel:
         self.spib_n_states = int(spib_n_states)
         self.spib_beta = float(spib_beta)
         self.spib_refine_rounds = int(spib_refine_rounds)
+        self.spib_refine_tol = float(spib_refine_tol)
+        self.spib_refine_fix = bool(spib_refine_fix)
         self.vampnet_n_states = int(vampnet_n_states)
         self.vampnet_state_head = bool(vampnet_state_head)
         self.warm_start = bool(warm_start)
@@ -243,6 +251,8 @@ class AdaptiveSpaceModel:
         self.state_net = None
         # Facts of the last fit() that only the training loop knows (loss_final).
         self.last_fit_info: dict[str, Any] = {}
+        # (input_key, input width) of the last fit: what project() may be given.
+        self.fitted_input_key: tuple | None = None
         self.device = _default_device()
 
     def __setstate__(self, state: dict) -> None:
@@ -273,6 +283,9 @@ class AdaptiveSpaceModel:
             self.last_fit_info = {}
         if not hasattr(self, "interim_pca"):
             self.interim_pca = False
+        if not hasattr(self, "fitted_input_key"):
+            # Pickled before 1.2.0: the inputs were not recorded; not checkable.
+            self.fitted_input_key = None
 
     @staticmethod
     def _first_in_features(net) -> int | None:
@@ -289,9 +302,16 @@ class AdaptiveSpaceModel:
             return None
         return None
 
+    # Fields of the 1.1 signature (type .. deep_tica_hidden_dims); 1.2.0 appended
+    # vampnet_n_states and dropout_rate.
+    _ARCH_SIGNATURE_1_1_FIELDS = 7
+
     def _arch_signature(self, input_size: int, input_key: Any = None) -> tuple:
         # ``input_key`` names WHICH features feed the network (feature type and
         # selected columns); equal width alone does not mean equal inputs.
+        # vampnet_n_states is the MaxEnt state network's output width and the
+        # dropout rate is built into the tvae/spib layers: a change of either
+        # cannot continue the old network.
         return (
             self.type,
             int(input_size),
@@ -300,7 +320,42 @@ class AdaptiveSpaceModel:
             tuple(self.encoder_hidden_dims),
             tuple(self.decoder_hidden_dims),
             tuple(self.deep_tica_hidden_dims),
+            int(self.vampnet_n_states),
+            float(self.dropout_rate),
         )
+
+    def _warm_signature_matches(self, input_size: int, input_key: Any = None) -> bool:
+        stored = getattr(self, "_warm_signature", None)
+        if stored is None:
+            return False
+        current = self._arch_signature(input_size, input_key)
+        stored = tuple(stored)
+        if stored == current:
+            return True
+        # Pickled by 1.1 (no n_states/dropout fields): the attributes are restored
+        # with the model, so they are the ones its network was built with.
+        n = self._ARCH_SIGNATURE_1_1_FIELDS
+        return len(stored) == n and stored == current[:n]
+
+    def _check_input_key(self, features: np.ndarray, input_key: Any) -> None:
+        """Refuse to map inputs other than those the model was fitted on.
+
+        Checked only when the caller names its inputs and the fit was given a
+        key too (a model pickled before 1.2.0, or fitted without a key, is not
+        checkable).
+        """
+        recorded = getattr(self, "fitted_input_key", None)
+        if input_key is None or recorded is None or recorded[0] is None:
+            return
+        width = int(np.shape(features)[-1]) if np.ndim(features) > 1 else 1
+        current = (input_key, width)
+        if tuple(recorded) != current:
+            raise ValueError(
+                f"{self.type} model was fitted on input {recorded[0]!r} "
+                f"({recorded[1]} features) but is asked to project input "
+                f"{input_key!r} ({width} features); a changed feature type or "
+                "feature selection needs a refit first."
+            )
 
     def _warm_network(self, input_size: int, input_key: Any = None):
         """The previous fit's network to continue from, or None for a fresh one.
@@ -319,7 +374,7 @@ class AdaptiveSpaceModel:
         """
         if not self.warm_start:
             return None
-        if getattr(self, "_warm_signature", None) != self._arch_signature(input_size, input_key):
+        if not self._warm_signature_matches(input_size, input_key):
             return None
         if self.type == "vampnet":
             net = self.fitted
@@ -382,10 +437,12 @@ class AdaptiveSpaceModel:
                         "projection cannot change its input."
                     )
                 self.last_fit_info = {"noop": True}
+                self.fitted_input_key = (input_key, int(input_size))
                 return
             self.scaler.fit(features)
             rng = np.random.default_rng(self.seed)
             self.random_matrix = rng.standard_normal((input_size, self.latent_dim))
+            self.fitted_input_key = (input_key, int(input_size))
             return
 
         # Reseed the torch RNG from the configured seed before every fit so that a
@@ -619,6 +676,8 @@ class AdaptiveSpaceModel:
                 device=self.device,
                 seed=self.seed,
                 refine_rounds=self.spib_refine_rounds,
+                refine_tol=self.spib_refine_tol,
+                refine_fix=self.spib_refine_fix,
                 encoder=warm_net,
             )
             if self.spib_info.get("loss_final") is not None:
@@ -665,6 +724,7 @@ class AdaptiveSpaceModel:
         if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
             # What a later warm-started refit may continue from.
             self._warm_signature = self._arch_signature(input_size, input_key)
+        self.fitted_input_key = (input_key, int(input_size))
 
     def _tica_delayed(self, n_pairs: int, input_size: int) -> bool:
         """tica_min_frames_per_feature: no TICA fit yet and too few lagged pairs
@@ -749,10 +809,14 @@ class AdaptiveSpaceModel:
         self.last_fit_info["state_net_seconds"] = time.perf_counter() - start
         return net.eval().to("cpu")
 
-    def state_probabilities(self, features: np.ndarray) -> np.ndarray:
+    def state_probabilities(
+        self, features: np.ndarray, input_key: Any = None
+    ) -> np.ndarray:
         """Soft assignment ``(n_frames, vampnet_n_states)`` of each frame to the
-        states of the softmax VAMPNet. Rows sum to 1."""
+        states of the softmax VAMPNet. Rows sum to 1. ``input_key``: as for
+        :meth:`project`."""
         self.ensure_config_defaults()
+        self._check_input_key(features, input_key)
         if self.state_net is None:
             raise RuntimeError(
                 "No state network: state_probabilities needs space_mode vampnet "
@@ -934,9 +998,15 @@ class AdaptiveSpaceModel:
         indices, values = top_k_by_magnitude(weights, top_k)
         return {"kind": kind, "indices": indices, "values": values}
 
-    def project(self, features: np.ndarray) -> np.ndarray:
-        """Project scaled features into latent space."""
+    def project(self, features: np.ndarray, input_key: Any = None) -> np.ndarray:
+        """Project scaled features into latent space.
+
+        ``input_key``: identity of these inputs (as passed to :meth:`fit`). When
+        given, and the fit recorded one, a mismatch of key or width raises
+        ``ValueError`` instead of mapping inputs the model was not trained on.
+        """
         self.ensure_config_defaults()
+        self._check_input_key(features, input_key)
         scaled = self.scaler.transform(features)
 
         if self.type in ("tvae", "vampnet", "spib", "deep-tica"):

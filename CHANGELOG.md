@@ -13,6 +13,28 @@ All notable changes to Trails-MD are documented here. The format is based on
   any later call in the same process. A start structure that cannot be read or holds
   no coordinates now logs a WARNING naming what was tried instead of skipping the
   check silently.
+- **A change of the selected feature type refits at once.** With
+  `feature_selection.candidate_feature_types`, 1.1 could switch the feature type at a
+  ranking iteration without a refit: the map trained on the old type then projected
+  the new type (a width error, or silent garbage at equal width) and `feature_memory`
+  stacked both types. Now the switch forces a refit in the same iteration on cleared
+  memory; history entries are tagged with their feature type, entries of another type
+  leave the spawning pool with a WARNING (kept, and re-projected if their type is
+  selected again) and the refit's `overlap_prev` is NA. The model records the inputs
+  it was fitted on (feature type, selected columns, width) and `project` /
+  `state_probabilities` raise a `ValueError` naming both when asked to map other
+  inputs. With feature-type selection on, a frame-count mismatch now raises the
+  informative "trajectories hold N frames ... but M feature rows" error instead of
+  the generic segment error. Runs with a fixed feature type are unchanged.
+- **Warm-start signature includes `vampnet_n_states` and the dropout rate.** A change
+  of either no longer continues the old network (the MaxEnt state network kept its
+  old output width). A signature pickled by 1.1 still matches when nothing changed.
+- **History entries without matching frame records are dropped, not sliced.** For
+  MSM trajectories and the feature memory rebuilt on restore, an entry without
+  per-walker frame records (or with a record count that does not match its rows) is
+  dropped with one WARNING per entry instead of being cut every `step//stride`
+  frames, which stitched walkers together whenever the real frame count differed.
+  Entries written by 1.1 carry matching records (checked on campaign checkpoints).
 
 ### Performance
 
@@ -139,6 +161,14 @@ All notable changes to Trails-MD are documented here. The format is based on
   chosen as spawn targets by the density spawner; they still count for the bin
   populations. Requires `structure_monitor`, `spawn_scheme: density` and a known
   cut-off.
+- **`adaptive_model.spib_refine_fix`** (default `false`: unchanged SPIB results) and
+  **`adaptive_model.spib_refine_tol`** (default `0.01`, the 1.1 value). In 1.1 the
+  refinement round whose label churn falls below the tolerance still retrains once
+  on its new labels before stopping; with `spib_refine_fix: true` it stops without
+  that training (one training fewer per converged fit, a different encoder). The
+  campaign's "always 5 rounds" was not this: on the AdK smoke pool the per-frame
+  churn after the collapse to 2 states fluctuates at 0.007-0.019 per round, so 0.01
+  is at the noise floor and was not reached within 5 rounds.
 
 ## [1.1.0] — 2026-08-16
 

@@ -166,6 +166,13 @@ class AdaptiveModelConfig(BaseModel):
     # Rounds of self-consistent relabelling. This loop is what makes SPIB
     # 'state predictive'; 0 reproduces the pre-1.1 fixed-k-means behaviour.
     spib_refine_rounds: int = 5
+    # Refinement stops in the first round in which fewer than this fraction of
+    # frames change state label (per-frame churn; 0.01 is the 1.1 value).
+    spib_refine_tol: float = 0.01
+    # False (1.1): the converged round still retrains once on its new labels
+    # before stopping. True: stop without that training (one training fewer per
+    # converged fit; changes the result whenever refinement converges).
+    spib_refine_fix: bool = False
     # spawn_scheme: entropy only: number of softmax outputs (states) of the
     # MaxEnt VAMPNet state network (Kleiman & Shukla, JCTC 2023 used 8).
     vampnet_n_states: int = 8
@@ -201,6 +208,13 @@ class AdaptiveModelConfig(BaseModel):
     def validate_tica_var_cutoff(cls, value: float | None) -> float | None:
         if value is not None and not 0 < value <= 1:
             raise ValueError("tica_var_cutoff must be in (0, 1] (or null: off)")
+        return value
+
+    @field_validator("spib_refine_tol")
+    @classmethod
+    def validate_spib_refine_tol(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError("spib_refine_tol is a fraction of frames: must be in [0, 1]")
         return value
 
     @field_validator("vampnet_n_states")

@@ -226,9 +226,9 @@ def test_core_records_real_frame_counts(tmp_path, monkeypatch):
     fit_lengths: list[list[int]] = []
     real_fit = AdaptiveSpaceModel.fit
 
-    def spy_fit(self, features, segment_lengths):
+    def spy_fit(self, features, segment_lengths, **kw):
         fit_lengths.append(list(segment_lengths))
-        return real_fit(self, features, segment_lengths)
+        return real_fit(self, features, segment_lengths, **kw)
 
     monkeypatch.setattr(AdaptiveSpaceModel, "fit", spy_fit)
 

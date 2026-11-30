@@ -130,12 +130,15 @@ def test_core_input_key_tracks_selection_and_type():
     hash(k2)
 
 
-def test_core_passes_input_key_only_with_warm_start():
-    """core.py builds the fit call with input_key exactly when warm start is on."""
+def test_core_passes_input_key_to_every_fit():
+    """core.py passes input_key to every fit (1.2.0: the model records it and
+    refuses to project other inputs; before, only with warm start). The keys
+    reaching fit are checked behaviourally in test_warm_start_core.py and
+    test_loop_correctness.py."""
     import inspect
 
     from trails_md import core
 
     src = inspect.getsource(core.TrailsMDCore)
-    assert '{"input_key": self._adaptive_input_key()}' in src
-    assert 'getattr(self.space_model, "warm_start", False)' in src
+    assert "input_key=self._adaptive_input_key()," in src
+    assert '{"input_key": self._adaptive_input_key()}' not in src
