@@ -717,19 +717,35 @@ class TrailsMDCore:
             else None,
         }
 
-        results = run_iteration_parallel(
-            engine_name=self.config.engine.md_engine,
-            engine_kwargs=engine_kwargs,
-            prepare_kwargs=prepare_kwargs,
-            walkers=walkers,
-            steps=self.config.spawning.step,
-            stride=self.config.spawning.stride,
-            outdir=self.outdir / f"iter_{self.iteration}",
-            iteration=self.iteration,
-            max_workers=self.config.spawning.max_workers,
-            gpu_ids=self.config.engine.gpu_ids,
-            execution=getattr(self.config, "execution", None),
-        )
+        # Head-node core sharing (item 1.4): the probe only reads /proc; the pin is
+        # applied only when execution.head_process_cores is set (default None: no
+        # affinity call, mdrun command unchanged).
+        from contextlib import nullcontext
+
+        from trails_md.execution.head_node import HeadCorePin, HeadNodeProbe
+
+        execution_cfg = getattr(self.config, "execution", None)
+        head_cores = getattr(execution_cfg, "head_process_cores", None)
+        probe = HeadNodeProbe(head_cores)
+        with HeadCorePin(head_cores) if head_cores else nullcontext():
+            probe.start()
+            try:
+                results = run_iteration_parallel(
+                    engine_name=self.config.engine.md_engine,
+                    engine_kwargs=engine_kwargs,
+                    prepare_kwargs=prepare_kwargs,
+                    walkers=walkers,
+                    steps=self.config.spawning.step,
+                    stride=self.config.spawning.stride,
+                    outdir=self.outdir / f"iter_{self.iteration}",
+                    iteration=self.iteration,
+                    max_workers=self.config.spawning.max_workers,
+                    gpu_ids=self.config.engine.gpu_ids,
+                    execution=execution_cfg,
+                )
+            finally:
+                head_report = probe.stop()
+        self._log_head_node(head_report)
 
         runner_time = time.time() - runner_start_time
         n_walkers = len(results)
@@ -1843,6 +1859,22 @@ class TrailsMDCore:
             logging.warning("Could not read the cut-off from mdp %s: %s", mdp, exc)
             return None
         return None if nm is None else 10.0 * nm
+
+    def _log_head_node(self, report: dict) -> None:
+        """One line per iteration on what the head node did during MD (item 1.4).
+
+        INFO for the first iteration of this process and whenever a non-walker
+        process (or the head itself) was busy during MD; DEBUG otherwise.
+        """
+        try:
+            from trails_md.execution.head_node import HeadNodeProbe
+
+            first = not getattr(self, "_head_node_logged", False)
+            self._head_node_logged = True
+            level = logging.INFO if first or report.get("slow") else logging.DEBUG
+            logging.log(level, "%s", HeadNodeProbe.describe(report, self.iteration))
+        except Exception:  # noqa: BLE001 - log-only diagnostic
+            logging.debug("head-node report failed", exc_info=True)
 
     def _start_structure_monitor(self) -> None:
         """Build the structure monitor and run the start-up box-adequacy check.

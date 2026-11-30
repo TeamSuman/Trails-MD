@@ -159,6 +159,7 @@ execution:
   backend: local                        # local | slurm | pbs
   # walker_timeout: 3600                 # local: kill a walker after N seconds (hang guard)
   # persistent_workers: true             # local: reuse workers + warm OpenMM Contexts across iterations (big speed-up for short segments)
+  # head_process_cores: "0-1"            # GROMACS: pin the head process to these cores during MD; head-node walkers use the rest
   # --- scheduler settings (slurm/pbs) ---
   # gres: "gpu:1"                        # first-class SLURM --gres (preferred over a raw extra_directive)
   # partition: gpu

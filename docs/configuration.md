@@ -128,6 +128,7 @@ Where walkers run (workstation vs HPC). See [Execution](execution.md).
 | --- | --- | --- |
 | `backend` | `local` | `local` \| `slurm` \| `pbs`. |
 | `persistent_workers` | `false` | **Local backend:** keep worker processes and warm OpenMM `Context`s alive across iterations instead of rebuilding each walker. Large speed-up for short segments (OpenMM only). |
+| `head_process_cores` | `None` | **GROMACS only.** CPU list such as `"0-1"`. While walkers run, the head process (all threads) and what it starts (walker pool, grompp, srun clients) are pinned to these cores; a walker's `mdrun` on the head node runs on its own cores minus these, with `-ntomp`, `-pinoffset`/`-pinstride` (under `-pin on`) and `OMP_NUM_THREADS` adjusted. The head gets its full CPU set back for the analysis. `None`: no affinity change, `mdrun` command line as in 1.1. Every iteration logs what the head node did during MD (`Head node ...`: head affinity and threads, head-node walker cores, busiest other processes; INFO on the first iteration and when a non-walker process was busy, DEBUG otherwise). |
 | `partition` / `account` / `walltime` | `None` / `None` / `01:00:00` | Scheduler resources. |
 | `cpus_per_task` / `gpus_per_task` / `memory` | `1` / `0` / `None` | Per-walker resources. |
 | `gres` | `None` | SLURM `--gres` per array element (e.g. `gpu:1`). Use with `gpus_per_task: 0` on sites whose GPU partition requires `--gres`/`--gpus` and rejects `--gpus-per-task`. |

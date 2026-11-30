@@ -379,6 +379,14 @@ class ExecutionConfig(BaseModel):
     # (the engine reseeds + reinitializes). Only OpenMM benefits; subprocess
     # engines (GROMACS/Amber) run fresh regardless.
     persistent_workers: bool = False
+    # Head-node core sharing (1.2.0). None (default): no affinity is changed and the
+    # mdrun command line is as in 1.1. A Linux CPU list such as "0-1": while walkers
+    # run, the head process (every thread) and everything it starts -- the walker
+    # pool, grompp, srun clients -- are pinned to these cores, and a walker's mdrun
+    # that runs on the head node is confined to its own cores minus these, with
+    # -ntomp / -pinoffset / OMP_NUM_THREADS adjusted to match. The analysis between
+    # segments gets the head's full CPU set back. GROMACS engine only.
+    head_process_cores: str | None = None
     # Scheduler resource requests (per array task = one walker).
     partition: str | None = None  # SLURM partition / PBS queue
     account: str | None = None
@@ -430,6 +438,21 @@ class ExecutionConfig(BaseModel):
         value = value.lower()
         if value not in {"local", "slurm", "pbs"}:
             raise ValueError("execution.backend must be 'local', 'slurm', or 'pbs'")
+        return value
+
+    @field_validator("head_process_cores")
+    @classmethod
+    def _head_process_cores(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        from trails_md.engines.head_cores_exec import parse_cpu_list
+
+        try:
+            parse_cpu_list(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"head_process_cores must be a CPU list such as '0-1' or '0,2': {exc}"
+            ) from None
         return value
 
     @field_validator("cpus_per_task", "gpus_per_task", "max_retries", "submit_retry_limit")
@@ -706,6 +729,17 @@ class TrailsMDConfig(BaseModel):
                 "exclude_image_contact_from_spawning needs a cut-off: set "
                 "image_contact_cutoff_nm (nm); it is read from the mdp only for "
                 f"md_engine gromacs, not {self.engine.md_engine!r}."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _head_process_cores_engine(self):
+        """Only the GROMACS engine knows how to keep a walker off the head cores."""
+        if self.execution.head_process_cores is not None and self.engine.md_engine != "gromacs":
+            raise ValueError(
+                "execution.head_process_cores is implemented for md_engine gromacs only "
+                f"(got {self.engine.md_engine!r}): other engines' walkers would inherit "
+                "the head pin."
             )
         return self
 

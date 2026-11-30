@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from .base import MDEngine, box_vectors_to_abc_angles, md_subprocess_timeout
+from .head_cores_exec import exec_prefix as head_cores_exec_prefix
 
 
 class GromacsEngine(MDEngine):
@@ -338,6 +339,9 @@ class GromacsEngine(MDEngine):
         # ── Step 2: mdrun ─────────────────────────────────────────────────
         mdrun_cmd = [
             *self.gromacs_mdrun_launcher,  # prefix applies to mdrun only, not grompp
+            # execution.head_process_cores: on the head node, keep mdrun off the
+            # head's cores (empty, i.e. no change, unless the head exported them).
+            *head_cores_exec_prefix(),
             self.gromacs_executable,
             "mdrun",
             "-s",

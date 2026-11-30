@@ -75,6 +75,29 @@ All notable changes to Trails-MD are documented here. The format is based on
   warnings for image contact, frames that cannot be made whole and C-alpha gaps
   larger than at the start. Cut-off: `image_contact_cutoff_nm`, or max(rcoulomb,
   rvdw) of the GROMACS mdp. Selection: `structure_monitor_selection`.
+- **Head-node core logging and optional head pinning** (`execution.head_process_cores`,
+  default `None`: no affinity call, `mdrun` command line as in 1.1). Every iteration
+  logs one `Head node ...` line on what the head node did during MD: the head
+  process' affinity, threads and CPU used, the cores and CPU use of this job's
+  `gmx mdrun` processes there, and the busiest other processes over a 10 s window
+  (INFO on the first iteration and when a non-walker process used >= 0.25 core,
+  DEBUG otherwise; reads `/proc` only). With a CPU list such as `"0-1"` (GROMACS
+  only), the head process and everything it starts (walker pool, grompp, srun
+  clients) are pinned to those cores while walkers run, and a head-node walker's
+  `mdrun` runs on its own cores minus those, through a stdlib-only wrapper that
+  adjusts `-ntomp`, `-pinoffset`/`-pinstride` and `OMP_NUM_THREADS`; the analysis
+  gets the full CPU set back. Measured on the rebuilt AdK open system (96,273 atoms,
+  2 nodes x 2 walkers x 24 threads, 100 ps segments, tica, 60 iterations): **the
+  head-node slowdown of the overhead diagnosis (+41 %, from about iteration 200 of a
+  16-walker run) did not appear.** Without pinning (job 259194) head-node walkers
+  averaged 148.6 s of mdrun wall time against 151.2 s on the other node (slowest
+  head / slowest other 0.979 on average, 0.987 at most); the head process used
+  0.00 cores during MD in all 60 iterations and no other process reached 0.02 core
+  in any probe window. With `"0-1"` (job 259195) the head-node walker on cores 2-23
+  ran 22 threads; head-node walkers averaged 151.6 s against 149.7 s (ratio 1.022,
+  up to 1.068), i.e. pinning costs ~1-2 % here and fixes nothing that this scale
+  shows. The process behind the diagnosis' slowdown remains unidentified; the
+  per-iteration line is there to name it if it returns at production length.
 - **Start-up box-adequacy warning.** Before any MD, a WARNING when the box's minimum
   image distance is smaller than the start structure's heavy-atom span plus the
   cut-off; the numbers are logged at INFO either way.
