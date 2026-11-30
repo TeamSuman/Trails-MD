@@ -403,13 +403,22 @@ def test_recovered_segments_counted_in_n_failed(tmp_path, topology, monkeypatch,
         return results
 
     _use_runner(monkeypatch, runner)
-    core = TrailsMDCore(_config(tmp_path, topology))
+    cfg = _config(tmp_path, topology)
+    core = TrailsMDCore(cfg)
     with caplog.at_level(logging.WARNING):
         _drive(core, 2)
     _, rows = _rows(core.outdir)
     assert [r["failed_walkers"] for r in rows] == ["0", "0"]
     assert [r["n_failed"] for r in rows] == ["1", "1"]
     assert any("recovered" in r.getMessage() and "[1]" in r.getMessage() for r in caplog.records)
+
+    # The count survives a resume: it comes from the checkpoint, since the
+    # failed_walkers column does not hold recovered segments.
+    resumed = TrailsMDCore(cfg, resume=True)
+    resumed.restore_checkpoint(0)
+    _drive(resumed, 1)
+    _, rows = _rows(core.outdir)
+    assert [r["n_failed"] for r in rows] == ["1", "1"]
 
 
 def test_openmm_recovery_writes_marker(tmp_path):
@@ -614,7 +623,7 @@ def _row(it, n_cols, failed=0):
 
 
 @pytest.mark.parametrize("layout", ["1.1", "1.2"])
-@pytest.mark.parametrize("torn", ["1", "11\t3.2\t0.4"])
+@pytest.mark.parametrize("torn", ["1", "11\t3.2\t0.4", "last-field"])
 def test_truncate_output_log_torn_line(tmp_path, caplog, layout, torn):
     """A row cut short by a kill is dropped on restore, whatever it starts with."""
     from trails_md.core import TrailsMDCore
@@ -622,6 +631,8 @@ def test_truncate_output_log_torn_line(tmp_path, caplog, layout, torn):
     core = TrailsMDCore(_minimal(tmp_path / "run"))
     cols = _COLS_1_1 if layout == "1.1" else _COLS_1_2
     n = len(cols.split("\t"))
+    if torn == "last-field":  # every field present, the last one cut short
+        torn = _row(11, n)[:-1]
     lines = ["# Trails-MD run log", cols] + [_row(it, n, failed=it % 2) for it in range(11)]
     # Iteration 11's row was being appended when the job died: no newline, and
     # "1" is the first character of "11".
