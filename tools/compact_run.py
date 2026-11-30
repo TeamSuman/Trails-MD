@@ -42,8 +42,20 @@ is written durably; the core refuses to resume a run carrying it.
 
 ``--delete`` is refused (exit 1, nothing deleted) when any ``iter_*`` directory has no
 ``output.log`` row -- the signature of a run still in progress or crashed mid-iteration
--- unless ``--allow-incomplete`` is given. It is also refused as a whole when a
-candidate ``iter_*`` directory or source file is a symlink or resolves outside RUN_DIR.
+-- unless ``--allow-incomplete`` is given; when an earlier ``--delete`` already removed
+every candidate, it exits 0 saying so (and prunes no checkpoint under such a run). It
+is also refused as a whole when a candidate ``iter_*`` directory or source file is a
+symlink or resolves outside RUN_DIR; that refusal leaves ``compact/VERIFIED`` in place
+(it says nothing against the verified compact copy).
+
+When ``compact/VERIFIED`` exists, ``manifest.json`` must match its ``manifest_sha256``;
+otherwise every invocation refuses (exit 1, VERIFIED kept) until the manifest is
+restored or ``compact/`` is moved aside.
+
+An iteration whose ``output.log`` row records failed walkers may hold more trajectory
+files than successful walkers (a failed walker's partial file). The checkpoint
+history's ``trajectories`` (the segments the core kept) then name the ones to compact;
+the others are left untouched. Without that record the iteration is refused.
 
 Lineage (parent of each walker) comes from the core's own records in the checkpoint
 history (``walker_parents``/``next_walker_parents``). For iterations no checkpoint
@@ -100,6 +112,15 @@ class CompactError(Exception):
     """A verification or consistency failure: nothing may be deleted."""
 
 
+class Refusal(CompactError):
+    """A refusal that says nothing against ``compact/``: VERIFIED is left as it is.
+
+    Raised for an unsafe ``--delete`` target (symlink, unexpected path) found after
+    this invocation verified ``compact/``, and for a ``manifest.json`` that does not
+    match the ``manifest_sha256`` recorded in VERIFIED (kept, so that every later
+    invocation refuses too instead of trusting the changed manifest)."""
+
+
 # ----------------------------------------------------------------------------- I/O
 def _xtc(path: Path | str, mode: str = "r"):
     from MDAnalysis.lib.formats.libmdaxdr import XTCFile
@@ -116,9 +137,28 @@ def _unlink(path: Path) -> None:
     path.unlink()
 
 
+# XTC stores frames of at most this many atoms uncompressed, as float32 and with no
+# precision field (libmdaxdr then returns an undefined ``prec``, e.g. 3e-41).
+XTC_UNCOMPRESSED_MAX_ATOMS = 9
+
+
 def _frame_digest(h: Any, xyz: np.ndarray, frame: Any) -> None:
-    """Fold one frame into a segment checksum: coordinates quantised to the XTC
-    precision grid (exactly what the file stores), box, time and step."""
+    """Fold one frame into a segment checksum: what the merged file stores, box,
+    time and step.
+
+    ``xyz`` is the kept selection, so the merged file has ``len(xyz)`` atoms. Above
+    ``XTC_UNCOMPRESSED_MAX_ATOMS`` it is compressed on the source's precision grid:
+    coordinates are folded in quantised to that grid, plus ``prec`` (unchanged since
+    1.1, so existing manifests verify). At or below it the file holds float32 and no
+    precision: the float32 coordinates are folded in and ``prec`` (undefined on read)
+    is not."""
+    arr = np.asarray(xyz)
+    if arr.shape[0] <= XTC_UNCOMPRESSED_MAX_ATOMS:
+        h.update(np.ascontiguousarray(arr, dtype="<f4").tobytes())
+        h.update(np.asarray(frame.box, dtype="<f4").tobytes())
+        h.update(np.asarray([frame.time], dtype="<f4").tobytes())
+        h.update(np.asarray([frame.step], dtype="<f8").tobytes())
+        return
     h.update(np.rint(np.asarray(xyz, dtype=np.float64) * frame.prec).astype("<i8").tobytes())
     h.update(np.asarray(frame.box, dtype="<f4").tobytes())
     h.update(np.asarray([frame.time], dtype="<f4").tobytes())
@@ -194,6 +234,62 @@ def read_output_log(run_dir: Path) -> tuple[dict[str, str], dict[int, dict[str, 
         if needed not in cols:
             raise CompactError(f"{path} lacks the '{needed}' column.")
     return meta, rows
+
+
+def check_manifest_against_verified(compact_dir: Path) -> None:
+    """When ``compact/VERIFIED`` exists, ``manifest.json`` must be the manifest it
+    vouches for: its sha256 equals VERIFIED's ``manifest_sha256``. Raises Refusal
+    (VERIFIED kept) otherwise; no VERIFIED, nothing to check."""
+    verified = compact_dir / "VERIFIED"
+    if not verified.is_file():
+        return
+    manifest = compact_dir / "manifest.json"
+    try:
+        want = json.loads(verified.read_text())["manifest_sha256"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Refusal(
+            f"{verified} is unreadable or names no manifest_sha256 ({exc}); inspect "
+            "compact/, or move it aside to rebuild"
+        ) from exc
+    if not manifest.is_file():
+        raise Refusal(f"{verified} exists but {manifest} is missing; inspect compact/")
+    have = _sha256(manifest)
+    if have != want:
+        raise Refusal(
+            f"{manifest} does not match the manifest_sha256 recorded in {verified} "
+            f"({have[:12]} != {want[:12]}): it changed after verification. Restore it, "
+            "or move compact/ aside to rebuild"
+        )
+
+
+def survivor_walkers(run_dir: Path) -> dict[int, list[int]]:
+    """Walker file indices the core kept per iteration (checkpoint history
+    ``trajectories``: the surviving segments, in order); {} when unavailable."""
+    root = run_dir / "checkpoints"
+    iters = _complete_checkpoint_iters(root)
+    if not iters:
+        return {}
+    try:
+        from trails_md.checkpoints.manager import reconstruct_history
+
+        history = reconstruct_history(root, iters[-1])
+    except Exception as exc:  # noqa: BLE001 - optional evidence; refuse without it
+        log.warning("checkpoint history unreadable (%s); survivors unavailable", exc)
+        return {}
+    out: dict[int, list[int]] = {}
+    for k, entry in history.items():
+        if not (isinstance(k, int) and isinstance(entry, dict)):
+            continue
+        idx = []
+        for t in entry.get("trajectories") or []:
+            m = SEG_RE.match(Path(str(t)).name)
+            if m is None or int(m.group(1)) != k:
+                idx = []
+                break
+            idx.append(int(m.group(2)))
+        if idx:
+            out[k] = idx
+    return out
 
 
 def _int_field(row: dict[str, str], key: str) -> int:
@@ -674,6 +770,8 @@ def compact(args: argparse.Namespace) -> int:
         raise CompactError(f"another compact_run holds {compact_dir}/.compact.lock") from exc
     try:
         return _compact_locked(args, run_dir, compact_dir)
+    except Refusal:
+        raise  # says nothing against compact/: VERIFIED stays as it is
     except BaseException:  # noqa: BLE001 - any failure leaves compact/ unvouched
         verified = compact_dir / "VERIFIED"
         if verified.exists():
@@ -694,6 +792,7 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
     if not rows:
         raise CompactError("output.log records no completed iteration")
     manifest_path = compact_dir / "manifest.json"
+    check_manifest_against_verified(compact_dir)
     prev = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
     if prev is not None and prev.get("version") != MANIFEST_VERSION:
         raise CompactError(f"{manifest_path}: unsupported manifest version")
@@ -723,10 +822,35 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
 
     # Current source files of every completed iteration, checked against output.log.
     present: dict[int, dict[int, Path]] = {}
+    survivors: dict[int, list[int]] | None = None
     for k in completed:
         present[k] = scan_segments(iter_dirs[k], k) if k in iter_dirs else {}
         row = rows[k]
         n_ok = _int_field(row, "successful_walkers")
+        known_ws = (
+            {s["walker"] for s in prev_iter[k]["segments"] if s["iteration"] == k}
+            if k in prev_iter
+            else None
+        )
+        suspicious = len(present[k]) > n_ok or (
+            known_ws is not None and bool(set(present[k]) - known_ws)
+        )
+        if suspicious and _int_field(row, "failed_walkers") > 0:
+            # A failed walker may leave its partial trajectory in iter_k/ (OpenMM:
+            # a recovery attempt that fails again). The core's own record of the
+            # surviving segments tells them apart; without it, refuse below.
+            if survivors is None:
+                survivors = survivor_walkers(run_dir)
+            ok = survivors.get(k)
+            if ok is not None and len(ok) == n_ok:
+                left = sorted(set(present[k]) - set(ok))
+                if left:
+                    log.warning(
+                        "iteration %d: walker file(s) %s are not among the segments "
+                        "the core kept (failed walkers); left untouched, not "
+                        "compacted.", k, left,
+                    )
+                present[k] = {w: f for w, f in present[k].items() if w in set(ok)}
         if k in prev_iter:
             known = {s["walker"] for s in prev_iter[k]["segments"] if s["iteration"] == k}
             extra = sorted(set(present[k]) - known)
@@ -901,8 +1025,13 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
     bytes_before = _source_bytes(run_dir)
     deleted: int = 0
     pruned: Any = []
-    refused_live = bool(args.delete and skipped and not args.allow_incomplete)
-    if args.delete and not refused_live:
+    pending = _pending_sources(run_dir, groups, protected) if args.delete else []
+    refused_live = bool(args.delete and skipped and not args.allow_incomplete and pending)
+    # Nothing left to delete (an earlier --delete did it): a live-looking iteration
+    # dir is no reason to refuse, but checkpoints are not pruned under a run that
+    # may still be writing them.
+    idle_live = bool(args.delete and skipped and not args.allow_incomplete and not pending)
+    if args.delete and not refused_live and not idle_live:
         deleted, pruned = _delete(run_dir, compact_dir, groups, protected)
     bytes_after = _source_bytes(run_dir)
     compact_bytes = sum(p.stat().st_size for p in compact_dir.iterdir() if p.is_file())
@@ -918,7 +1047,13 @@ def _compact_locked(args: argparse.Namespace, run_dir: Path, compact_dir: Path) 
         f"  full-system xtc bytes before: {_human(bytes_before)}, after: {_human(bytes_after)}; "
         f"compact/ bytes: {_human(compact_bytes)}"
     )
-    if args.delete:
+    if args.delete and not pending:
+        print("  --delete: nothing left to delete (every verified source outside the "
+              f"protected iterations {sorted(protected)} is already deleted)"
+              + (f"; checkpoints pruned: {pruned}" if not idle_live else
+                 f"; checkpoints not pruned: iteration dir(s) {skipped} have no "
+                 "output.log row (run may be live)"))
+    elif args.delete and not refused_live:
         print(f"  deleted {deleted} file(s); protected iterations {sorted(protected)}; "
               f"checkpoints pruned: {pruned}")
     if skipped:
@@ -981,6 +1116,22 @@ def _write_compacted_marker(run_dir: Path, compact_dir: Path, iterations: list[i
     _fsync_dir(run_dir)
 
 
+def _pending_sources(
+    run_dir: Path, groups: list[dict[str, Any]], protected: set[int]
+) -> list[Path]:
+    """Verified source XTCs of unprotected iterations still on disk (what
+    ``--delete`` would remove; sidecars aside)."""
+    out = []
+    for g in groups:
+        for s in g["segments"]:
+            if int(s["iteration"]) in protected:
+                continue
+            src = run_dir / s["source"]
+            if src.exists() or src.is_symlink():
+                out.append(src)
+    return out
+
+
 def _delete(
     run_dir: Path, compact_dir: Path, groups: list[dict[str, Any]], protected: set[int]
 ) -> tuple[int, Any]:
@@ -1003,15 +1154,15 @@ def _delete(
                 or m is None
                 or (int(m.group(1)), int(m.group(2))) != (k, w)
             ):
-                raise CompactError(f"refusing to delete unexpected path {src}")
+                raise Refusal(f"refusing to delete unexpected path {src}")
             # Never follow links out of RUN_DIR: refuse the whole delete instead.
             if iter_dir.is_symlink() or src.is_symlink():
-                raise CompactError(f"{iter_dir} or {src} is a symlink; refusing to delete")
+                raise Refusal(f"{iter_dir} or {src} is a symlink; refusing to delete")
             if iter_dir.exists() and iter_dir.resolve() != iter_dir:
-                raise CompactError(f"{iter_dir} resolves outside RUN_DIR; refusing to delete")
+                raise Refusal(f"{iter_dir} resolves outside RUN_DIR; refusing to delete")
             if src.exists():
                 if src.resolve().parent != iter_dir.resolve():
-                    raise CompactError(f"{src} resolves outside {iter_dir}; refusing to delete")
+                    raise Refusal(f"{src} resolves outside {iter_dir}; refusing to delete")
                 if _stat_sig(src) != (s.get("src_size"), s.get("src_mtime_ns")):
                     raise CompactError(f"{src} changed since verification; refusing to delete")
                 plan.append(src)

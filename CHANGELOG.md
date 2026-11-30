@@ -118,6 +118,25 @@ All notable changes to Trails-MD are documented here. The format is based on
   (blocked by a `gmx` in D state) runs in one reusable reader thread and is given up
   after 0.5 s; `stop()` waits at most 1 s, and no new sampler starts while the
   previous one is still alive, so at most one thread is ever left blocked.
+- **`tools/compact_run.py` (item 3.8).**
+  - Small systems: the per-frame checksum no longer reads the XTC precision of
+    selections of at most 9 atoms (XTC stores them uncompressed with no precision;
+    the value read back was undefined, so verification failed and coordinates were
+    not checksummed). Above 9 atoms the checksum is unchanged, so existing
+    manifests verify (checked on two compacted pilot runs).
+  - When `compact/VERIFIED` exists, `manifest.json` must match its
+    `manifest_sha256`; otherwise every invocation refuses (exit 1) and VERIFIED is
+    kept.
+  - A `--delete` refused for an unsafe target (symlink, path outside the run)
+    keeps VERIFIED: it says nothing against the verified compact copy.
+  - `--delete` when an earlier `--delete` already removed everything exits 0 and
+    says "nothing left to delete", also when an iteration directory without an
+    `output.log` row is present (it used to print a misleading refusal); it then
+    prunes no checkpoint.
+  - A run with a failed walker whose partial trajectory stayed in `iter_k/` (OpenMM:
+    a recovery attempt that fails again) compacts: the checkpoint history's
+    `trajectories` name the segments the core kept; the other file is left
+    untouched. Without that record the iteration is refused, as before.
 
 ### Performance
 
