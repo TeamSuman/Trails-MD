@@ -15,8 +15,8 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
 | --- | --- | --- |
 | `--config` | `config.yaml` | Path to the YAML input file (uses `config.yaml` in the current directory if omitted). |
 | `--iterations` | `1` | Number of iterations to run (`>= 0`). |
-| `--resume` | — | Resume from the latest checkpoint (`--resume`, i.e. `latest`) or a specific iteration (`--resume N`). Prefer `latest`: `--resume N` with N not the newest checkpoint leaves the newer checkpoints in place (see below). |
-| `--ignore-missing-history` | off | On resume, tolerate missing/unreadable history deltas instead of failing (reconstructs a partial history). |
+| `--resume` | — | Resume from the latest checkpoint (`--resume`, i.e. `latest`) or a specific iteration (`--resume N`). `--resume N` with N older than the newest checkpoint moves the newer checkpoints to `checkpoints/abandoned_<UTC time>/` (see below). |
+| `--ignore-missing-history` | off | On resume, tolerate missing/unreadable history deltas instead of failing (reconstructs a partial history), and an unreadable `history_chain.json` (merges every archived delta up to the checkpoint; ERROR logged). |
 | `--check` | off | Preflight only: validate inputs/engine/settings, then exit without running MD. |
 | `--log-level` | `WARNING` | Python logging level (`CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG`). |
 
@@ -67,12 +67,18 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
   `execution.*`, and the stop criteria `spawning.convergence_patience`,
   `msm.convergence_criteria`, `msm.convergence_mode`, `msm.convergence_patience`.
   `--iterations` and `--log-level` are command-line flags, never compared.
-- **`--resume N` with N older than the newest checkpoint** (known issue in 1.2.0):
-  the newer checkpoints of the abandoned run stay in `checkpoints/`. A later save
-  can reuse such a directory, pruning can keep a stale newer checkpoint and remove
-  the one resumed from, and a later `--resume latest` can then load stale state.
-  Use `--resume latest`; to go back to an older checkpoint, first move the newer
-  `checkpoints/iter_*` directories into a backup directory by hand.
+- **`--resume N` with N older than the newest complete checkpoint**: after restoring
+  N, the newer checkpoints of the abandoned run (every `checkpoints/iter_M` with
+  M > N, complete or not) are moved, unchanged, into
+  `checkpoints/abandoned_<UTC time>/` under the run lock, before anything is saved,
+  with one WARNING naming them. A later `--resume latest` then continues the resumed
+  run, and pruning never sees them. Nothing is deleted: to go back to the abandoned
+  run, move its directories back by hand. `--resume latest` never moves anything.
+- **An unreadable `history_chain.json`** (e.g. empty after a node crash) stops the
+  resume with an error naming the file: with pruning, it alone says which archived
+  history deltas the checkpoint needs. Resume from the other kept checkpoint, or add
+  `--ignore-missing-history` to merge every archived delta up to the checkpoint (an
+  ERROR is logged).
 - **A torn last `output.log` row** (cut short by a kill) is dropped on resume.
 - **`--check` writes nothing**: no outdir, no `output.log` header, no
   `checkpoints/`.

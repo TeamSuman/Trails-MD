@@ -94,8 +94,8 @@ Every iteration pays a fixed cost outside MD: starting the walkers (the launch,
 `grompp`), feature extraction, projection, spawning (which reads the chosen frames
 from the history), occasional refits and the checkpoint. With short segments this
 cost is paid more often per nanosecond. In the AdK pilot with TRAILS-MD 1.1, half
-of the 100 ps run's wall clock was outside MD (34 h per µs against 12-14 h for
-500 ps-2 ns), mainly because each iteration re-read the length of every history
+of the 100 ps run's wall clock was outside MD (33.7-33.9 h per µs, against
+13.5-13.7 h at 500 ps, 12.2-12.6 h at 1 ns and 11.6-11.8 h at 2 ns), mainly because each iteration re-read the length of every history
 trajectory, a cost that grew with the history. 1.2.0 removes that sweep and other
 per-iteration costs (see the CHANGELOG). Over the first 60 iterations of the same
 100 ps setup (16 walkers, 8 nodes, about 66 s of mdrun per iteration), the time
@@ -127,7 +127,8 @@ bound the number of complete checkpoints; pruned deltas move to
   a plain `cp -r` or `rsync -a` stores the model once per checkpoint again.
 - After a 1.2 run has pruned a checkpoint (format 3, `history_archive/`), TRAILS-MD
   1.1 cannot resume that directory.
-- Resume with `--resume latest` (see the CHANGELOG's Known issues for `--resume N`).
+- Resume with `--resume latest`. `--resume N` from an older checkpoint moves the
+  newer ones to `checkpoints/abandoned_<UTC time>/` (see [CLI](cli.md)).
 
 ## Box: isotropic, sized for the largest span
 

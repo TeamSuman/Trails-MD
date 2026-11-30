@@ -8,6 +8,40 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Fixed
 
+- **An unreadable `history_chain.json` no longer drops the archived history.** With
+  pruning (`checkpoint_keep`), the deltas of pruned checkpoints live in
+  `checkpoints/history_archive/`, and a checkpoint's chain file says which of them
+  it needs. A chain file that could not be parsed (empty or truncated, e.g. after a
+  node crash) was read as an empty chain, and every archived delta was silently left
+  out of the restored history (keep 2, checkpoints every 5 to iteration 20: 10 of 21
+  history entries). The restore now stops with a RuntimeError naming the file; with
+  `--ignore-missing-history` it logs an ERROR and merges every archived delta up to
+  the checkpoint.
+- **Checkpoint durability.** `history_chain.json` and the completion marker
+  (`format_version`) are now fsynced before their rename, like the data files, and
+  the checkpoint directory is fsynced before the marker is renamed in and after it
+  (two directory fsyncs per checkpoint), so a node power loss or file-system client
+  failure cannot leave a checkpoint that looks complete while a rename inside it was
+  lost.
+- **A rewritten checkpoint never looks complete while it is being rewritten.** A
+  save into an existing `iter_N` (a run resumed from an older checkpoint reaching N
+  again) left its old completion marker in place while every file was replaced, so a
+  kill during the rewrite left a mix of two runs that `--resume latest` accepted. The
+  marker is now removed (and the removal fsynced) before anything is rewritten; such
+  a kill leaves an incomplete checkpoint, which is never resumed from.
+- **The structure monitor's start-up can no longer stop a run.** Only the known
+  failures (unreadable topology, empty selection, selection not whole) were caught;
+  any other error at start-up (e.g. a degenerate box in the box-adequacy check)
+  raised, at every process start, so a resume failed until `structure_monitor: false`
+  was set. Now any start-up error disables the monitor with a WARNING; the monitor
+  columns are NA.
+- **`trails-md-log --append` after a torn last row.** A last line without its
+  newline (a kill during an append) had the first appended row glued onto it, and
+  the core's resume truncation accepted the glued row (more fields than the header,
+  first field a digit). The tool now copies the fragment to
+  `output.log.torn_<UTC time>` and cuts it off before appending (one WARNING), and
+  the resume truncation drops any data row whose field count differs from the
+  header's, as torn.
 - **Whole-molecule start-up check marked done only after it passed.** 1.1 set the
   "checked" flag before running the check, so a check that raised once was skipped on
   any later call in the same process. A start structure that cannot be read or holds
@@ -143,7 +177,8 @@ All notable changes to Trails-MD are documented here. The format is based on
 - **Walker processes no longer import the ML stack.** Each spawned walker seeded
   `random`, `numpy` and, through `SeedManager.set_seed()`, torch and Lightning, so 16
   concurrent workers each imported torch from the Lustre-hosted env before the first
-  mdrun started (35-47 s per iteration in the AdK overhead diagnosis). Walkers now seed
+  mdrun started (35-47 s per iteration with cold caches in the AdK segment pilot,
+  against 6.5 s for the whole launch early in the run). Walkers now seed
   Python and NumPy only (`set_seed(torch=False)`; the values are unchanged, so the
   golden record holds). Torch is seeded in a walker only if the engine sets
   `needs_torch = True`; none of the shipped engines (GROMACS, Amber, OpenMM) does. The
@@ -293,8 +328,9 @@ All notable changes to Trails-MD are documented here. The format is based on
   adjusts `-ntomp`, `-pinoffset`/`-pinstride` and `OMP_NUM_THREADS`; the analysis
   gets the full CPU set back. Measured on the rebuilt AdK open system (96,273 atoms,
   2 nodes x 2 walkers x 24 threads, 100 ps segments, tica, 60 iterations): **the
-  head-node slowdown of the overhead diagnosis (+41 %, from about iteration 200 of a
-  16-walker run) did not appear.** Without pinning, head-node walkers averaged
+  head-node slowdown seen in the AdK segment pilot (one head-node walker's mdrun
+  from 61-63 s to 92-96 s, +41 %, after about iteration 200 of an 8-node, 16-walker
+  run) did not appear.** Without pinning, head-node walkers averaged
   148.6 s of mdrun wall time against 151.2 s on the other node (slowest head /
   slowest other 0.979 on average, 0.987 at most); the head process used 0.00 cores
   during MD in all 60 iterations and no other process reached 0.02 core in any probe
@@ -302,7 +338,7 @@ All notable changes to Trails-MD are documented here. The format is based on
   walkers averaged 151.6 s against 149.7 s (ratio 1.022, up to 1.068). No slowdown
   was reproduced at 2 nodes x 2 walkers x 60 iterations, so pinning fixes nothing
   that this scale shows; its cost is not isolated (the two halves of a node differ
-  by about 5 % in either direction). The process behind the diagnosis' slowdown remains unidentified; the
+  by about 5 % in either direction). The process behind the pilot's slowdown remains unidentified; the
   per-iteration line is there to name it if it returns at production length.
 - **Start-up box-adequacy warning.** Before any MD, a WARNING when the box's minimum
   image distance is smaller than the start structure's heavy-atom span plus the
@@ -345,6 +381,14 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Behaviour
 
+- **`--resume N` with N older than the newest complete checkpoint moves the newer
+  checkpoints aside.** After restoring N, `trails-md` moves every `checkpoints/iter_M`
+  with M > N (complete or not) into `checkpoints/abandoned_<UTC time>/` under the run
+  lock, before the resumed run saves anything, with one WARNING naming them; nothing
+  is deleted. In 1.1 they stayed in place: a later `--resume latest` could load the
+  abandoned run's stale checkpoint, and pruning counted them among the newest kept.
+  Resume, history reconstruction and pruning never read `abandoned_*`. `--resume
+  latest` (what the campaign launcher uses) never moves anything.
 - **`trails-md-log --append` follows the existing file.** Rows take the existing
   `output.log`'s own columns (a 1.1 log keeps its 16, a 1.2 log its 25; columns the
   tool cannot know are `NA`) and iterations already logged are not written again
@@ -422,19 +466,12 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Known issues
 
-- **`--resume N` with N not the newest checkpoint** leaves the newer checkpoints of
-  the abandoned run in place; pruning can keep a stale one, so a later `--resume
-  latest` can load stale state. A save also reuses an existing `iter_N` directory
-  that still holds its old completion marker (`format_version`) while the files are
-  rewritten, so a kill during that rewrite leaves a mixed checkpoint that looks
-  complete. Use `--resume latest`, or move the newer `checkpoints/iter_*`
-  directories aside by hand before resuming from an older one.
-- **Checkpoint durability on power loss.** The checkpoint's data files are written
-  to a temporary file, fsynced and renamed, but the completion marker
-  (`format_version`), `history_chain.json` and the checkpoint directory are not
-  fsynced: after a node power loss or file-system client failure (not a process
-  kill), a checkpoint can look complete while a rename inside it was not yet
-  durable.
+- **`strict_resume: true` across releases.** The resume compares the whole saved
+  settings (`model_dump` of the config) key by key, so a checkpoint written by 1.2.0
+  and resumed by a later release that adds a config key lists that key as changed
+  (`<unset> -> default`) and, under `strict_resume: true`, refuses the resume. With
+  the default `false` this is one WARNING. Resume a run with the release that wrote
+  it, or set `strict_resume: false` for the cross-release resume.
 - **The fit-pool cap is counted in history entries.** `max_adaptive_memory_frames`
   is converted into a number of iterations from the length of the first kept
   entry, so when entries differ in length (variable walker counts, or one iteration

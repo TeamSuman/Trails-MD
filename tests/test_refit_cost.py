@@ -66,7 +66,7 @@ def _core_with_history(tmp_path, topology, mode, **extra):
             "space_version": 1,
             "feature_type": ftype,
         }
-    # Kept out of the batches exactly as before: no features, another type.
+    # Kept out of the re-projection exactly as before: no features, another type.
     core.history[90] = {"features": None, "projection": np.zeros((5, 2)), "space_version": 1}
     core.history[91] = {
         "features": rng.normal(size=(9, N_FEATURES)).astype(np.float32),

@@ -364,13 +364,16 @@ def test_deeptime_kmeans_one_thread_is_bit_reproducible():
 
 
 @pytest.mark.xfail(
-    strict=True,
+    strict=False,
     reason="Item 2.16 (recorded 2026-11-30, rbcn002, deeptime 0.4.5): deeptime k-means "
     "with n_jobs=48 is NOT bit-reproducible across processes. 6 runs of the same call "
     "gave 6 different cluster-centre sha256 (labels identical on that data); n_jobs=1 "
     "is reproducible. TRAILS-MD therefore leaves n_jobs at deeptime's default (1) in "
-    "spawners/msm.py and msm/estimator.py. If this XPASSes, deeptime became "
-    "deterministic: revisit that choice.",
+    "spawners/msm.py and msm/estimator.py. Not strict: the non-reproducibility is "
+    "probabilistic, so two runs can agree by chance (more likely below 48 cores, where "
+    "min(48, cores) threads are used) and an XPASS must not fail the suite. Repeated "
+    "XPASSes on a 48-core node would mean deeptime became deterministic: revisit "
+    "that choice.",
 )
 def test_deeptime_kmeans_48_threads_is_bit_reproducible():
     if (os.cpu_count() or 1) < 8:
