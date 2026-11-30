@@ -40,8 +40,29 @@ logger = logging.getLogger(__name__)
 # the window, or a head process using this much over the whole MD phase, makes the
 # per-iteration line INFO instead of DEBUG. One busy core cost +41 % in the diagnosis.
 SLOW_CORES = 0.25
+# A head-node walker using less than this fraction of the cores it was given --
+# min(its threads, the CPUs in its set) -- over the window also makes the line INFO
+# (1.2.0 Task 6, from the Task 5 review). Healthy walkers in the Task 5 runs used
+# 0.995 of them (21.89 of 22, 23.88 of 24); a +41 % MD time from lost core time
+# alone (the overhead diagnosis) would show as ~0.71.
+WALKER_MIN_CORE_FRACTION = 0.9
 _RUN_INDEX = re.compile(r"_run_(\d+)\.(?:log|tpr)$")
 _JOB = re.compile(r"job_(\d+)")
+
+
+def _walker_starved(walker: dict) -> bool:
+    """Did a walker get materially fewer cores than it was given?"""
+    cores, threads = walker.get("cores"), walker.get("threads")
+    if cores is None or not threads:
+        return False
+    given = int(threads)
+    try:
+        n_cpus = len(parse_cpu_list(walker.get("cpus") or ""))
+    except (ValueError, TypeError):
+        n_cpus = 0
+    if n_cpus:
+        given = min(given, n_cpus)
+    return given > 0 and cores < WALKER_MIN_CORE_FRACTION * given
 
 
 def _thread_ids() -> list[int]:
@@ -303,9 +324,9 @@ class HeadNodeProbe:
             for pid, w in sorted(walkers.items(), key=order):
                 st_a, st_b = a.get(pid), b.get(pid)
                 cores = (st_b["ticks"] - st_a["ticks"]) / hz / dt if st_a and st_b else None
-                rep["walkers"].append(
-                    {**w, "threads": (st_b or st_a or {}).get("threads"), "cores": cores}
-                )
+                entry = {**w, "threads": (st_b or st_a or {}).get("threads"), "cores": cores}
+                entry["starved"] = _walker_starved(entry)
+                rep["walkers"].append(entry)
             busy = []
             for pid, st_b in b.items():
                 st_a = a.get(pid)
@@ -323,6 +344,7 @@ class HeadNodeProbe:
         rep["slow"] = bool(
             head_cores_used >= SLOW_CORES
             or any(p["cores"] >= SLOW_CORES for p in rep["busiest"])
+            or any(w.get("starved") for w in rep["walkers"])
         )
         return rep
 
@@ -335,6 +357,7 @@ class HeadNodeProbe:
             f"w{w['walker'] if w['walker'] is not None else '?'} cpus {w['cpus']} "
             f"({w['threads']} threads, "
             + (f"{w['cores']:.2f} cores" if w["cores"] is not None else "? cores")
+            + (", starved" if w.get("starved") else "")
             + ")"
             for w in rep["walkers"]
         ) or "none seen"

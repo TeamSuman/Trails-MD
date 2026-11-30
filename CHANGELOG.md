@@ -105,8 +105,34 @@ All notable changes to Trails-MD are documented here. The format is based on
   whole-making, pairwise distances, spawn-frame box round trip and compaction in
   dodecahedron and octahedron cells. The whole-making docstring now states that in a
   rhombic dodecahedron of image distance D the link bound is 0.25 x D/sqrt(2).
+- **Model-health columns and warnings in `refit_log.tsv`.** Each refit row now ends
+  with `n_features`, `frames_per_feature`, `score_heldout`, `n_states`,
+  `warm_started`, `threads_torch`, `threads_omp` and `threads_mkl` (a resumed 1.1
+  log keeps its 1.1 layout; meanings per method in `docs/configuration.md`).
+  `score_heldout` for pca/tica comes from a separate diagnostic fit on the oldest
+  ~80 % of the segments, scored on the newest ones; for deep-tica it is the
+  trainer's own validation split; NA for the other methods. One WARNING line per
+  refit and problem: a pca/tica fit with frames <= features, a train/held-out score
+  ratio above 5, SPIB collapsed to <= 1 state, a deep-tica top training eigenvalue
+  above 1.5 (train and validation eigenvalues are logged at INFO on every deep-tica
+  refit), and thread counts changed by the fit. Head-process thread counts are also
+  logged at start-up. The model used for projection and spawning, and every RNG
+  stream, are unchanged (the diagnostic fit runs with the global RNG states saved
+  and restored); the golden record holds.
+- **Head-node line also INFO when a head-node walker is starved**, i.e. uses less
+  than 0.9 of the cores it was given (min of its threads and its CPU set) in the
+  probe window; healthy walkers in the Task 5 runs used 0.995.
 
 ### Behaviour
+
+- **`adaptive_model.tica_min_frames_per_feature`** (default `None`: unchanged
+  sampling). When set, the first TICA fit waits until the fit pool holds that many
+  frames per input feature; until then the map is a PCA of the same features,
+  refitted every iteration, so the early iterations spawn on PCA coordinates.
+- **`adaptive_model.tica_var_cutoff`** (default `None`: unchanged sampling). When
+  set, TICA whitens on the leading C0 eigen-directions holding that fraction of the
+  feature variance (deeptime's `epsilon` set accordingly), which changes the TICA map
+  of underdetermined and noisy fits.
 
 - **`exclude_image_contact_from_spawning`** (default `false`: unchanged sampling).
   When `true`, frames closer to their own periodic image than the cut-off are never

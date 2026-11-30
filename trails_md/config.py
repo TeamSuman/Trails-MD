@@ -177,6 +177,31 @@ class AdaptiveModelConfig(BaseModel):
     # deep-tica keeps its first-fit input normalisation. On resume the value
     # pickled with the model wins over the config, as for every adaptive_model key.
     warm_start: bool = False
+    # space_mode tica only; both None (off) reproduce 1.1 exactly.
+    # Delay the first TICA fit until the fit pool holds at least this many frames
+    # per input feature; until then the map is a PCA of the same features (no
+    # time lag needed), refitted every iteration until the threshold is reached.
+    tica_min_frames_per_feature: float | None = None
+    # Regularised TICA: keep only the leading eigen-directions of the
+    # instantaneous covariance C0 that carry this fraction (0, 1] of the feature
+    # variance (at least latent_dim of them); passed to deeptime as its C0
+    # eigenvalue cutoff ``epsilon``. Not deeptime's own ``var_cutoff``, which
+    # sets the output dimension and would override latent_dim.
+    tica_var_cutoff: float | None = None
+
+    @field_validator("tica_min_frames_per_feature")
+    @classmethod
+    def validate_min_frames_per_feature(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("tica_min_frames_per_feature must be > 0 (or null: off)")
+        return value
+
+    @field_validator("tica_var_cutoff")
+    @classmethod
+    def validate_tica_var_cutoff(cls, value: float | None) -> float | None:
+        if value is not None and not 0 < value <= 1:
+            raise ValueError("tica_var_cutoff must be in (0, 1] (or null: off)")
+        return value
 
     @field_validator("vampnet_n_states")
     @classmethod

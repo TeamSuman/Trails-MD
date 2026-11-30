@@ -1,4 +1,7 @@
+import contextlib
 import logging
+import random
+import sys
 from collections.abc import Sequence
 from typing import Any
 
@@ -75,6 +78,64 @@ def _lagged_segments(segments: list[np.ndarray], lagtime: int) -> list[np.ndarra
     return kept
 
 
+def _heldout_split(segment_lengths: Sequence[int]) -> int | None:
+    """Number of oldest segments in the ~80 % training part of a held-out check.
+
+    Segments are in time order (iteration, then walker) and are never shuffled
+    or cut: the split is the segment boundary closest to 80 % of the frames, with
+    at least one segment on each side (the first such boundary on a tie). None
+    with fewer than 2 segments.
+    """
+    lengths = [int(n) for n in segment_lengths]
+    if len(lengths) < 2:
+        return None
+    bounds = np.cumsum(lengths)[:-1]
+    return int(np.argmin(np.abs(bounds - 0.8 * sum(lengths)))) + 1
+
+
+@contextlib.contextmanager
+def _preserved_rng():
+    """Run a diagnostic without consuming any global RNG stream.
+
+    Saves and restores Python's ``random``, NumPy's global generator and, when
+    torch is already imported, its CPU (and initialised CUDA) generators.
+    """
+    py_state = random.getstate()
+    np_state = np.random.get_state()
+    torch = sys.modules.get("torch")
+    torch_state = cuda_state = None
+    if torch is not None:
+        torch_state = torch.get_rng_state()
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            cuda_state = torch.cuda.get_rng_state_all()
+    try:
+        yield
+    finally:
+        random.setstate(py_state)
+        np.random.set_state(np_state)
+        if torch_state is not None:
+            torch.set_rng_state(torch_state)
+        if cuda_state is not None:
+            torch.cuda.set_rng_state_all(cuda_state)
+
+
+def _c0_epsilon(cov_00: np.ndarray, var_cutoff: float, min_rank: int) -> float:
+    """C0 eigenvalue cutoff keeping the leading directions that carry ``var_cutoff``
+    of the total variance (at least ``min_rank`` of them, never below deeptime's
+    default 1e-6). deeptime keeps eigenvalues whose norm is >= the cutoff."""
+    ev = np.sort(np.abs(np.linalg.eigvalsh(0.5 * (cov_00 + cov_00.T))))[::-1]
+    total = float(ev.sum())
+    if total <= 0:
+        return 1e-6
+    k = int(np.searchsorted(np.cumsum(ev) / total, var_cutoff) + 1)
+    k = min(max(k, int(min_rank)), len(ev))
+    if k >= len(ev):
+        return 1e-6
+    upper, lower = float(ev[k - 1]), float(ev[k])
+    cut = np.sqrt(upper * lower) if lower > 0 else 0.5 * upper
+    return max(1e-6, float(cut))
+
+
 def _default_device() -> str:
     try:
         import torch
@@ -113,6 +174,11 @@ class AdaptiveSpaceModel:
         # input size) instead of a fresh network. Off by default, so a checkpoint
         # written before it existed refits exactly as it always did.
         "warm_start": False,
+        # TICA only (1.2.0, both off by default): delay the first TICA fit until
+        # there are this many frames per feature (an interim PCA map until then),
+        # and keep only the C0 directions holding this fraction of the variance.
+        "tica_min_frames_per_feature": None,
+        "tica_var_cutoff": None,
         "seed": 0,
     }
 
@@ -135,6 +201,8 @@ class AdaptiveSpaceModel:
         vampnet_n_states: int = 8,
         vampnet_state_head: bool = False,
         warm_start: bool = False,
+        tica_min_frames_per_feature: float | None = None,
+        tica_var_cutoff: float | None = None,
         seed: int = 0,
         **_: Any,
     ):
@@ -158,6 +226,13 @@ class AdaptiveSpaceModel:
         self.vampnet_n_states = int(vampnet_n_states)
         self.vampnet_state_head = bool(vampnet_state_head)
         self.warm_start = bool(warm_start)
+        self.tica_min_frames_per_feature = (
+            None if tica_min_frames_per_feature is None else float(tica_min_frames_per_feature)
+        )
+        self.tica_var_cutoff = None if tica_var_cutoff is None else float(tica_var_cutoff)
+        # space_mode tica with tica_min_frames_per_feature: True while the map is
+        # the interim PCA fitted before the first TICA fit.
+        self.interim_pca = False
         self.scaler = TrajectoryScaler("minmax")
         self.model = None
         self.fitted = None  # PyTorch model used for projection
@@ -196,6 +271,8 @@ class AdaptiveSpaceModel:
                 setattr(self, key, None)
         if not hasattr(self, "last_fit_info"):
             self.last_fit_info = {}
+        if not hasattr(self, "interim_pca"):
+            self.interim_pca = False
 
     @staticmethod
     def _first_in_features(net) -> int | None:
@@ -398,9 +475,24 @@ class AdaptiveSpaceModel:
             self.fitted = fitted.encoder.eval().to('cpu')
 
         elif self.type == "tica":
-            from deeptime.decomposition import TICA
-            self.model = TICA(dim=self.latent_dim, lagtime=self.lagtime)
-            self.model.fit(traj_list)
+            if self._tica_delayed(n_frames, input_size):
+                from sklearn.decomposition import PCA
+
+                logging.info(
+                    "TICA fit delayed: %d frames < tica_min_frames_per_feature %g x %d "
+                    "features; interim PCA map until there are %d frames.",
+                    n_frames,
+                    self.tica_min_frames_per_feature,
+                    input_size,
+                    int(np.ceil(self.tica_min_frames_per_feature * input_size)),
+                )
+                self.model = PCA(n_components=self.latent_dim)
+                self.model.fit(scaled_features)
+                self.interim_pca = True
+                self.last_fit_info["tica_delayed"] = True
+            else:
+                self.model = self._fit_tica(traj_list)
+                self.interim_pca = False
 
         elif self.type == "pca":
             from sklearn.decomposition import PCA
@@ -548,9 +640,63 @@ class AdaptiveSpaceModel:
                 f"space_mode {self.type!r} has no training implementation."
             )
 
+        if self.type == "deep-tica":
+            # Final-epoch eigenvalues of the training and validation splits
+            # (mlcolvar logs them; read-only, for the refit health check).
+            def metric(name: str):
+                for key in (f"{name}_epoch", name):
+                    value = trainer.callback_metrics.get(key)
+                    if value is not None:
+                        return float(value)
+                return None
+
+            for split in ("train", "valid"):
+                values = [metric(f"{split}_eigval_{i + 1}") for i in range(self.latent_dim)]
+                if values and all(v is not None for v in values):
+                    self.last_fit_info[f"{split}_eigvals"] = values
+
         if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
             # What a later warm-started refit may continue from.
             self._warm_signature = self._arch_signature(input_size, input_key)
+
+    def _tica_delayed(self, n_frames: int, input_size: int) -> bool:
+        """tica_min_frames_per_feature: no TICA fit yet and too few frames for one."""
+        threshold = getattr(self, "tica_min_frames_per_feature", None)
+        if threshold is None:
+            return False
+        if self.model is not None and not getattr(self, "interim_pca", False):
+            return False  # a TICA map exists: only the FIRST fit is delayed
+        return n_frames < threshold * input_size
+
+    def _fit_tica(self, traj_list):
+        """Fitted deeptime TICA estimator on the (scaled, lagged) segments."""
+        from deeptime.decomposition import TICA
+
+        if getattr(self, "tica_var_cutoff", None) is None:
+            model = TICA(dim=self.latent_dim, lagtime=self.lagtime)
+            model.fit(traj_list)
+        else:
+            # Regularised whitening: deeptime's C0 eigenvalue cutoff ``epsilon``
+            # chosen so the kept directions carry tica_var_cutoff of the variance.
+            # (deeptime's own ``var_cutoff`` selects the OUTPUT dimension and
+            # overrides ``dim``; it would change latent_dim, so it is not used.)
+            from deeptime.util.types import to_dataset
+
+            pairs = to_dataset(traj_list, lagtime=self.lagtime)[:]
+            cov = TICA.covariance_estimator(lagtime=self.lagtime).partial_fit(pairs)
+            cov = cov.fetch_model()
+            epsilon = _c0_epsilon(cov.cov_00, self.tica_var_cutoff, self.latent_dim)
+            model = TICA(dim=self.latent_dim, lagtime=self.lagtime, epsilon=epsilon)
+            model.fit_from_covariances(cov)
+        return model
+
+    def _linear_kind(self) -> str | None:
+        """Which linear map projects: ``pca`` (also tica's interim map), ``tica``."""
+        if self.type == "pca" or (self.type == "tica" and getattr(self, "interim_pca", False)):
+            return "pca"
+        if self.type == "tica":
+            return "tica"
+        return None
 
     def _fit_state_net(self, input_size: int, traj_list, n_frames: int):
         """Softmax VAMPNet over ``vampnet_n_states`` states (Kleiman & Shukla 2023).
@@ -623,20 +769,35 @@ class AdaptiveSpaceModel:
     def fit_diagnostics(
         self, features: np.ndarray, segment_lengths: Sequence[int]
     ) -> dict[str, Any]:
-        """``score_name``, ``score`` and ``loss_final`` of the last fit.
+        """``score_name``, ``score``, ``loss_final`` and the health facts of the last fit.
 
-        ``score`` is the explained-variance-ratio sum for pca and, for every other
-        method, the VAMP-2 score (sum of squared singular values, no constant 1)
-        of the latent on the training pairs at ``lagtime``. ``loss_final`` is the
-        last training-batch loss of iterative methods (None otherwise).
+        ``score`` is the explained-variance-ratio sum for pca (and tica's interim
+        PCA map) and, for every other method, the VAMP-2 score (sum of squared
+        singular values, no constant 1) of the latent on the training pairs at
+        ``lagtime``. ``loss_final`` is the last training-batch loss of iterative
+        methods (None otherwise). ``score_heldout`` (see :meth:`heldout_score`),
+        ``n_states`` (spib: states left after refinement) and ``warm_started``
+        (deep methods: 1 if the fit continued from the previous weights) are None
+        where they do not apply.
         """
         self.ensure_config_defaults()
         info = {
             "score_name": "NA",
             "score": None,
             "loss_final": self.last_fit_info.get("loss_final"),
+            "score_heldout": None,
+            "n_states": None,
+            "warm_started": None,
         }
-        if self.type == "pca":
+        if self.type == "spib" and getattr(self, "spib_info", None):
+            info["n_states"] = self.spib_info.get("n_states_final")
+        if self.type in ("tvae", "deep-tica", "vampnet", "spib"):
+            info["warm_started"] = int(bool(self.last_fit_info.get("warm_started", False)))
+        try:
+            info["score_heldout"] = self.heldout_score(features, segment_lengths)
+        except Exception as exc:  # noqa: BLE001 - a diagnostic never stops a run
+            logging.warning("held-out score failed: %s", exc)
+        if self._linear_kind() == "pca":
             info["score_name"] = "explained_variance_ratio_sum"
             info["score"] = float(np.sum(self.model.explained_variance_ratio_))
             return info
@@ -654,11 +815,59 @@ class AdaptiveSpaceModel:
                 info["score"] = None
         return info
 
+    def heldout_score(
+        self, features: np.ndarray, segment_lengths: Sequence[int]
+    ) -> float | None:
+        """The training score's counterpart on frames the model was not fitted on.
+
+        pca / tica: a separate diagnostic model (own min-max scaler, same
+        estimator settings) is fitted on the oldest segments holding ~80 % of the
+        frames (:func:`_heldout_split`) and scored on the newest ones -- tica by
+        the VAMP-2 of its latent on the held-out segments, pca by the fraction of
+        the held-out (mean-free) variance its components capture. None with fewer
+        than 2 segments. It consumes no global RNG and leaves this model as it is.
+        deep-tica: the trainer's own validation split, sum of the squared
+        final-epoch validation eigenvalues (``-valid_loss``). Other methods have
+        no validation split: None.
+        """
+        if self.type == "deep-tica":
+            valid = self.last_fit_info.get("valid_eigvals")
+            return None if not valid else float(sum(v * v for v in valid))
+        kind = self._linear_kind()
+        split = _heldout_split(segment_lengths)
+        if kind is None or split is None:
+            return None
+        segments = _split(np.asarray(features, dtype=float), segment_lengths)
+        train_segments, held_segments = segments[:split], segments[split:]
+        with _preserved_rng():
+            scaler = TrajectoryScaler("minmax")
+            scaler.fit(np.vstack(train_segments))
+            if kind == "pca":
+                from sklearn.decomposition import PCA
+
+                pca = PCA(n_components=self.latent_dim)
+                pca.fit(scaler.transform(np.vstack(train_segments)))
+                held = scaler.transform(np.vstack(held_segments))
+                held = held - held.mean(axis=0)
+                total = float(np.sum(held**2))
+                if total <= 0:
+                    return None
+                return float(np.sum((held @ pca.components_.T) ** 2) / total)
+            from .feature_selection import vamp2_score
+
+            train = [scaler.transform(s) for s in train_segments if len(s) > self.lagtime]
+            held = [s for s in held_segments if len(s) > self.lagtime]
+            if not train or not held:
+                return None
+            estimator = self._fit_tica(train)
+            latent = [estimator.transform(scaler.transform(s)) for s in held]
+            return float(vamp2_score(latent, self.lagtime))
+
     def _linear_weights(self) -> np.ndarray | None:
         """(latent_dim, n_inputs) map from scaled inputs to latent, if linear."""
         if self.type == "random":
             return np.asarray(self.random_matrix, dtype=float).T
-        if self.type == "pca":
+        if self._linear_kind() == "pca":
             return np.asarray(self.model.components_, dtype=float)
         if self.type == "tica":
             coeffs = self.model.fetch_model().instantaneous_coefficients
@@ -762,7 +971,7 @@ class AdaptiveSpaceModel:
                 self.model.eval()
             with torch.no_grad():
                 projected = self.model(tensor).detach().cpu().numpy()
-        elif self.type == "pca":
+        elif self.type == "pca" or (self.type == "tica" and self.interim_pca):
             projected = self.model.transform(scaled)
         elif self.type == "random":
             projected = np.asarray(scaled, dtype=float) @ self.random_matrix

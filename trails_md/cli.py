@@ -113,6 +113,25 @@ def run(
         os.close(lock_fd)
 
 
+def _log_thread_counts() -> None:
+    """Head-process thread pools at start (refit_log.tsv repeats them per fit)."""
+    try:
+        from trails_md.spaces.diagnostics import thread_counts
+
+        counts = thread_counts()
+        logging.info(
+            "Head-process threads at start: torch %s, OpenMP %s, MKL %s "
+            "(OMP_NUM_THREADS=%s, MKL_NUM_THREADS=%s; TRAILS-MD sets neither for the head)",
+            counts["threads_torch"],
+            counts["threads_omp"],
+            counts["threads_mkl"],
+            os.environ.get("OMP_NUM_THREADS"),
+            os.environ.get("MKL_NUM_THREADS"),
+        )
+    except Exception:  # noqa: BLE001 - log-only
+        logging.debug("thread-count log failed", exc_info=True)
+
+
 def _run_locked(
     sampler: Any,
     iterations: int,
@@ -125,6 +144,7 @@ def _run_locked(
         refuse_if_compacted(sampler.outdir)  # fail before preflight/engine setup
     sampler.validate_preflight()
     sampler.prepare()
+    _log_thread_counts()
 
     if resume is not None:
         checkpoint_iteration = (

@@ -6,6 +6,8 @@ changes a model.
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 
 # Columns of refit_log.tsv, in order.
@@ -19,7 +21,21 @@ REFIT_LOG_COLUMNS = (
     "overlap_prev",
     "grid_min",
     "grid_max",
+    # 1.2.0 model-health columns (appended; a resumed 1.1 log keeps its layout).
+    "n_features",
+    "frames_per_feature",
+    "score_heldout",
+    "n_states",
+    "warm_started",
+    "threads_torch",
+    "threads_omp",
+    "threads_mkl",
 )
+
+# Health-warning thresholds (one WARNING line per refit and problem).
+HELDOUT_RATIO_MAX = 5.0  # train score / held-out score above this: overfitted
+DEEP_TICA_EIGVAL_MAX = 1.5  # top training eigenvalue above this: outside the valid range
+LINEAR_METHODS = ("pca", "tica")
 
 # Cap on the frames used for the overlap of consecutive latent spaces.
 OVERLAP_MAX_FRAMES = 20_000
@@ -102,3 +118,103 @@ def format_vector(values) -> str:
     if values is None:
         return "NA"
     return ",".join(format_value(v) for v in np.ravel(values))
+
+
+def thread_counts() -> dict[str, int | None]:
+    """Threads the head process' numerical pools would use now (read-only).
+
+    ``threads_torch``: ``torch.get_num_threads()`` if torch is already imported
+    (None otherwise: nothing in this process has used it). ``threads_omp`` and
+    ``threads_mkl``: from threadpoolctl over the loaded libraries -- the smallest
+    ``num_threads`` of the OpenMP runtimes and of the MKL libraries (so a drop in
+    any one shows), None if none is loaded or threadpoolctl is unavailable.
+    """
+    out: dict[str, int | None] = {
+        "threads_torch": None,
+        "threads_omp": None,
+        "threads_mkl": None,
+    }
+    torch = sys.modules.get("torch")
+    if torch is not None:
+        try:
+            out["threads_torch"] = int(torch.get_num_threads())
+        except Exception:  # noqa: BLE001 - diagnostics only
+            pass
+    try:
+        from threadpoolctl import threadpool_info
+
+        info = threadpool_info()
+    except Exception:  # noqa: BLE001 - threadpoolctl absent or failing
+        return out
+    omp = [int(d["num_threads"]) for d in info if d.get("user_api") == "openmp"]
+    mkl = [int(d["num_threads"]) for d in info if d.get("internal_api") == "mkl"]
+    out["threads_omp"] = min(omp) if omp else None
+    out["threads_mkl"] = min(mkl) if mkl else None
+    return out
+
+
+def _number(value) -> float | None:
+    if value is None:
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if np.isnan(value) else value
+
+
+def health_warnings(
+    row: dict, method: str, train_eigvals=None, threads_before: dict | None = None
+) -> list[str]:
+    """Model-health problems of one refit, one message each (empty when healthy).
+
+    ``row`` holds the refit_log values (``n_frames``, ``n_features``,
+    ``score_name``, ``score``, ``score_heldout``, ``n_states`` and the
+    ``threads_*`` counts after the fit); ``threads_before`` the counts before it.
+    """
+    out: list[str] = []
+    n_frames, n_features = row.get("n_frames"), row.get("n_features")
+    if method in LINEAR_METHODS and n_frames is not None and n_features:
+        if n_frames <= n_features:
+            out.append(
+                f"{method} fit is underdetermined: {n_frames} frames <= {n_features} "
+                f"features ({n_frames / n_features:.3g} frames per feature); its "
+                "directions are fitted to noise"
+            )
+    score, heldout = _number(row.get("score")), _number(row.get("score_heldout"))
+    if score is not None and heldout is not None and score > HELDOUT_RATIO_MAX * heldout:
+        ratio = f"{score / heldout:.3g}" if heldout > 0 else "inf"
+        out.append(
+            f"{method} {row.get('score_name')} train {score:.4g} vs held-out "
+            f"{heldout:.4g} (ratio {ratio} > {HELDOUT_RATIO_MAX:g}): the model does not "
+            "generalise to the newest frames"
+        )
+    n_states = row.get("n_states")
+    if method == "spib" and n_states is not None and int(n_states) <= 1:
+        out.append(
+            f"spib collapsed to {int(n_states)} state(s) (n_states <= 1): no "
+            "metastable states are resolved"
+        )
+    if method == "deep-tica" and train_eigvals is not None and len(train_eigvals):
+        top = float(np.max(train_eigvals))
+        if top > DEEP_TICA_EIGVAL_MAX:
+            out.append(
+                f"deep-tica top eigenvalue on training data {top:.4g} > "
+                f"{DEEP_TICA_EIGVAL_MAX:g} (outside the valid range [-1, 1] of a "
+                "time-lagged autocorrelation): the network overfits"
+            )
+    if threads_before is not None:
+        changed = [
+            f"{key.removeprefix('threads_')} {threads_before.get(key)} -> {row.get(key)}"
+            for key in ("threads_torch", "threads_omp", "threads_mkl")
+            # A pool first loaded by the fit (None before) is not a change.
+            if threads_before.get(key) is not None
+            and row.get(key) is not None
+            and threads_before.get(key) != row.get(key)
+        ]
+        if changed:
+            out.append(
+                "thread counts changed during the fit: " + ", ".join(changed)
+                + " (later fits and analysis run with the new counts)"
+            )
+    return out

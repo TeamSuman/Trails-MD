@@ -879,11 +879,14 @@ class TrailsMDCore:
 
             # Train or update the Space Model (cadence decided by RetrainController)
             has_model = self.space_model is not None
+            # tica_min_frames_per_feature: an interim PCA map is not "the model";
+            # the first TICA fit is tried every iteration until it is possible.
+            interim = has_model and getattr(self.space_model, "interim_pca", False)
             current_cv_score = None
-            if has_model and self.config.retrain_policy == "vamp_adaptive":
+            if has_model and not interim and self.config.retrain_policy == "vamp_adaptive":
                 current_cv_score = self._cv_vamp_score(features, segment_lengths)
             do_retrain = self.retrain_controller.should_retrain(
-                self.iteration, has_model, current_cv_score
+                self.iteration, has_model and not interim, current_cv_score
             )
 
             if do_retrain:
@@ -920,6 +923,9 @@ class TrailsMDCore:
                     self._project_reference(overlap_ref) if has_model else None
                 )
                 self._maybe_select_features(fit_features, fit_lengths)
+                from trails_md.spaces.diagnostics import thread_counts
+
+                threads_before = thread_counts()
                 fit_start = time.perf_counter()
                 # The input identity matters only to a warm-started refit; with
                 # warm start off the call is exactly the historical one.
@@ -932,6 +938,8 @@ class TrailsMDCore:
                     self._fs_apply(fit_features), fit_lengths, **fit_kwargs
                 )
                 fit_seconds = time.perf_counter() - fit_start
+                # Recorded AFTER the fit (a fit that changes a pool shows here).
+                threads_after = thread_counts()
                 self.scaler = self.space_model.scaler
                 # A no-op refit (space_mode random after its first fit) leaves the
                 # map as it is: no new space version, no re-projection.
@@ -947,6 +955,8 @@ class TrailsMDCore:
                     "fit_seconds": fit_seconds,
                     "overlap_ref": overlap_ref,
                     "old_ref_projection": old_ref_projection,
+                    "threads_before": threads_before,
+                    "threads_after": threads_after,
                 }
             else:
                 self.retrain_controller.notify_skipped()
@@ -1491,16 +1501,21 @@ class TrailsMDCore:
         written, with NA in the columns that could not be computed.
         """
         from trails_md.spaces.diagnostics import (
+            REFIT_LOG_COLUMNS,
             format_value,
             format_vector,
             mean_canonical_correlation,
+            thread_counts,
         )
 
         start = time.perf_counter()
         iteration = self.iteration
+        fit_input = self._fs_apply(refit["fit_features"])
+        n_frames = len(refit["fit_features"])
+        n_features = int(np.shape(fit_input)[-1]) if np.ndim(fit_input) == 2 else None
         row: dict[str, Any] = {
             "iteration": iteration,
-            "n_frames": len(refit["fit_features"]),
+            "n_frames": n_frames,
             "fit_seconds": refit["fit_seconds"],
             "score_name": "NA",
             "score": None,
@@ -1508,12 +1523,20 @@ class TrailsMDCore:
             "overlap_prev": float("nan"),
             "grid_min": None,
             "grid_max": None,
+            "n_features": n_features,
+            "frames_per_feature": n_frames / n_features if n_features else None,
+            "score_heldout": None,
+            "n_states": None,
+            "warm_started": None,
         }
+        # Thread counts right after the fit (measured here when the caller did not).
+        row.update(refit.get("threads_after") or thread_counts())
         try:
-            info = self.space_model.fit_diagnostics(
-                self._fs_apply(refit["fit_features"]), refit["fit_lengths"]
-            )
+            info = self.space_model.fit_diagnostics(fit_input, refit["fit_lengths"])
             row.update({k: info[k] for k in ("score_name", "score", "loss_final")})
+            row.update(
+                {k: info.get(k) for k in ("score_heldout", "n_states", "warm_started")}
+            )
         except Exception as exc:  # noqa: BLE001 - diagnostics are best-effort
             logging.warning("refit %d: score/loss diagnostics failed: %s", iteration, exc)
         if refit["old_ref_projection"] is not None:
@@ -1562,41 +1585,97 @@ class TrailsMDCore:
             logging.warning("refit %d: saliency failed: %s", iteration, exc)
 
         if not self.refit_log.exists():
-            from trails_md.spaces.diagnostics import REFIT_LOG_COLUMNS
-
             self.refit_log.write_text("\t".join(REFIT_LOG_COLUMNS) + "\n", encoding="utf-8")
-        cells = [
-            str(row["iteration"]),
-            str(row["n_frames"]),
-            f"{row['fit_seconds']:.3f}",
-            row["score_name"],
-            format_value(row["score"]),
-            format_value(row["loss_final"]),
-            format_value(row["overlap_prev"]),
-            format_vector(row["grid_min"]),
-            format_vector(row["grid_max"]),
-        ]
+        by_name = {
+            "iteration": str(row["iteration"]),
+            "n_frames": str(row["n_frames"]),
+            "fit_seconds": f"{row['fit_seconds']:.3f}",
+            "score_name": row["score_name"],
+            "score": format_value(row["score"]),
+            "loss_final": format_value(row["loss_final"]),
+            "overlap_prev": format_value(row["overlap_prev"]),
+            "grid_min": format_vector(row["grid_min"]),
+            "grid_max": format_vector(row["grid_max"]),
+            "n_features": "NA" if row["n_features"] is None else str(row["n_features"]),
+            "frames_per_feature": format_value(row["frames_per_feature"]),
+            "score_heldout": format_value(row["score_heldout"]),
+            "n_states": "NA" if row["n_states"] is None else str(int(row["n_states"])),
+            "warm_started": "NA" if row["warm_started"] is None else str(int(row["warm_started"])),
+        }
+        for key in ("threads_torch", "threads_omp", "threads_mkl"):
+            by_name[key] = "NA" if row.get(key) is None else str(int(row[key]))
+        # Only the columns this file's header has: a resumed 1.1 log keeps its
+        # 1.1 layout (as output.log does).
+        cells = [by_name.get(name, "NA") for name in self._refit_log_columns()]
         with self.refit_log.open("a", encoding="utf-8") as handle:
             handle.write("\t".join(cells) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
         logging.info(
-            "refit %d: %s=%s loss_final=%s overlap_prev=%s fit %.2f s, diagnostics %.2f s",
+            "refit %d: %s=%s held-out=%s loss_final=%s overlap_prev=%s "
+            "frames/feature=%s threads torch/omp/mkl=%s/%s/%s fit %.2f s, diagnostics %.2f s",
             iteration,
             row["score_name"],
             format_value(row["score"]),
+            format_value(row["score_heldout"]),
             format_value(row["loss_final"]),
             format_value(row["overlap_prev"]),
+            format_value(row["frames_per_feature"]),
+            by_name["threads_torch"],
+            by_name["threads_omp"],
+            by_name["threads_mkl"],
             row["fit_seconds"],
             time.perf_counter() - start,
         )
+        self._log_refit_health(row, refit)
+
+    def _log_refit_health(self, row: dict[str, Any], refit: dict[str, Any]) -> None:
+        """Model-health WARNING lines of this refit (one per problem) and, for
+        deep-tica, its training vs validation eigenvalues (INFO)."""
+        from trails_md.spaces.diagnostics import health_warnings
+
+        method = self.config.space_mode
+        if getattr(self.space_model, "interim_pca", False):
+            method = "pca"  # tica's interim map (tica_min_frames_per_feature)
+        info = getattr(self.space_model, "last_fit_info", {}) or {}
+        label = f"refit {row['iteration']} ({self.config.space_mode}, {self.outdir.name})"
+        train, valid = info.get("train_eigvals"), info.get("valid_eigvals")
+        if train is not None or valid is not None:
+            def fmt(values):
+                return "NA" if values is None else ",".join(f"{v:.4g}" for v in values)
+
+            logging.info(
+                "%s: deep-tica eigenvalues train %s, validation %s", label, fmt(train), fmt(valid)
+            )
+        try:
+            problems = health_warnings(
+                row, method, train_eigvals=train, threads_before=refit.get("threads_before")
+            )
+        except Exception as exc:  # noqa: BLE001 - diagnostics never stop a run
+            logging.warning("%s: health check failed: %s", label, exc)
+            return
+        for problem in problems:
+            logging.warning("%s: %s", label, problem)
+
+    def _refit_log_columns(self) -> list[str]:
+        """Column names of the existing refit_log.tsv (its header line)."""
+        from trails_md.spaces.diagnostics import REFIT_LOG_COLUMNS
+
+        try:
+            with self.refit_log.open(encoding="utf-8") as handle:
+                first = handle.readline().rstrip("\n")
+        except OSError:
+            return list(REFIT_LOG_COLUMNS)
+        if first.startswith("iteration\t"):
+            return first.split("\t")
+        return list(REFIT_LOG_COLUMNS)
 
     def _truncate_refit_log(self, iteration: int) -> None:
         """Drop refit_log.tsv rows newer than the restored checkpoint (re-run)."""
         if not self.refit_log.exists():
             return
-        from trails_md.spaces.diagnostics import REFIT_LOG_COLUMNS
-
+        # The file's own header decides the field count (1.1 logs have 9).
+        n_columns = len(self._refit_log_columns())
         lines = self.refit_log.read_text(encoding="utf-8").splitlines()
         kept = []
         for index, ln in enumerate(lines):
@@ -1605,7 +1684,7 @@ class TrailsMDCore:
                 continue
             fields = ln.split("\t")
             # A torn row (killed mid-write) has the wrong field count: drop it.
-            if len(fields) != len(REFIT_LOG_COLUMNS) or not fields[0].isdigit():
+            if len(fields) != n_columns or not fields[0].isdigit():
                 continue
             if int(fields[0]) <= iteration:
                 kept.append(ln)
@@ -1864,7 +1943,9 @@ class TrailsMDCore:
         """One line per iteration on what the head node did during MD (item 1.4).
 
         INFO for the first iteration of this process and whenever a non-walker
-        process (or the head itself) was busy during MD; DEBUG otherwise.
+        process (or the head itself) was busy during MD, or a head-node walker
+        used less than WALKER_MIN_CORE_FRACTION of the cores it was given; DEBUG
+        otherwise.
         """
         try:
             from trails_md.execution.head_node import HeadNodeProbe

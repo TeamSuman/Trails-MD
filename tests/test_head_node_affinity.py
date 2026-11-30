@@ -400,3 +400,161 @@ def _fmt(cpus):
     from trails_md.engines.head_cores_exec import format_cpu_list
 
     return format_cpu_list(cpus)
+
+
+# ------------------------------------------- probe: walker starvation and failures
+
+
+def _report_with_walker(cores, threads=22, cpus="2-23", busy_cores=None):
+    """Run the probe's report on a fixed sample: one head-node walker (pid 999001)
+    that used ``cores`` over a 10 s window, and optionally one busy other process."""
+    from trails_md.execution.head_node import HeadNodeProbe
+
+    hz = os.sysconf("SC_CLK_TCK")
+    dt = 10.0
+    stat = {"comm": "gmx", "ppid": 1, "threads": threads, "cpu": 2}
+    a = {999001: dict(stat, ticks=0)}
+    b = {999001: dict(stat, ticks=int(round(cores * hz * dt)))}
+    if busy_cores is not None:
+        other = {"comm": "spin", "ppid": 1, "threads": 1, "cpu": 0}
+        a[999002] = dict(other, ticks=0)
+        b[999002] = dict(other, ticks=int(round(busy_cores * hz * dt)))
+    probe = HeadNodeProbe(head_cores=None)
+    probe._t0 = time.monotonic() - 100.0  # 100 s of MD, head idle
+    t = os.times()
+    probe._cpu0 = t.user + t.system
+    probe._sample = {
+        "a": a,
+        "b": b,
+        "dt": dt,
+        "walkers": {999001: {"walker": 0, "pid": 999001, "cpus": cpus}},
+    }
+    return probe._report()
+
+
+def test_probe_slow_when_a_head_node_walker_gets_fewer_cores_than_given():
+    """(T5 review Minor 1) a head-node walker below 0.9 of the cores it was given
+    (min(threads, CPUs in its set)) promotes the line to INFO, with nothing else busy."""
+    from trails_md.execution.head_node import WALKER_MIN_CORE_FRACTION, HeadNodeProbe
+
+    assert WALKER_MIN_CORE_FRACTION == 0.9
+    # Real pin-run figure (job 259195): 21.89 of 22 cores -> not slow.
+    assert _report_with_walker(21.89)["slow"] is False
+    assert _report_with_walker(0.9 * 22 + 0.05)["slow"] is False
+    starved = _report_with_walker(0.9 * 22 - 0.1)
+    assert starved["slow"] is True
+    assert starved["walkers"][0]["starved"] is True
+    assert "starved" in HeadNodeProbe.describe(starved, iteration=5)
+    # Given = min(threads, CPUs): 24 threads on 12 CPUs is judged against 12.
+    assert _report_with_walker(11.5, threads=24, cpus="0-11")["slow"] is False
+    assert _report_with_walker(10.0, threads=24, cpus="0-11")["slow"] is True
+    # A busy non-walker process still promotes on its own.
+    assert _report_with_walker(21.89, busy_cores=1.0)["slow"] is True
+
+
+@_with_filters
+@pytest.mark.parametrize("slow", [False, True])
+def test_head_node_line_level_follows_slow(tmp_path, monkeypatch, caplog, slow):
+    """(T5 review Minor 4) after the first iteration the line is DEBUG unless slow."""
+    import trails_md.core as core_mod
+    from tests.test_segment_lengths import _write_topology
+    from trails_md.core import TrailsMDCore
+    from trails_md.execution.head_node import HeadNodeProbe
+
+    topology = tmp_path / "top.pdb"
+    _write_topology(topology)
+    for key in ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    real_report = HeadNodeProbe._report
+
+    def fixed(self):
+        rep = real_report(self)
+        rep["slow"] = slow
+        return rep
+
+    monkeypatch.setattr(HeadNodeProbe, "_report", fixed)
+    seen = {"calls": []}
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", _recording_runner(topology, seen))
+    core = TrailsMDCore(_core_config(tmp_path, topology))
+    with caplog.at_level(logging.DEBUG):
+        out = core.run_iteration([None, None, None])
+        core.run_iteration(out["walkers"])
+    lines = [r for r in caplog.records if "Head node" in r.getMessage()]
+    assert [r.levelno for r in lines] == [
+        logging.INFO,
+        logging.INFO if slow else logging.DEBUG,
+    ]
+
+
+def test_probe_vanished_pid():
+    """A process that exits between the /proc listing and the reads is skipped."""
+    from trails_md.execution import head_node
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    pid = proc.pid
+    assert not os.path.exists(f"/proc/{pid}")
+    assert head_node._stat(pid) is None
+    assert head_node._cpus_of(pid) == set()
+    snap = {pid: {"comm": "gmx", "ppid": 1, "ticks": 0, "threads": 1, "cpu": 0}}
+    assert head_node._walkers(snap, job_id=None) == {}
+
+
+def test_probe_unreadable_proc_entries(monkeypatch):
+    """Unreadable /proc entries (permission errors) give an empty report section,
+    never an exception."""
+    import builtins
+
+    from trails_md.execution import head_node
+
+    real_open = builtins.open
+
+    def deny(path, *a, **k):
+        if str(path).startswith("/proc/"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", deny)
+    assert head_node._read("/proc/self/stat") is None
+    assert head_node._stat(os.getpid()) is None
+    assert head_node._snapshot() == {}
+    probe = head_node.HeadNodeProbe(head_cores=None, settle=0.0, window=0.2, poll=0.05,
+                                    fallback_after=0.2)
+    probe.start()
+    time.sleep(0.6)
+    rep = probe.stop()
+    assert rep["walkers"] == [] and rep["busiest"] == []
+    assert rep["slow"] is False
+
+
+@_with_filters
+def test_probe_failure_never_stops_the_iteration(tmp_path, monkeypatch, caplog):
+    """A probe whose report raises, or a describe that raises, logs and continues."""
+    import trails_md.core as core_mod
+    from tests.test_segment_lengths import _write_topology
+    from trails_md.core import TrailsMDCore
+    from trails_md.execution.head_node import HeadNodeProbe
+
+    topology = tmp_path / "top.pdb"
+    _write_topology(topology)
+    for key in ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+
+    def broken(self):
+        raise OSError("/proc vanished")
+
+    monkeypatch.setattr(HeadNodeProbe, "_report", broken)
+    seen = {"calls": []}
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", _recording_runner(topology, seen))
+    core = TrailsMDCore(_core_config(tmp_path, topology))
+    with caplog.at_level(logging.DEBUG):
+        out = core.run_iteration([None, None, None])
+    assert out["walkers"]
+    assert any("probe failed" in r.getMessage() for r in caplog.records)
+
+    def broken_describe(rep, iteration):
+        raise ValueError("bad report")
+
+    monkeypatch.setattr(HeadNodeProbe, "describe", staticmethod(broken_describe))
+    out = core.run_iteration(out["walkers"])
+    assert out["walkers"]

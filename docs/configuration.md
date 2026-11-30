@@ -119,6 +119,35 @@ learned modes:
 | `adaptive_model.tvae_beta` | `1.0` | **TVAE only.** Weight of the KL term in `loss = mse + beta * kld / n_features`. `1.0` is the standard VAE objective and the value all published Trails-MD results used; `< 1` favours reconstruction, `> 1` favours a smoother latent space. |
 | `adaptive_model.spib_n_states` / `spib_beta` | `10` / `1e-3` | **SPIB only.** Number of initial states for the discrete label assignment, and the information-bottleneck weight. |
 | `adaptive_model.spib_refine_rounds` | `5` | **SPIB only.** Maximum rounds of self-consistent relabelling: after each pass frames are relabelled by the current latent classifier and the model is refit, stopping early once the labels stop changing. `0` gives the single-pass behaviour of v1.0.0. |
+| `adaptive_model.tica_min_frames_per_feature` | `None` | **TICA only.** Delay the first TICA fit until the fit pool holds at least this many frames per input feature. Until then the map is a PCA of the same scaled features (logged as `TICA fit delayed ...`; `refit_log.tsv` shows `explained_variance_ratio_sum`), refitted every iteration; the first TICA fit happens at the first iteration that reaches the threshold, then refits follow `retrain_freq`. `None`: off (1.1 behaviour). |
+| `adaptive_model.tica_var_cutoff` | `None` | **TICA only.** Regularised TICA: whiten on the leading eigen-directions of the instantaneous covariance C0 that hold this fraction (0, 1] of the feature variance (at least `latent_dim` of them), passed to deeptime as its C0 eigenvalue cutoff `epsilon`. This is not deeptime's own `var_cutoff`, which selects the output dimension and would override `latent_dim`. `None`: off (deeptime's default `epsilon = 1e-6`). |
+
+### `refit_log.tsv`: one row per refit
+
+Learned spaces write `<outdir>/refit_log.tsv`. Columns (1.2.0 appends the last
+eight; a run resumed from a 1.1 log keeps the 1.1 layout):
+
+| Column | Meaning |
+| --- | --- |
+| `iteration`, `n_frames`, `fit_seconds` | Refit iteration, frames in the fit pool, fit wall time. |
+| `score_name`, `score` | pca (and tica's interim PCA): `explained_variance_ratio_sum`. Other methods: `vamp2_latent`, the VAMP-2 score (sum of squared singular values, no constant 1) of the latent on the training pairs at `lagtime`. |
+| `loss_final`, `overlap_prev`, `grid_min`, `grid_max` | Last training-batch loss (iterative methods), mean canonical correlation with the previous map, bounds of the binned projection. |
+| `n_features`, `frames_per_feature` | Input width of the fit (after feature selection) and `n_frames / n_features`. |
+| `score_heldout` | The training score's counterpart on frames the model was not fitted on. pca / tica: a separate diagnostic model (own scaler, same estimator settings) fitted on the oldest segments holding ~80 % of the frames (split at the segment boundary nearest 80 %, never shuffled) and scored on the newest ones; tica by the VAMP-2 of its latent on the held-out segments, pca by the fraction of the held-out (mean-free) variance its components capture. NA with fewer than 2 segments. deep-tica: the trainer's own validation split (mlcolvar's random 20 % of the lagged pairs), the sum of the squared final-epoch validation eigenvalues. tvae, vampnet, spib, random: NA (no validation split; no second fit is made). The diagnostic fit consumes no global RNG and does not touch the model used for spawning. |
+| `n_states` | spib: states left after the self-consistent relabelling. NA otherwise. |
+| `warm_started` | Deep methods: 1 if this fit continued from the previous weights (`warm_start`), else 0. NA for pca, tica, random. |
+| `threads_torch`, `threads_omp`, `threads_mkl` | Head-process thread counts right after the fit: `torch.get_num_threads()`, and the smallest `num_threads` of the loaded OpenMP runtimes and MKL libraries (threadpoolctl). NA when the library is not loaded. |
+
+Each refit also logs one WARNING line per problem, naming the refit, the method and
+the run directory: a pca/tica fit with `n_frames <= n_features` (underdetermined);
+`score > 5 x score_heldout`; spib `n_states <= 1`; a deep-tica top training
+eigenvalue above 1.5 (outside the valid range of a time-lagged autocorrelation; the
+training and validation eigenvalues are logged at INFO on every deep-tica refit);
+thread counts that differ before and after the fit. Thread counts are also logged at
+start-up. TRAILS-MD does not set `OMP_NUM_THREADS` or `MKL_NUM_THREADS` for the head
+process: they come from the environment the run is started in. The only thread
+variable it sets is `OMP_NUM_THREADS` for a head-node walker under
+`execution.head_process_cores`.
 
 ## `execution`
 
@@ -128,7 +157,7 @@ Where walkers run (workstation vs HPC). See [Execution](execution.md).
 | --- | --- | --- |
 | `backend` | `local` | `local` \| `slurm` \| `pbs`. |
 | `persistent_workers` | `false` | **Local backend:** keep worker processes and warm OpenMM `Context`s alive across iterations instead of rebuilding each walker. Large speed-up for short segments (OpenMM only). |
-| `head_process_cores` | `None` | **GROMACS only.** CPU list such as `"0-1"`. While walkers run, the head process (all threads) and what it starts (walker pool, grompp, srun clients) are pinned to these cores; a walker's `mdrun` on the head node runs on its own cores minus these, with `-ntomp`, `-pinoffset`/`-pinstride` (under `-pin on`) and `OMP_NUM_THREADS` adjusted. The head gets its full CPU set back for the analysis. `None`: no affinity change, `mdrun` command line as in 1.1. Every iteration logs what the head node did during MD (`Head node ...`: head affinity and threads, head-node walker cores, busiest other processes; INFO on the first iteration and when a non-walker process was busy, DEBUG otherwise). |
+| `head_process_cores` | `None` | **GROMACS only.** CPU list such as `"0-1"`. While walkers run, the head process (all threads) and what it starts (walker pool, grompp, srun clients) are pinned to these cores; a walker's `mdrun` on the head node runs on its own cores minus these, with `-ntomp`, `-pinoffset`/`-pinstride` (under `-pin on`) and `OMP_NUM_THREADS` adjusted. The head gets its full CPU set back for the analysis. `None`: no affinity change, `mdrun` command line as in 1.1. Every iteration logs what the head node did during MD (`Head node ...`: head affinity and threads, head-node walker cores, busiest other processes; INFO on the first iteration, when a non-walker process was busy, and when a head-node walker used less than 0.9 of the cores it was given (min of its threads and its CPU set); DEBUG otherwise). |
 | `partition` / `account` / `walltime` | `None` / `None` / `01:00:00` | Scheduler resources. |
 | `cpus_per_task` / `gpus_per_task` / `memory` | `1` / `0` / `None` | Per-walker resources. |
 | `gres` | `None` | SLURM `--gres` per array element (e.g. `gpu:1`). Use with `gpus_per_task: 0` on sites whose GPU partition requires `--gres`/`--gpus` and rejects `--gpus-per-task`. |

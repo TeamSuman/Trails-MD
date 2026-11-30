@@ -1,7 +1,8 @@
 """Per-refit diagnostics: ``<outdir>/refit_log.tsv`` and ``refit_<k>_saliency.npz``.
 
 One row per refit of a learned space: ``iteration, n_frames, fit_seconds,
-score_name, score, loss_final, overlap_prev, grid_min, grid_max``. ``overlap_prev``
+score_name, score, loss_final, overlap_prev, grid_min, grid_max`` (then the 1.2.0
+health columns, tested in test_refit_health.py). ``overlap_prev``
 is the mean canonical correlation between the previous and the new latent
 projection of the frames that existed at the previous refit; NaN at the first
 refit. On resume, rows newer than the restored checkpoint are dropped (they are
@@ -39,9 +40,13 @@ COLUMNS = [
 
 
 def _refit_rows(outdir):
+    from trails_md.spaces.diagnostics import REFIT_LOG_COLUMNS
+
     lines = (outdir / "refit_log.tsv").read_text().splitlines()
     header = lines[0].split("\t")
-    assert header == COLUMNS
+    # The 1.1 columns first, in order; 1.2.0 appends its health columns.
+    assert header[: len(COLUMNS)] == COLUMNS
+    assert header == list(REFIT_LOG_COLUMNS)
     return [dict(zip(header, ln.split("\t"), strict=True)) for ln in lines[1:]]
 
 
