@@ -558,3 +558,106 @@ def test_probe_failure_never_stops_the_iteration(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(HeadNodeProbe, "describe", staticmethod(broken_describe))
     out = core.run_iteration(out["walkers"])
     assert out["walkers"]
+
+
+# =========================================================================== #
+# Task 8b (Task 5 review, minors 3 and 5)
+# =========================================================================== #
+
+
+@_with_filters
+@pytest.mark.parametrize("configured", [False, True])
+def test_head_cores_env_follows_config(tmp_path, monkeypatch, caplog, configured):
+    """m3: whether mdrun goes through the head-cores wrapper depends on the config
+    only. Unset: an inherited TRAILS_MD_HEAD_* is removed (once WARNING); set: the
+    head's own values replace it."""
+    import trails_md.core as core_mod
+    from tests.test_segment_lengths import _write_topology
+    from trails_md.core import TrailsMDCore
+    from trails_md.engines.head_cores_exec import exec_prefix
+
+    topology = tmp_path / "top.pdb"
+    _write_topology(topology)
+    inherited = {"TRAILS_MD_HEAD_HOST": "elsewhere", "TRAILS_MD_HEAD_CORES": "5-6",
+                 "TRAILS_MD_HEAD_NODE_CPUS": "0-47"}
+    for key, value in inherited.items():
+        monkeypatch.setenv(key, value)
+    calls = _fake_affinity(monkeypatch, range(48))
+    seen = {"calls": calls}
+    rec = _recording_runner(topology, seen)
+
+    def runner(**kwargs):
+        seen["prefix"] = exec_prefix()
+        return rec(**kwargs)
+
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", runner)
+    execution = {"head_process_cores": "0-1"} if configured else {}
+    core = TrailsMDCore(_core_config(tmp_path, topology, **execution))
+    with caplog.at_level(logging.WARNING):
+        walkers = core.run_iteration([None, None, None])["walkers"]
+        if not configured:  # inherited again (e.g. by a parent shell): removed again, no new warning
+            for key, value in inherited.items():
+                monkeypatch.setenv(key, value)
+            core.run_iteration(walkers)
+    if configured:
+        assert seen["env"]["TRAILS_MD_HEAD_CORES"] == "0-1"
+        assert seen["env"]["TRAILS_MD_HEAD_HOST"] == socket.gethostname().split(".")[0]
+        assert seen["prefix"], "the wrapper must be used when configured"
+    else:
+        assert seen["env"] == dict.fromkeys(ENV_KEYS)
+        assert seen["prefix"] == []
+        assert not calls
+        warns = [r.getMessage() for r in caplog.records if "TRAILS_MD_HEAD" in r.getMessage()]
+        assert len(warns) == 1 and "TRAILS_MD_HEAD_CORES=5-6" in warns[0], warns
+
+
+def test_probe_cmdline_read_is_bounded(monkeypatch):
+    """m5: a /proc/<pid>/cmdline read that blocks (a gmx in D state) neither stalls
+    the scan nor leaves a new blocked thread per call or per iteration."""
+    import threading
+
+    from trails_md.execution import head_node
+
+    release = threading.Event()
+    real_read = head_node._read
+
+    def blocking(path):
+        if str(path).endswith("/cmdline"):
+            release.wait(60)
+        return real_read(path)
+
+    monkeypatch.setattr(head_node, "_read", blocking)
+    snap = {os.getpid(): {"comm": "gmx", "ppid": 1, "ticks": 0, "threads": 1, "cpu": 0}}
+    try:
+        before = threading.active_count()
+        for _ in range(5):
+            out: dict = {}
+
+            def scan(out=out):
+                out.update(r=head_node._walkers(snap, None))
+
+            t = threading.Thread(target=scan, daemon=True)
+            t0 = time.monotonic()
+            t.start()
+            t.join(5.0)
+            assert not t.is_alive(), "_walkers blocked on the cmdline read"
+            assert time.monotonic() - t0 < 2.0
+            assert out["r"] == {}  # unknown: not counted as a walker
+        assert threading.active_count() <= before + 1  # at most one stuck reader
+        monkeypatch.setattr(head_node, "_snapshot", lambda: dict(snap))
+        for _ in range(3):  # whole probe iterations, each meeting the blocked "gmx"
+            probe = head_node.HeadNodeProbe(settle=0.0, window=0.1, poll=0.05, fallback_after=0.3)
+            t0 = time.monotonic()
+            probe.start()
+            time.sleep(0.2)
+            rep = probe.stop()
+            assert time.monotonic() - t0 < 3.0
+            assert isinstance(rep, dict)
+        assert threading.active_count() <= before + 1
+    finally:
+        release.set()
+    # Once the read returns, the reader serves new reads again.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and head_node._read_cmdline(os.getpid()) is None:
+        time.sleep(0.05)
+    assert head_node._read_cmdline(os.getpid())

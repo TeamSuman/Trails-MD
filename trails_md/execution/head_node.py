@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import threading
 import time
@@ -46,6 +47,11 @@ SLOW_CORES = 0.25
 # 0.995 of them (21.89 of 22, 23.88 of 24); a +41 % MD time from lost core time
 # alone (the overhead diagnosis) would show as ~0.71.
 WALKER_MIN_CORE_FRACTION = 0.9
+#: Seconds ``stop`` waits for the sampling thread.
+STOP_JOIN_S = 1.0
+# The newest sampling thread of this process; a new probe is not started while it
+# is alive, so a stuck /proc read never leaves one thread per iteration behind.
+_LAST_PROBE_THREAD: threading.Thread | None = None
 _RUN_INDEX = re.compile(r"_run_(\d+)\.(?:log|tpr)$")
 _JOB = re.compile(r"job_(\d+)")
 
@@ -168,6 +174,61 @@ def _snapshot() -> dict[int, dict]:
     return snap
 
 
+#: Seconds a ``/proc/<pid>/cmdline`` read may take before the process is skipped.
+CMDLINE_TIMEOUT_S = 0.5
+
+
+class _BoundedReader:
+    """Reads files in one reusable daemon thread; a caller waits at most ``timeout``.
+
+    Reading ``/proc/<pid>/cmdline`` takes the target's mmap lock and blocks while a
+    process sits in D state (e.g. a ``gmx`` stuck on Lustre). The read then stays
+    with the one reader thread: the caller gets None after ``timeout``, and later
+    calls get None at once until that read returns. So at most one thread is ever
+    blocked, for the whole process, and no scan waits longer than ``timeout``.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._requests: queue.SimpleQueue = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+        self._busy = False
+
+    def _serve(self) -> None:
+        while True:
+            path, done, box = self._requests.get()
+            try:
+                box["data"] = _read(path)
+            finally:
+                with self._lock:
+                    self._busy = False
+                done.set()
+
+    def read(self, path: str, timeout: float) -> str | None:
+        with self._lock:
+            if self._busy:
+                return None  # a previous read is still blocked
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(
+                    target=self._serve, name="trails-proc-reader", daemon=True
+                )
+                self._thread.start()
+            self._busy = True
+            done, box = threading.Event(), {}
+            self._requests.put((path, done, box))
+        if done.wait(timeout):
+            return box.get("data")
+        return None
+
+
+_CMDLINE_READER = _BoundedReader()
+
+
+def _read_cmdline(pid: int) -> str | None:
+    """``/proc/<pid>/cmdline`` or None (unreadable, or no answer in CMDLINE_TIMEOUT_S)."""
+    return _CMDLINE_READER.read(f"/proc/{pid}/cmdline", CMDLINE_TIMEOUT_S)
+
+
 def _cpus_of(pid: int) -> set[int]:
     """Union of a process' thread affinities (mdrun pins each thread to one core)."""
     cpus: set[int] = set()
@@ -199,7 +260,7 @@ def _walkers(snap: dict[int, dict], job_id: str | None) -> dict[int, dict]:
         if not st["comm"].startswith("gmx"):
             continue
         try:
-            args = (_read(f"/proc/{pid}/cmdline") or "").split("\0")
+            args = (_read_cmdline(pid) or "").split("\0")
             if "mdrun" not in args or not _in_this_job(pid, job_id):
                 continue
         except OSError:
@@ -244,13 +305,20 @@ class HeadNodeProbe:
         self._cpu0 = 0.0
 
     def start(self) -> None:
+        global _LAST_PROBE_THREAD
         try:
             self._t0 = time.monotonic()
             t = os.times()
             self._cpu0 = t.user + t.system
+            if _LAST_PROBE_THREAD is not None and _LAST_PROBE_THREAD.is_alive():
+                # The previous iteration's sampler has not finished (blocked in
+                # /proc): no second one; this iteration reports the head only.
+                self._thread = None
+                return
             self._thread = threading.Thread(
                 target=self._run, name="trails-head-probe", daemon=True
             )
+            _LAST_PROBE_THREAD = self._thread
             self._thread.start()
         except Exception:  # noqa: BLE001 - log-only instrument
             self._thread = None
@@ -277,7 +345,9 @@ class HeadNodeProbe:
         try:
             self._stop.set()
             if self._thread is not None:
-                self._thread.join(timeout=10.0)
+                # _stop interrupts every wait; only a /proc read can hold the
+                # thread, and the cmdline read is bounded (CMDLINE_TIMEOUT_S).
+                self._thread.join(timeout=STOP_JOIN_S)
             return self._report()
         except Exception:  # noqa: BLE001 - log-only instrument
             return {}

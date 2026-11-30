@@ -24,9 +24,10 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
 
 - **A fresh run refuses a used outdir**: one holding a checkpoint under
   `checkpoints/`, a data row in `output.log`, or an `iter_*` directory other than
-  `iter_0`. Use a new outdir or `--resume`. A header-only `output.log` and an empty
-  `checkpoints/` (a run that stopped in preflight) do not count (the header is kept,
-  as in 1.1).
+  `iter_0`. Use a new outdir or `--resume`. A header-only `output.log`,
+  `provenance.json` and an empty `checkpoints/` (a run that stopped in preflight,
+  including the multi-node node preflight) do not count (the header is kept, as in
+  1.1, and the next start appends its record to `provenance.json`).
 - **A first attempt that completed no iteration** (e.g. a walker on a bad node, or
   a kill, in iteration 0) leaves no logged row and no checkpoint. If the outdir then
   holds only `iter_0/` and the attempt's own files, running the same command again
@@ -34,12 +35,25 @@ trails-md --config CONFIG.yaml [--iterations N] [--resume latest|N]
   WARNING naming the backup and each item; nothing is deleted) and starts. The files
   moved are `trails_md.core.FIRST_ATTEMPT_ARTEFACTS`: `iter_0/`, the header-only
   `output.log`, `refit_log.tsv`, `refit_<k>_saliency.npz`,
-  `recycling_basis_state.npz`, `convergence.json` and their `.tmp` files. Lock files
+  `recycling_basis_state.npz`, `convergence.json`, `provenance.json` and their
+  `.tmp` files. Lock files
   (`*.lock`, the run lock), an empty `checkpoints/` and earlier `incomplete_*`
   backups stay where they are. Anything else next to the leftovers (another
   `iter_*`, or files TRAILS-MD does not write, such as a campaign script's
   `mdlogs/`) keeps the refusal, naming what was found: move those yourself.
 - **Iteration 0 is always checkpointed**, whatever `checkpoint_freq` (also `0`).
+- **Run header and `provenance.json`.** Every start (fresh or `--resume`) logs, as
+  its first INFO lines, the TRAILS-MD version and the real import path
+  (`trails_md.__file__`), a sha1 over the package's `trails_md/**/*.py` (equal to
+  `find trails_md -name '*.py' | LC_ALL=C sort | xargs sha1sum | sha1sum` in the
+  package's parent directory), the git commit and dirty flag when `git` is available
+  and the package is a work tree's top level (else null: compute nodes have no git),
+  the thread environment variables and, for GROMACS, the `-ntomp` resolved and where
+  it came from (a WARNING when `gromacs_mdrun_ntomp` is unset and the value comes
+  from `OMP_NUM_THREADS` or `SLURM_CPUS_PER_TASK`: the run's only such WARNING). The same record is appended to `<outdir>/provenance.json` (a JSON
+  list, one record per start, written atomically; earlier records are never
+  rewritten, and an unreadable file is left as it is, the record then going to
+  `provenance_<UTC>.json`).
 - **Resume is equivalent to the uninterrupted run**: the checkpoint holds the
   pruned feature memory (which history iterations it keeps, their frame counts),
   the failure count and the global and instance RNG states. A checkpoint written

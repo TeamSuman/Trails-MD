@@ -112,11 +112,18 @@ FIRST_ATTEMPT_ARTEFACTS: tuple[str, ...] = (
     r"refit_\d+_saliency(\.tmp)?\.npz",
     r"recycling_basis_state\.npz(\.tmp\.npz)?",  # reloaded by a later run
     r"convergence\.json",
+    # One record per start (trails_md.provenance); like a header-only output.log it
+    # alone does not mean a started run (e.g. a run stopped by a preflight).
+    r"provenance(_[0-9TZ_]+)?\.json(\.tmp)?",
 )
+# Written before any MD; alone they do not make an outdir a started run.
+_NOT_STARTED = (r"output\.log", r"provenance(_[0-9TZ_]+)?\.json(\.tmp)?")
 # Never moved and never a reason to refuse: lock files (the run lock), an empty
-# checkpoints/ and earlier incomplete_* backups.
+# checkpoints/, earlier incomplete_* backups and a node preflight's probe file
+# (created and removed at once; left only by a kill in between).
 _LOCK_SUFFIX = ".lock"
 _BACKUP_PREFIX = "incomplete_"
+_PREFLIGHT_PREFIX = ".trails_preflight_"
 
 
 def _first_attempt_artefact(path: Path) -> bool:
@@ -174,10 +181,11 @@ def fresh_run_guard(outdir: Path) -> None:
     Used (FileExistsError): a checkpoint under ``checkpoints/`` (complete or not),
     a data row in ``output.log``, an ``iter_*`` directory other than ``iter_0``, or
     leftovers of a first attempt next to anything not in
-    ``FIRST_ATTEMPT_ARTEFACTS`` (lock files, an empty ``checkpoints/`` and earlier
-    ``incomplete_*`` backups aside). Leftovers of a first attempt alone raise
-    :class:`IncompleteRunError`. A header-only ``output.log`` alone (a run stopped
-    before any MD, e.g. in preflight) does not count, as in 1.1.
+    ``FIRST_ATTEMPT_ARTEFACTS`` (lock files, an empty ``checkpoints/``, earlier
+    ``incomplete_*`` backups and node-preflight probe files aside). Leftovers of a
+    first attempt alone raise :class:`IncompleteRunError`. A header-only
+    ``output.log`` and ``provenance.json`` alone (a run stopped before any MD, e.g.
+    in preflight) do not count, as in 1.1; the next start appends its provenance.
     """
     outdir = Path(outdir)
     if not outdir.is_dir():
@@ -207,8 +215,10 @@ def fresh_run_guard(outdir: Path) -> None:
     other: list[str] = []
     for path in sorted(outdir.iterdir(), key=lambda p: p.name):
         name = path.name
-        if name.endswith(_LOCK_SUFFIX) or (
-            path.is_dir() and name.startswith(_BACKUP_PREFIX)
+        if (
+            name.endswith(_LOCK_SUFFIX)
+            or name.startswith(_PREFLIGHT_PREFIX)
+            or (path.is_dir() and name.startswith(_BACKUP_PREFIX))
         ):
             continue
         if name == "checkpoints" and path.is_dir() and not any(path.iterdir()):
@@ -223,9 +233,13 @@ def fresh_run_guard(outdir: Path) -> None:
             "no checkpoint: not the leftovers of a first attempt (only iter_0 can be), "
             f"so nothing is moved. {hint}"
         )
-    started = [p for p in attempt if p.name != "output.log"]
+    import re
+
+    started = [
+        p for p in attempt if not any(re.fullmatch(pat, p.name) for pat in _NOT_STARTED)
+    ]
     if not started:
-        return  # nothing, or a header-only output.log: a fresh run starts
+        return  # nothing, or a header-only output.log (+ provenance): a fresh run starts
     if other:
         raise FileExistsError(
             f"outdir {outdir} holds the leftovers of a first attempt "
@@ -313,8 +327,8 @@ class TrailsMDCore:
         ):
             raise ValueError(
                 "exclude_image_contact_from_spawning needs the non-bonded cut-off, but "
-                "image_contact_cutoff_nm is not set and neither rcoulomb nor rvdw was "
-                f"found in the mdp {self.config.system.system_file!r}. Set "
+                "image_contact_cutoff_nm is not set and the cut-off is unknown: "
+                f"{getattr(self, '_image_cutoff_unknown', 'not resolved')}. Set "
                 "image_contact_cutoff_nm (nm)."
             )
 
@@ -996,6 +1010,12 @@ class TrailsMDCore:
 
         execution_cfg = getattr(self.config, "execution", None)
         head_cores = getattr(execution_cfg, "head_process_cores", None)
+        if not head_cores:
+            # Whether mdrun goes through the head-cores wrapper is the config's
+            # decision alone: an inherited TRAILS_MD_HEAD_* (e.g. from a shell
+            # started during another run's pinned MD) is dropped. When set,
+            # HeadCorePin exports the head's own values (and restores them after).
+            self._clear_inherited_head_env()
         probe = HeadNodeProbe(head_cores)
         with HeadCorePin(head_cores) if head_cores else nullcontext():
             probe.start()
@@ -1895,13 +1915,17 @@ class TrailsMDCore:
                 # Report columns of the full feature vector, not of the subset.
                 indices = np.asarray(self.feature_selection_indices)[indices]
             tmp = self.outdir / f"refit_{iteration}_saliency.tmp.npz"
+            # 1-based number of this refit = its row in refit_log.tsv (written
+            # below). Not adaptive_space_version: a no-op refit (space_mode random
+            # after its first fit) leaves the map, and so the version, unchanged.
+            refit_index = self._refit_log_rows() + 1
             np.savez_compressed(
                 tmp,
                 kind=np.array(sal["kind"]),
                 indices=indices,
                 values=np.asarray(sal["values"]),
                 iteration=np.array(iteration),
-                refit_index=np.array(self.adaptive_space_version),
+                refit_index=np.array(refit_index),
                 space_mode=np.array(self.config.space_mode),
                 feature_type=np.array(
                     self.selected_feature_type or self.config.adaptive_feature_type
@@ -1990,6 +2014,16 @@ class TrailsMDCore:
             return
         for problem in problems:
             logging.warning("%s: %s", label, problem)
+
+    def _refit_log_rows(self) -> int:
+        """Data rows of refit_log.tsv (0 when absent); truncated with it on resume."""
+        if not self.refit_log.exists():
+            return 0
+        return sum(
+            1
+            for ln in self.refit_log.read_text(encoding="utf-8").splitlines()
+            if ln[:1].isdigit()
+        )
 
     def _refit_log_columns(self) -> list[str]:
         """Column names of the existing refit_log.tsv (its header line)."""
@@ -2349,10 +2383,22 @@ class TrailsMDCore:
         """Non-bonded cut-off (A) that defines an image contact, or None if unknown.
 
         ``image_contact_cutoff_nm`` if set; for GROMACS, max(rcoulomb, rvdw) of the
-        mdp template (``system.system_file``) or of the engine's built-in mdp.
+        mdp template (``system.system_file``) or of the engine's built-in mdp. An
+        mdp that sets neither key runs at the GROMACS default, 1.0 nm for both
+        (:data:`~trails_md.spaces.structure_monitor.GROMACS_DEFAULT_CUTOFF_NM`),
+        which is then used (INFO). Unknown (None) when the mdp cannot be read or
+        sets a key to a value that is not a number; ``_image_cutoff_unknown`` says
+        which, for the error of ``exclude_image_contact_from_spawning``.
         """
-        from trails_md.spaces.structure_monitor import mdp_cutoff_nm
+        from trails_md.spaces.structure_monitor import (
+            GROMACS_DEFAULT_CUTOFF_NM,
+            mdp_cutoff_keys,
+            mdp_cutoff_nm,
+        )
 
+        self._image_cutoff_unknown = (
+            "the engine is not GROMACS, so there is no mdp to read it from"
+        )
         if self.config.image_contact_cutoff_nm is not None:
             return 10.0 * float(self.config.image_contact_cutoff_nm)
         if self.config.engine.md_engine != "gromacs":
@@ -2360,18 +2406,70 @@ class TrailsMDCore:
         mdp = self.config.system.system_file
         try:
             if mdp:
-                nm = mdp_cutoff_nm(mdp)
+                nm, keys = mdp_cutoff_nm(mdp), mdp_cutoff_keys(mdp)
             else:
                 import tempfile
 
                 with tempfile.TemporaryDirectory() as tmp:
                     built_in = Path(tmp) / "default.mdp"
                     self.engine._write_mdp(str(built_in), 1, 1)
-                    nm = mdp_cutoff_nm(built_in)
+                    nm, keys = mdp_cutoff_nm(built_in), mdp_cutoff_keys(built_in)
         except OSError as exc:
+            self._image_cutoff_unknown = (
+                f"the mdp {mdp} could not be read ({type(exc).__name__}: {exc})"
+            )
             logging.warning("Could not read the cut-off from mdp %s: %s", mdp, exc)
             return None
-        return None if nm is None else 10.0 * nm
+        if nm is None and not keys:
+            logging.info(
+                "Image-contact cut-off: the mdp %s sets neither rcoulomb nor rvdw; "
+                "using the GROMACS default %.1f nm.",
+                mdp,
+                GROMACS_DEFAULT_CUTOFF_NM,
+            )
+            nm = GROMACS_DEFAULT_CUTOFF_NM
+        if nm is None:
+            self._image_cutoff_unknown = (
+                f"rcoulomb/rvdw in the mdp {mdp} are not numbers ({', '.join(keys)})"
+            )
+            return None
+        return 10.0 * nm
+
+    def _clear_inherited_head_env(self) -> None:
+        """Remove TRAILS_MD_HEAD_* from the environment the walkers inherit."""
+        from trails_md.engines.head_cores_exec import ENV_CORES, ENV_HOST, ENV_NODE
+
+        found = {k: os.environ.pop(k) for k in (ENV_HOST, ENV_CORES, ENV_NODE) if k in os.environ}
+        if found and not getattr(self, "_head_env_warned", False):
+            self._head_env_warned = True
+            logging.warning(
+                "execution.head_process_cores is not set, but the environment carries "
+                "%s (inherited); removed, so mdrun does not go through the head-cores "
+                "wrapper.",
+                ", ".join(f"{k}={v}" for k, v in found.items()),
+            )
+
+    def node_preflight(self) -> None:
+        """Multi-node runs: check every node of the allocation before any MD.
+
+        One tiny srun step per node (outdir writable, engine binary resolves);
+        raises :class:`~trails_md.execution.node_preflight.NodePreflightError`
+        naming each failed node and check. A no-op unless
+        :func:`~trails_md.execution.node_preflight.node_preflight_plan` finds a
+        multi-node launch (GROMACS, an srun launcher, the local backend and a
+        SLURM allocation of two or more nodes).
+        """
+        from trails_md.execution.node_preflight import (
+            node_preflight_plan,
+            run_node_preflight,
+        )
+
+        plan = node_preflight_plan(self.config)
+        if plan is None:
+            return
+        run_node_preflight(
+            plan["nodes"], self.outdir, plan["executables"], srun=plan["srun"]
+        )
 
     def _log_head_node(self, report: dict) -> None:
         """One line per iteration on what the head node did during MD (item 1.4).
@@ -2413,8 +2511,7 @@ class TrailsMDCore:
         )
 
         topology = self.config.system.trajectory_topology_file or self.config.system.top_file
-        extractor = FeatureExtractor(topology=topology, pbc="whole")
-        start, source = extractor.load_start_structure(self.config.system.conf_file)
+        start, source = self._monitor_start_structure(topology)
         universe = start
         if universe is None:
             try:
@@ -2475,6 +2572,45 @@ class TrailsMDCore:
         )
         self._monitor = monitor
 
+    def _monitor_start_structure(self, topology: str) -> tuple[Any, Any]:
+        """(Universe, source) of the start structure for the monitor's start-up check.
+
+        ``conf_file`` on the trajectory topology first: the box MD starts from is
+        conf_file's, and a topology PDB can carry a different, stale box (the tleap
+        box of item 2.11). When the topology has its own box and it differs, both
+        are logged. Falls back to :meth:`FeatureExtractor.load_start_structure`
+        (topology coordinates, then conf_file) when conf_file cannot be read on the
+        topology or has no box.
+        """
+        import MDAnalysis as mda
+
+        conf = self.config.system.conf_file
+        fallback = FeatureExtractor(topology=topology, pbc="whole")
+        try:
+            u = mda.Universe(topology, str(conf)) if str(conf) != str(topology) else None
+            if u is not None:
+                u.atoms.positions  # noqa: B018 - raises without coordinates
+        except Exception:  # noqa: BLE001
+            u = None
+        if u is None or _box_text(u.dimensions) is None:
+            return fallback.load_start_structure(conf)
+        try:
+            own = _box_text(mda.Universe(topology).dimensions)
+        except Exception:  # noqa: BLE001 - the topology alone may hold no coordinates
+            own = None
+        used = _box_text(u.dimensions)
+        if own is not None and own != used:
+            logging.info(
+                "Structure monitor: the start box of %s (%s) differs from the box in "
+                "the trajectory topology %s (%s); the box-adequacy check uses %s's.",
+                conf,
+                used,
+                topology,
+                own,
+                conf,
+            )
+        return u, str(conf)
+
     def _finish_structure_monitor(
         self, feature_extractor: Any, trajectories: list[str], walker_indices: list[int]
     ) -> dict[str, Any] | None:
@@ -2491,6 +2627,10 @@ class TrailsMDCore:
         if monitor is None:
             return None
         try:
+            if monitor.failed is not None:
+                # Raised inside the extractor's frame loop and held there (the
+                # extraction went on); no second attempt on the same frames.
+                raise monitor.failed
             lengths = [feature_extractor._trajectory_length(p) for p in trajectories]
             separate = not monitor.complete
             read_start = time.perf_counter()
@@ -2508,6 +2648,8 @@ class TrailsMDCore:
                         monitor.observe(ts)
                 finally:
                     u.trajectory.close()
+                if monitor.failed is not None:
+                    raise monitor.failed
                 read_seconds = time.perf_counter() - read_start
                 if not getattr(self, "_monitor_separate_warned", False):
                     self._monitor_separate_warned = True
@@ -2520,7 +2662,7 @@ class TrailsMDCore:
                         read_seconds,
                         sum(lengths),
                     )
-            summary = monitor.summary()
+            summary = monitor.summary(duplicate=self._restart_frame_mask(lengths))
             if summary["n_frames"] != sum(lengths):
                 raise RuntimeError(
                     f"monitor saw {summary['n_frames']} frames, trajectories hold "
@@ -2528,8 +2670,9 @@ class TrailsMDCore:
                 )
         except Exception as exc:  # noqa: BLE001 - log-only diagnostic
             logging.warning(
-                "Iteration %d: structure monitor failed (%s); its columns are NA.",
+                "Iteration %d: structure monitor failed (%s: %s); its columns are NA.",
                 self.iteration,
+                type(exc).__name__,
                 exc,
             )
             return None
@@ -2542,6 +2685,7 @@ class TrailsMDCore:
             rg_A=summary["rg_A"],
             max_ca_gap_A=summary["max_ca_gap_A"],
             contact=summary["contact"],
+            judged=summary["judged"],  # frames counted in frac_image_contact
             walker=walker,
             frame=frame,
             cap_A=summary["cap_A"],
@@ -2566,14 +2710,14 @@ class TrailsMDCore:
             else " (frames shared with the feature extraction)",
         )
         if summary["frac_image_contact"]:
-            hit = summary["contact"]
+            hit = summary["contact"] & summary["judged"]
             logging.warning(
-                "Iteration %d: %d of %d frames (walkers %s) are closer than the cut-off "
-                "%.2f A to their own periodic image (minimum %.2f A): the protein "
-                "interacts with its image there. Consider a larger box%s.",
+                "Iteration %d: %d of %d judged frames (walkers %s) are closer than the "
+                "cut-off %.2f A to their own periodic image (minimum %.2f A): the "
+                "protein interacts with its image there. Consider a larger box%s.",
                 self.iteration,
                 int(hit.sum()),
-                len(hit),
+                summary["n_judged"],
                 sorted({int(w) for w in walker[hit]}),
                 summary["cutoff_A"],
                 summary["min_image_A_min"],
@@ -2610,14 +2754,34 @@ class TrailsMDCore:
                 )
         return summary
 
+    def _restart_frame_mask(self, lengths: list[int]) -> np.ndarray | None:
+        """Frames of this iteration that repeat a frame recorded before (or None).
+
+        GROMACS writes the start frame (t=0) of every segment. From iteration 1 on a
+        segment starts from a frame recorded in an earlier iteration (a spawn
+        target, a resumed walker or the recycling basis state, itself iteration 0's
+        start), so its frame 0 is a duplicate and is not judged in
+        ``frac_image_contact``. Iteration 0's start frames are the run's genuine
+        first frames and are judged. OpenMM's XTCReporter and AMBER (``ntwx``)
+        write no start frame: nothing is a duplicate.
+        """
+        if self.config.engine.md_engine != "gromacs" or self.iteration == 0:
+            return None
+        mask = np.zeros(int(sum(lengths)), dtype=bool)
+        starts = np.cumsum([0, *lengths[:-1]]).astype(int)
+        mask[[s for s, n in zip(starts, lengths, strict=True) if n > 0]] = True
+        return mask
+
     def _spawn_exclusion_mask(
         self, current: dict[str, Any] | None, n_current: int, target_dim: int
     ) -> np.ndarray:
         """Image-contact flags over the spawner's pool (history, then current frames).
 
         The pool is the one the spawner builds (pooled_history_iterations with the
-        same window and dimension). Frames without monitor data (older runs, a
-        failed monitor) are not excluded; a WARNING says how many.
+        same window and dimension). Frames without an image-distance record (older
+        runs, a failed monitor, a frame that could not be made whole, a value only
+        known to be >= a cap above the cut-off) are not excluded; a WARNING says how
+        many.
         """
         cutoff = self._image_cutoff_A
         parts: list[np.ndarray] = []
@@ -2633,6 +2797,8 @@ class TrailsMDCore:
                 unknown += n
                 return np.zeros(n, dtype=bool)
             cap = float(entry_monitor.get("cap_A", np.inf))
+            # Not whole (NaN): no image distance at all.
+            unknown += int(np.count_nonzero(np.isnan(values)))
             if cutoff > cap:
                 # Values at the cap are only known to be >= cap.
                 unknown += int(np.count_nonzero(values >= cap))
@@ -2655,7 +2821,8 @@ class TrailsMDCore:
         if unknown:
             logging.warning(
                 "Iteration %d: %d candidate frame(s) have no image-distance record "
-                "below the cut-off and are not excluded from spawning.",
+                "below the cut-off (no monitor data, not whole, or capped) and are not "
+                "excluded from spawning.",
                 self.iteration,
                 unknown,
             )
@@ -3741,6 +3908,16 @@ def _log_float(value: Any, digits: int) -> str:
     if np.isnan(value):
         return "NA"
     return f"{value:.{digits}f}"
+
+
+def _box_text(dimensions: Any) -> str | None:
+    """``a b c alpha beta gamma`` (A, degrees, 2 decimals) of a usable box, else None."""
+    if dimensions is None:
+        return None
+    box = np.asarray(dimensions, dtype=float)[:6]
+    if box.shape != (6,) or not np.all(np.isfinite(box)) or np.any(box[:3] <= 0):
+        return None
+    return " ".join(f"{v:.2f}" for v in box)
 
 
 def _range_text(values: Any) -> str:

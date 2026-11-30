@@ -262,6 +262,20 @@ def heavy_atoms(atomgroup):
 _MDP_LINE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=\s*([^;]*)")
 
 
+#: rcoulomb and rvdw when an mdp sets neither (GROMACS 2019-2024 mdp defaults, nm).
+GROMACS_DEFAULT_CUTOFF_NM = 1.0
+
+
+def mdp_cutoff_keys(path: str | Path) -> list[str]:
+    """The ``rcoulomb`` / ``rvdw`` keys an mdp sets (as written), whatever their value."""
+    keys: list[str] = []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _MDP_LINE.match(line)
+        if m and m.group(1).replace("-", "_").lower() in ("rcoulomb", "rvdw"):
+            keys.append(m.group(1))
+    return keys
+
+
 def mdp_cutoff_nm(path: str | Path) -> float | None:
     """Largest of ``rcoulomb`` and ``rvdw`` in a GROMACS mdp (template), in nm, or None.
 
@@ -477,6 +491,10 @@ class StructureMonitor:
         self._run_min = math.inf
         self._n_not_whole = 0
         self.expected: int | None = None
+        #: The exception that stopped this iteration's recording (None if none).
+        #: Set by :meth:`observe` / :meth:`add_frame`, which never raise: the
+        #: monitor runs inside the feature extractor's frame loops.
+        self.failed: BaseException | None = None
         #: Wall time spent processing frames since the last reset (s).
         self.seconds = 0.0
 
@@ -500,26 +518,41 @@ class StructureMonitor:
         recording; once ``expected`` frames are recorded, further passes (another
         candidate feature type reading the same frames) are ignored.
         """
-        if self.expected is not None and self.n_frames >= self.expected:
+        if self.failed is not None:
             return
-        if getattr(ts, "frame", None) == 0 and self.n_frames:
-            self.begin(self.expected)
-        self.add_frame(ts.positions[self.indices], ts.dimensions)
+        try:
+            if self.expected is not None and self.n_frames >= self.expected:
+                return
+            if getattr(ts, "frame", None) == 0 and self.n_frames:
+                self.begin(self.expected)
+            self.add_frame(ts.positions[self.indices], ts.dimensions)
+        except Exception as exc:  # noqa: BLE001 - never stop the feature extraction
+            self._fail(exc)
 
     def add_frame(self, positions: np.ndarray, dimensions) -> None:
         """Record one frame of the monitored atoms (``positions``: (n, 3), A).
 
         Frames are buffered and processed :attr:`CHUNK` at a time; :meth:`summary`
-        processes the rest.
+        processes the rest. Never raises: an exception (e.g. a MemoryError in the
+        pair distances) marks this iteration's recording failed (:attr:`failed`)
+        and later frames are ignored until the next :meth:`begin`.
         """
+        if self.failed is not None:
+            return
         start = time.perf_counter()
         try:
             box = None if dimensions is None else np.array(dimensions, dtype=np.float64)[:6]
             self._buffer.append((np.array(positions, dtype=np.float32), box))
             if len(self._buffer) >= self.CHUNK:
                 self._flush()
+        except Exception as exc:  # noqa: BLE001 - never stop the feature extraction
+            self._fail(exc)
         finally:
             self.seconds += time.perf_counter() - start
+
+    def _fail(self, exc: BaseException) -> None:
+        self.failed = exc
+        self._buffer = []
 
     def _flush(self) -> None:
         """Process the buffered frames, in runs of identical boxes."""
@@ -603,27 +636,47 @@ class StructureMonitor:
         self._rg.extend(out_rg.tolist())
         self._gap.extend(out_gap.tolist())
 
-    def summary(self) -> dict[str, Any]:
+    def summary(self, duplicate=None) -> dict[str, Any]:
         """Per-frame arrays and the iteration's aggregates.
 
         ``min_image_A`` (per frame) is exact below ``cap_A`` and ``cap_A`` above it;
         ``min_image_A_min`` is the exact minimum over the frames (None if no frame
-        had a periodic box and could be made whole); ``frac_image_contact`` the
-        fraction of frames closer to their image than the cut-off (None without a
-        cut-off; frames that could not be made whole count as not judged).
+        had a periodic box and could be made whole); ``contact`` flags each frame
+        closer to its image than the cut-off.
+
+        ``frac_image_contact`` = contact frames / judged frames, both counted over
+        the *judged* frames only (``n_judged``): frames that could be made whole
+        (a not-whole frame has NaN values and is neither a contact nor judged) and
+        that are not flagged in ``duplicate`` (a boolean per frame: e.g. a
+        segment's frame 0 that repeats the frame it restarted from, see the core).
+        None without a cut-off or without any judged frame. Raises the recording's
+        exception if :attr:`failed` is set.
         """
+        if self.failed is not None:
+            raise RuntimeError(
+                f"recording failed: {type(self.failed).__name__}: {self.failed}"
+            ) from self.failed
         start = time.perf_counter()
         self._flush()
         self.seconds += time.perf_counter() - start
         mi = np.asarray(self._min_image, dtype=np.float64)
         finite = mi[np.isfinite(mi)]
         run_min = self._run_min if np.isfinite(self._run_min) else None
+        judged = ~np.isnan(mi)
+        if duplicate is not None:
+            duplicate = np.asarray(duplicate, dtype=bool)
+            if duplicate.shape != mi.shape:
+                raise ValueError(
+                    f"duplicate mask has {duplicate.shape[0]} entries for {len(mi)} frames"
+                )
+            judged &= ~duplicate
+        n_judged = int(np.count_nonzero(judged))
         if self.cutoff_A is None or len(mi) == 0:
             frac = None
             contact = np.zeros(len(mi), dtype=bool)
         else:
             contact = np.isfinite(mi) & (mi < self.cutoff_A)
-            frac = float(contact.mean())
+            frac = float(np.count_nonzero(contact & judged)) / n_judged if n_judged else None
         return {
             "min_image_A": mi.astype(np.float32),
             "rg_A": np.asarray(self._rg, dtype=np.float32),
@@ -633,6 +686,8 @@ class StructureMonitor:
             "cutoff_A": self.cutoff_A,
             "min_image_A_min": run_min if len(finite) else None,
             "frac_image_contact": frac,
+            "n_judged": n_judged,
+            "judged": judged,
             "n_frames": int(len(mi)),
             "n_not_whole": int(self._n_not_whole),
         }

@@ -34,6 +34,8 @@ import numpy as np
 from .base import MDEngine, box_vectors_to_abc_angles, md_subprocess_timeout
 from .head_cores_exec import exec_prefix as head_cores_exec_prefix
 
+NTOMP_UNSET = "unset (mdrun chooses)"
+
 
 class GromacsEngine(MDEngine):
     """GROMACS pmemd-based implementation of MDEngine strategy.
@@ -157,25 +159,41 @@ class GromacsEngine(MDEngine):
     ) -> bool:
         """Run one segment; on failure quarantine its scratch files.
 
-        Failed walkers' ``_*_<i>.*`` files are moved to ``<iter_dir>/failed_walker_<i>/``
-        (kept for diagnosis, never left loose in ``iter_k/``). See ``_run_production``.
+        Failed walkers' ``_*_<i>.*`` files (``_mdout_<i>.mdp`` included: grompp is
+        given ``-po`` so no bare ``mdout.mdp`` is written) and GROMACS backups of
+        them (``#_*_<i>.*#``) are moved to ``<iter_dir>/failed_walker_<i>/`` (kept
+        for diagnosis, never left loose in ``iter_k/``). The quarantine runs in a
+        ``finally``: also when ``_run_production`` raises (the exception then
+        propagates as before). See ``_run_production``.
         """
-        ok = self._run_production(
-            run_index, start_coords, steps, traj_out, stride, device_index
-        )
-        if not ok:
-            self._quarantine_failed(Path(traj_out), run_index)
-        return ok
+        ok = False
+        try:
+            ok = self._run_production(
+                run_index, start_coords, steps, traj_out, stride, device_index
+            )
+            return ok
+        finally:
+            if not ok:
+                try:
+                    self._quarantine_failed(Path(traj_out), run_index)
+                except Exception:  # noqa: BLE001 - never mask the walker's own error
+                    logging.exception(
+                        "GromacsEngine: quarantine of walker %d's scratch files failed",
+                        run_index,
+                    )
 
     @staticmethod
     def _quarantine_failed(traj_out: Path, run_index: int) -> None:
         workdir = traj_out.parent
-        scratch = [
-            p
-            for pattern in (f"_*_{run_index}.*", f"_*_{run_index}_prev.*")
-            for p in workdir.glob(pattern)
-            if p.is_file()
-        ]
+        patterns = (
+            f"_*_{run_index}.*",
+            f"_*_{run_index}_prev.*",
+            f"#_*_{run_index}.*#",  # GROMACS backups (#name.1#) of the above
+            f"#_*_{run_index}_prev.*#",
+        )
+        scratch = sorted(
+            {p for pattern in patterns for p in workdir.glob(pattern) if p.is_file()}
+        )
         if traj_out.exists():
             scratch.append(traj_out)
         if not scratch:
@@ -410,6 +428,20 @@ class GromacsEngine(MDEngine):
 
         return True
 
+    def resolve_ntomp(self) -> tuple[int | None, str]:
+        """(``-ntomp`` value, where it came from), without logging.
+
+        Source: ``"gromacs_mdrun_ntomp"`` (the config), an environment fallback
+        ``"OMP_NUM_THREADS"`` / ``"SLURM_CPUS_PER_TASK"``, or :data:`NTOMP_UNSET`.
+        """
+        if self.gromacs_mdrun_ntomp is not None:
+            return int(self.gromacs_mdrun_ntomp), "gromacs_mdrun_ntomp"
+        for var in ("OMP_NUM_THREADS", "SLURM_CPUS_PER_TASK"):
+            value = os.environ.get(var)
+            if value and value.isdigit() and int(value) > 0:
+                return int(value), var
+        return None, NTOMP_UNSET
+
     def _resolve_ntomp(self) -> int | None:
         """OpenMP thread count for ``mdrun -ntomp``.
 
@@ -419,14 +451,24 @@ class GromacsEngine(MDEngine):
         CPU allocation instead of letting ``mdrun`` grab every core on the node
         (which oversubscribes badly when several walkers share a node). Returns
         ``None`` (leave it to ``mdrun``) only when no hint is available.
+
+        An environment fallback is logged here at DEBUG, naming the value and the
+        variable: this runs in the walker, once per segment, and a non-persistent
+        worker is a new process every iteration, so a WARNING here would repeat per
+        walker and iteration. The WARNING is the head's, once per run start, in the
+        run header (:func:`trails_md.provenance.log_header`), which resolves the
+        same environment the local backend's walkers inherit. Set
+        ``gromacs_mdrun_ntomp`` to make the thread count explicit.
         """
-        if self.gromacs_mdrun_ntomp is not None:
-            return self.gromacs_mdrun_ntomp
-        for var in ("OMP_NUM_THREADS", "SLURM_CPUS_PER_TASK"):
-            value = os.environ.get(var)
-            if value and value.isdigit() and int(value) > 0:
-                return int(value)
-        return None
+        value, source = self.resolve_ntomp()
+        if value is not None and source != "gromacs_mdrun_ntomp":
+            logging.debug(
+                "GromacsEngine: engine.gromacs_mdrun_ntomp is not set; using mdrun "
+                "-ntomp %d from %s in the environment.",
+                value,
+                source,
+            )
+        return value
 
     def _mdrun_option_args(self) -> list[str]:
         args = ["-ntmpi", str(self.gromacs_mdrun_ntmpi)]

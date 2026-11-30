@@ -565,8 +565,13 @@ def test_gromacs_cutoff_from_builtin_mdp_and_template(tmp_path):
     cfg = _core_config(tmp_path, top, engine={"md_engine": "gromacs"}, outdir=str(tmp_path / "b"))
     cfg["system"]["system_file"] = str(mdp)
     assert TrailsMDCore(cfg)._image_cutoff_A == pytest.approx(11.0)
+    # An mdp setting neither key runs at the GROMACS default (1.0 nm): Task 8b (m5).
     mdp.write_text("nsteps = {steps}\n")
     cfg["outdir"] = str(tmp_path / "c")
+    assert TrailsMDCore(cfg)._image_cutoff_A == pytest.approx(10.0)
+    # An unreadable mdp is unknown: exclusion refuses, naming the read error.
+    cfg["system"]["system_file"] = str(tmp_path)  # a directory: read fails
+    cfg["outdir"] = str(tmp_path / "e")
     assert TrailsMDCore(cfg)._image_cutoff_A is None
     with pytest.raises(ValueError, match="image_contact_cutoff_nm"):
         TrailsMDCore(dict(cfg, exclude_image_contact_from_spawning=True, outdir=str(tmp_path / "d")))
@@ -697,3 +702,195 @@ def test_core_monitor_reads_frames_itself_when_cvs_bypass_the_extractor(tmp_path
     _, rows = _log_rows(core.outdir / "output.log")
     assert float(rows[0]["frac_image_contact"]) == pytest.approx(1 / 40)
     assert any("reads the iteration's trajectories" in r.message for r in caplog.records)
+
+
+
+# =========================================================================== #
+# Task 8b: monitor robustness (Task 3 review, minors 1-5)
+# =========================================================================== #
+
+
+def test_monitor_exception_inside_extractor_loop_never_propagates(tmp_path, monkeypatch):
+    """m1: an exception in the monitor's per-chunk work, raised inside the feature
+    extractor's own frame loop, marks the monitor failed; extraction goes on."""
+    cell = "dodecahedron"
+    u = _peptide_universe(20)
+    frames = _frames(CELLS[cell])[0]
+    u.atoms.positions = frames[0].astype(np.float32)
+    u.dimensions = dims(cell)
+    top = tmp_path / "top.pdb"
+    u.atoms.write(str(top))
+    xtc = _write_xtc(tmp_path, u, frames, dims(cell))
+    plain = F.FeatureExtractor(str(top), "name CA").extract_pairwise_distances([str(xtc)])
+
+    mon = SM.StructureMonitor.from_universe(mda.Universe(str(top)), cutoff_A=10.0)
+    mon.CHUNK = 1  # process inside observe(), i.e. inside the extractor loop
+
+    def boom(*args, **kwargs):
+        raise MemoryError("cdist")
+
+    monkeypatch.setattr(mon, "_process", boom)
+    mon.begin(len(frames))
+    fe = F.FeatureExtractor(str(top), "name CA", frame_observer=mon.observe)
+    got = fe.extract_pairwise_distances([str(xtc)])  # must not raise
+    np.testing.assert_array_equal(got, plain)
+    assert isinstance(mon.failed, MemoryError)
+    mon.begin(len(frames))  # the next iteration starts clean
+    assert mon.failed is None
+
+
+def test_core_monitor_failure_marks_iteration_na(tmp_path, monkeypatch, caplog):
+    """m1 in the core: columns NA and one WARNING with the exception type; CVs as
+    without the monitor; the next iteration is monitored again."""
+    import trails_md.core as core_mod
+    from trails_md.core import TrailsMDCore
+
+    pytest.importorskip("sklearn")
+    top = tmp_path / "top.pdb"
+    _write_pdb(top, _compact(0), BOX)
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", _contact_runner({(1, 7)}))
+    monkeypatch.setattr(SM.StructureMonitor, "CHUNK", 4)
+    real = SM.StructureMonitor._process
+    state = {"fail": True}
+
+    def flaky(self, *args, **kwargs):
+        if state["fail"]:
+            raise ValueError("injected")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(SM.StructureMonitor, "_process", flaky)
+    core = TrailsMDCore(_core_config(tmp_path, top, image_contact_cutoff_nm=1.0))
+    with caplog.at_level(logging.WARNING):
+        core.run_iteration([None, None])
+    _, rows = _log_rows(core.outdir / "output.log")
+    assert rows[0]["min_image_A_min"] == "NA" and rows[0]["frac_image_contact"] == "NA"
+    warns = [r.message for r in caplog.records if "structure monitor failed" in r.message]
+    assert len(warns) == 1 and "ValueError" in warns[0], warns
+    off = TrailsMDCore(_core_config(tmp_path, top, structure_monitor=False, outdir=str(tmp_path / "off")))
+    off.run_iteration([None, None])
+    np.testing.assert_array_equal(
+        np.load(core.outdir / "iter_0" / "cvs.npz")["cvs"], np.load(off.outdir / "iter_0" / "cvs.npz")["cvs"]
+    )
+    state["fail"] = False
+    core.run_iteration([None, None])
+    _, rows = _log_rows(core.outdir / "output.log")
+    assert rows[1]["frac_image_contact"] != "NA"
+
+
+@pytest.mark.parametrize("stale", ["topology", "conf"])
+def test_box_adequacy_uses_conf_file_box(tmp_path, caplog, stale):
+    """m2: the start-up check judges conf_file's box, not the trajectory topology's
+    (a stale tleap box, 2.11), and says so when the two differ."""
+    from trails_md.core import TrailsMDCore
+
+    small, roomy = BOX, [120.0, 120.0, 120.0, 90.0, 90.0, 90.0]
+    top, conf = tmp_path / "top.pdb", tmp_path / "conf.pdb"
+    _write_pdb(top, _extended(0), small if stale == "topology" else roomy)
+    _write_pdb(conf, _extended(0), roomy if stale == "topology" else small)
+    cfg = _core_config(tmp_path, top, image_contact_cutoff_nm=1.0)
+    cfg["system"]["conf_file"] = str(conf)
+    core = TrailsMDCore(cfg)
+    with caplog.at_level(logging.INFO):
+        core._start_structure_monitor()
+    msgs = [r.message for r in caplog.records]
+    adequacy = [m for m in msgs if "Box adequacy" in m]
+    if stale == "topology":
+        assert not adequacy, adequacy
+        assert any("box minimum image distance 120.00 A" in m for m in msgs), msgs
+    else:
+        assert adequacy and str(conf) in adequacy[0], adequacy
+    assert any("differs from" in m and "50.00" in m and "120.00" in m for m in msgs), msgs
+
+
+def _not_whole(seed):
+    x = _compact(seed)
+    x[6:] += np.array([20.0, 0.0, 0.0])  # a 20 A link > 0.25 x 50 A: cannot be chained
+    return x
+
+
+def test_frac_image_contact_denominator():
+    """m3: not-whole frames and duplicated restart frames are neither contacts nor
+    judged frames of frac_image_contact."""
+    mon = SM.StructureMonitor(np.arange(12), np.arange(12), cutoff_A=10.0)
+    mon.begin(5)
+    for x in (_extended(0), _compact(1), _not_whole(2), _compact(3), _extended(4)):
+        mon.add_frame(x, BOX)
+    plain = mon.summary()
+    assert plain["n_not_whole"] == 1 and math.isnan(plain["min_image_A"][2])
+    assert plain["frac_image_contact"] == pytest.approx(2 / 4)  # NaN frame not judged
+    duplicate = np.array([True, False, False, False, False])  # frame 0 repeats a parent
+    s = mon.summary(duplicate=duplicate)
+    assert s["frac_image_contact"] == pytest.approx(1 / 3)
+    assert s["n_judged"] == 3
+    np.testing.assert_array_equal(s["contact"], [True, False, False, False, True])
+    none = mon.summary(duplicate=np.array([True, True, False, True, True]))
+    assert none["frac_image_contact"] is None and none["n_judged"] == 0
+
+
+@pytest.mark.parametrize("engine", ["gromacs", "openmm"])
+def test_core_frac_excludes_restart_frame_zero(tmp_path, monkeypatch, engine):
+    """m3 in the core: GROMACS writes the start frame (t=0), which from iteration 1
+    on repeats the parent frame: not judged. Iteration 0's start frames are genuine;
+    OpenMM writes no start frame."""
+    import trails_md.core as core_mod
+    from trails_md.core import TrailsMDCore
+
+    pytest.importorskip("sklearn")
+    top = tmp_path / "top.pdb"
+    _write_pdb(top, _compact(0), BOX)
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", _contact_runner({(1, 0), (0, 7)}))
+    core = TrailsMDCore(_core_config(tmp_path, top, image_contact_cutoff_nm=1.0, engine={"md_engine": engine}))
+    walkers = core.run_iteration([None, None])["walkers"]
+    core.run_iteration(walkers)
+    _, rows = _log_rows(core.outdir / "output.log")
+    assert float(rows[0]["frac_image_contact"]) == pytest.approx(2 / 40)
+    expected = 1 / 38 if engine == "gromacs" else 2 / 40
+    assert float(rows[1]["frac_image_contact"]) == pytest.approx(expected, abs=1e-6)  # 6 decimals
+
+
+def test_spawn_exclusion_counts_not_whole_as_unknown(tmp_path, caplog):
+    """m4: a not-whole (NaN) frame has no image-distance record: counted in the
+    'no record' WARNING, and (as every frame without a record) not excluded."""
+    from trails_md.core import TrailsMDCore
+
+    top = tmp_path / "top.pdb"
+    _write_pdb(top, _compact(0), BOX)
+    core = TrailsMDCore(
+        _core_config(tmp_path, top, image_contact_cutoff_nm=1.0, exclude_image_contact_from_spawning=True)
+    )
+    nan = math.nan
+    core.history = {
+        0: {
+            "projection": np.zeros((4, 2)),
+            "structure_monitor": {"min_image_A": np.array([5.0, nan, 15.0, nan]), "cap_A": 20.0},
+        }
+    }
+    current = {"min_image_A": np.array([nan, 3.0]), "cap_A": 20.0}
+    with caplog.at_level(logging.WARNING):
+        mask = core._spawn_exclusion_mask(current, 2, 2)
+    np.testing.assert_array_equal(mask, [True, False, False, False, False, True])
+    warns = [r.message for r in caplog.records if "no image-distance record" in r.message]
+    assert len(warns) == 1 and warns[0].split(": ", 1)[1].startswith("3 candidate"), warns
+
+
+def test_cutoff_unreadable_mdp_is_reported_as_unreadable(tmp_path, caplog):
+    """m5: an mdp that cannot be read is named as unreadable, not as lacking keys."""
+    from trails_md.core import TrailsMDCore
+
+    top = tmp_path / "top.pdb"
+    _write_pdb(top, _compact(0), BOX)
+    cfg = _core_config(tmp_path, top, engine={"md_engine": "gromacs"},
+                       exclude_image_contact_from_spawning=True)
+    cfg["system"]["system_file"] = str(tmp_path)  # a directory: cannot be read
+    with pytest.raises(ValueError) as err:
+        TrailsMDCore(cfg)
+    msg = str(err.value)
+    assert "could not be read" in msg and "neither rcoulomb nor rvdw" not in msg, msg
+    mdp = tmp_path / "plain.mdp"
+    mdp.write_text("nsteps = {steps}\n")
+    cfg["system"]["system_file"] = str(mdp)
+    cfg["outdir"] = str(tmp_path / "b")
+    with caplog.at_level(logging.INFO):
+        core = TrailsMDCore(cfg)
+    assert core._image_cutoff_A == pytest.approx(10.0)
+    assert any("GROMACS default" in r.message for r in caplog.records)

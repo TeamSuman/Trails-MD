@@ -159,9 +159,15 @@ def _run_locked(
         from trails_md.core import refuse_if_compacted
 
         refuse_if_compacted(sampler.outdir)  # fail before preflight/engine setup
+    # Run header: which source runs, where, with which threads (provenance.json).
+    from trails_md.provenance import write_run_header
+
+    write_run_header(sampler, resume=resume)
     sampler.validate_preflight()
     sampler.prepare()
     _log_thread_counts()
+    # Multi-node runs: every node sees the outdir and the engine, before any MD.
+    sampler.node_preflight()
 
     if resume is not None:
         checkpoint_iteration = (

@@ -398,7 +398,9 @@ def test_failed_first_attempt_after_refit_is_moved_completely(
     backups = sorted(outdir.glob("incomplete_*"))
     assert len(backups) == 1
     moved = sorted(p.name for p in backups[0].iterdir())
-    assert moved == ["iter_0", "output.log", "refit_0_saliency.npz", "refit_log.tsv"]
+    assert moved == [
+        "iter_0", "output.log", "provenance.json", "refit_0_saliency.npz", "refit_log.tsv"
+    ]
     assert (backups[0] / "refit_log.tsv").read_bytes() == stale_refit
     assert (outdir / ".run.lock").exists()  # the lock stays where it is
     hits = [r.getMessage() for r in caplog.records if "moved its leftovers" in r.getMessage()]
@@ -759,3 +761,509 @@ def test_restore_keeps_projection_without_features(tmp_path, topology, monkeypat
     assert resumed.history[0]["projection"] is not None
     np.testing.assert_array_equal(resumed.history[0]["projection"], stored)
     assert any("no stored features" in r.getMessage() for r in caplog.records)
+
+
+# =========================================================================== #
+# Task 8b: run hygiene -- node preflight (3.3), provenance (3.4), the mdrun
+# thread-count fallback (2.13), GROMACS quarantine (2.9), the random arm's
+# saliency refit_index (2.14) and the short-segment warning (3.6).
+# =========================================================================== #
+
+_FAKE_SRUN = r'''#!{python}
+"""Fake srun: runs the step locally. FAKE_SRUN_BAD="<node>:<mode>" breaks one node:
+outdir (outdir not visible there), engine (binary missing there), hang, down."""
+import os, subprocess, sys, time
+argv = sys.argv[1:]
+node = argv[argv.index("-w") + 1]
+with open(os.environ["FAKE_SRUN_LOG"], "a") as fh:
+    fh.write(node + "\n")
+cmd = argv[argv.index("/bin/sh"):]
+bad_node, _, mode = os.environ.get("FAKE_SRUN_BAD", ":").partition(":")
+if node == bad_node:
+    if mode == "outdir":
+        cmd[4] = "/nonexistent" + cmd[4]
+    elif mode == "engine":
+        cmd[5:] = ["/nonexistent" + x for x in cmd[5:]]
+    elif mode == "hang":
+        time.sleep(120)
+    elif mode == "down":
+        sys.stderr.write("srun: error: Unable to create step for job: Node down\n")
+        sys.exit(1)
+sys.exit(subprocess.call(cmd))
+'''
+
+
+def _fake_srun(tmp_path):
+    import stat
+    import sys
+
+    path = tmp_path / "bin" / "srun"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(_FAKE_SRUN.replace("{python}", sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    gmx = tmp_path / "bin" / "gmx"
+    gmx.write_text("#!/bin/sh\nexit 0\n")
+    gmx.chmod(gmx.stat().st_mode | stat.S_IEXEC)
+    return path, gmx
+
+
+def _multinode_config(tmp_path, topology, srun, gmx, **extra):
+    return _config(
+        tmp_path,
+        topology,
+        engine={
+            "md_engine": "gromacs",
+            "gromacs_executable": str(gmx),
+            "gromacs_mdrun_launcher": [str(srun), "--nodes=1", "--ntasks=1"],
+        },
+        **extra,
+    )
+
+
+def _slurm_env(monkeypatch, tmp_path, nodelist, bad=None):
+    log = tmp_path / "srun.log"
+    monkeypatch.setenv("SLURM_JOB_ID", "4242")
+    monkeypatch.setenv("SLURM_JOB_NODELIST", nodelist)
+    monkeypatch.setenv("FAKE_SRUN_LOG", str(log))
+    if bad:
+        monkeypatch.setenv("FAKE_SRUN_BAD", bad)
+    else:
+        monkeypatch.delenv("FAKE_SRUN_BAD", raising=False)
+    return log
+
+
+def _md_spy(topology):
+    calls = []
+    inner = _runner(topology, [OPENMM_FRAMES] * 3)
+
+    def runner(**kwargs):
+        calls.append(kwargs["iteration"])
+        return inner(**kwargs)
+
+    return runner, calls
+
+
+@pytest.mark.parametrize(
+    ("mode", "check"),
+    [("outdir", "outdir"), ("engine", "executable"), ("hang", "response"), ("down", "srun")],
+)
+def test_node_preflight_names_bad_node(tmp_path, topology, monkeypatch, no_engine, mode, check):
+    """A node that cannot see the outdir or the binary (or hangs, or is down) stops
+    the run before any MD, with a message naming the node and the failed check."""
+    from trails_md import cli
+    from trails_md.execution import node_preflight
+
+    monkeypatch.setattr(node_preflight, "NODE_PREFLIGHT_TIMEOUT_S", 3.0)
+    srun, gmx = _fake_srun(tmp_path)
+    log = _slurm_env(monkeypatch, tmp_path, "rbcn[001-002],rbcn010", bad=f"rbcn002:{mode}")
+    runner, md_calls = _md_spy(topology)
+    _use_runner(monkeypatch, runner)
+    cfg = _multinode_config(tmp_path, topology, srun, gmx)
+    with pytest.raises(RuntimeError) as err:
+        cli.run(cfg, 2)
+    msg = str(err.value)
+    assert "node rbcn002" in msg and f"{check} check failed" in msg, msg
+    assert "rbcn001" not in msg and "rbcn010" not in msg, msg
+    assert md_calls == []  # stopped before any MD
+    assert not (tmp_path / "run" / "iter_0").exists()
+    assert sorted(log.read_text().split()) == ["rbcn001", "rbcn002", "rbcn010"]
+    leftovers = list((tmp_path / "run").glob(".trails_preflight_*"))
+    assert leftovers == []
+
+
+def test_node_preflight_passes_and_runs_md(tmp_path, topology, monkeypatch, no_engine, caplog):
+    from trails_md import cli
+
+    srun, gmx = _fake_srun(tmp_path)
+    log = _slurm_env(monkeypatch, tmp_path, "rbcn[001-002]")
+    runner, md_calls = _md_spy(topology)
+    _use_runner(monkeypatch, runner)
+    with caplog.at_level(logging.INFO):
+        _, done = cli.run(_multinode_config(tmp_path, topology, srun, gmx), 1)
+    assert done == 1 and md_calls == [0]
+    assert sorted(log.read_text().split()) == ["rbcn001", "rbcn002"]
+    assert any("Node preflight: 2 node(s) OK" in r.getMessage() for r in caplog.records)
+    # Nothing of the check is left in the outdir.
+    assert list((tmp_path / "run").glob(".trails_preflight_*")) == []
+
+
+@pytest.mark.parametrize("case", ["single_node", "no_allocation", "no_srun", "openmm", "slurm_backend"])
+def test_node_preflight_skipped_when_not_multinode(tmp_path, topology, monkeypatch, no_engine, case):
+    from trails_md import cli
+
+    srun, gmx = _fake_srun(tmp_path)
+    log = _slurm_env(monkeypatch, tmp_path, "rbcn001" if case == "single_node" else "rbcn[001-002]",
+                     bad="rbcn001:down")
+    if case == "no_allocation":
+        monkeypatch.delenv("SLURM_JOB_ID")
+    cfg = _multinode_config(tmp_path, topology, srun, gmx)
+    if case == "no_srun":
+        cfg["engine"]["gromacs_mdrun_launcher"] = ["/usr/bin/env"]
+    if case == "openmm":
+        cfg["engine"] = {"md_engine": "openmm"}
+    runner, md_calls = _md_spy(topology)
+    _use_runner(monkeypatch, runner)
+    if case == "slurm_backend":
+        from trails_md.core import TrailsMDCore
+
+        cfg["execution"] = {"backend": "slurm"}
+        TrailsMDCore(cfg).node_preflight()
+    else:
+        _, done = cli.run(cfg, 1)
+        assert done == 1 and md_calls == [0]
+    assert not log.exists()  # srun never called
+
+
+def test_expand_hostlist():
+    from trails_md.execution.node_preflight import expand_hostlist
+
+    assert expand_hostlist("rbcn[009-010,016],rbgpu001") == ["rbcn009", "rbcn010", "rbcn016", "rbgpu001"]
+    assert expand_hostlist("n1") == ["n1"]
+    assert expand_hostlist("a[1-3]-ib") == ["a1-ib", "a2-ib", "a3-ib"]
+    with pytest.raises(ValueError):
+        expand_hostlist("rbcn[01-x]")
+
+
+# --------------------------------------------------------------------------- #
+# 3.4: provenance in the run header
+# --------------------------------------------------------------------------- #
+
+
+def _shell_sha1(pkg):
+    """`find trails_md -name '*.py' | LC_ALL=C sort | xargs sha1sum | sha1sum`."""
+    import subprocess
+
+    out = subprocess.run(
+        "find trails_md -name '*.py' | LC_ALL=C sort | xargs sha1sum | sha1sum",
+        shell=True, cwd=str(pkg.parent), capture_output=True, text=True, check=True,
+    ).stdout.split()[0]
+    return out
+
+
+def test_provenance_json_written(tmp_path, topology, monkeypatch, no_engine, caplog):
+    import json
+
+    import trails_md
+    from trails_md import cli
+
+    monkeypatch.setenv("OMP_NUM_THREADS", "7")
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    cfg = _config(tmp_path, topology, checkpoint_freq=1)
+    with caplog.at_level(logging.INFO):
+        cli.run(cfg, 1)
+    outdir = tmp_path / "run"
+    records = json.loads((outdir / "provenance.json").read_text())
+    assert isinstance(records, list) and len(records) == 1
+    rec = records[0]
+    pkg = Path(trails_md.__file__).resolve().parent
+    assert rec["version"] == trails_md.__version__
+    assert rec["trails_md_file"] == str(Path(trails_md.__file__).resolve())
+    assert rec["source_sha1"] == _shell_sha1(pkg)
+    assert rec["source_files"] == len(list(pkg.rglob("*.py")))
+    assert "git_commit" in rec and "git_dirty" in rec
+    assert rec["git_dirty"] in (None, True, False)
+    if rec["git_commit"] is not None:
+        assert len(rec["git_commit"]) == 40
+    assert rec["thread_env"]["OMP_NUM_THREADS"] == "7"
+    assert rec["gromacs_mdrun_ntomp"] is None  # openmm run
+    assert rec["resume"] is None
+    # The header comes before anything the run does (preflight, MD, analysis).
+    msgs = [r.getMessage() for r in caplog.records]
+    header = [i for i, m in enumerate(msgs) if m.startswith(f"TRAILS-MD {trails_md.__version__} from ")]
+    assert header and rec["source_sha1"] in msgs[header[0]]
+    md = [i for i, m in enumerate(msgs) if m.startswith(("Head node", "Head-process threads"))]
+    assert md and header[0] < min(md)
+
+    # A resume appends a record; the first is kept as it was.
+    before = (outdir / "provenance.json").read_text()
+    cli.run(cfg, 1, resume="latest")
+    records = json.loads((outdir / "provenance.json").read_text())
+    assert len(records) == 2 and records[1]["resume"] == "latest"
+    assert records[0] == json.loads(before)[0]
+    assert not (outdir / "provenance.json.tmp").exists()
+
+
+def test_provenance_git_fields_null_without_git(tmp_path, monkeypatch):
+    import shutil as _shutil
+
+    from trails_md import provenance
+
+    monkeypatch.setattr(_shutil, "which", lambda name: None)
+    monkeypatch.setattr(provenance.shutil, "which", lambda name: None)
+    assert provenance.git_info() == (None, None)
+
+
+def test_provenance_unreadable_file_never_overwritten(tmp_path):
+    from trails_md import provenance
+
+    (tmp_path / "provenance.json").write_text("{not json")
+    path = provenance.append_record(tmp_path, {"a": 1})
+    assert (tmp_path / "provenance.json").read_text() == "{not json"
+    assert path.name.startswith("provenance_") and path.exists()
+
+
+def test_provenance_gromacs_ntomp_recorded(tmp_path, topology, monkeypatch, no_engine, caplog):
+    import json
+
+    from trails_md import cli
+
+    monkeypatch.setenv("OMP_NUM_THREADS", "6")
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    cfg = _config(tmp_path, topology, engine={"md_engine": "gromacs"})
+    with caplog.at_level(logging.INFO):
+        cli.run(cfg, 1)
+    rec = json.loads((tmp_path / "run" / "provenance.json").read_text())[0]
+    assert rec["gromacs_mdrun_ntomp"] == {"value": 6, "source": "OMP_NUM_THREADS"}
+    warns = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("gromacs_mdrun_ntomp is not set" in m and "OMP_NUM_THREADS" in m for m in warns)
+
+    cfg = _config(tmp_path, topology, name="b", engine={"md_engine": "gromacs", "gromacs_mdrun_ntomp": 12})
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        cli.run(cfg, 1)
+    rec = json.loads((tmp_path / "b" / "provenance.json").read_text())[0]
+    assert rec["gromacs_mdrun_ntomp"] == {"value": 12, "source": "gromacs_mdrun_ntomp"}
+    assert not [r for r in caplog.records if "gromacs_mdrun_ntomp is not set" in r.getMessage()]
+
+
+def test_failed_first_attempt_with_provenance_moves_aside(tmp_path, topology, monkeypatch, no_engine):
+    """provenance.json of a first attempt that died in iteration 0 is moved with
+    iter_0; one from an attempt stopped before MD (e.g. by the node preflight) is
+    kept and the next start appends to it."""
+    import json
+
+    from trails_md import cli
+
+    def dying(*, outdir, iteration, **_):
+        outdir.mkdir(parents=True, exist_ok=True)
+        raise _Killed("node lost in iteration 0")
+
+    cfg = _config(tmp_path, topology)
+    _use_runner(monkeypatch, dying)
+    with pytest.raises(_Killed):
+        cli.run(cfg, 1)
+    outdir = tmp_path / "run"
+    assert (outdir / "provenance.json").exists()
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    _, done = cli.run(cfg, 1)
+    assert done == 1
+    backups = sorted(outdir.glob("incomplete_*"))
+    assert len(backups) == 1 and (backups[0] / "provenance.json").exists()
+    assert len(json.loads((outdir / "provenance.json").read_text())) == 1
+
+    # Stopped before MD: header-only output.log + provenance.json -> a fresh start.
+    other = _config(tmp_path, topology, name="pre")
+    from trails_md.core import TrailsMDCore
+
+    def refuse(self):
+        raise RuntimeError("Preflight checks failed")
+
+    monkeypatch.setattr(TrailsMDCore, "validate_preflight", refuse)
+    with pytest.raises(RuntimeError, match="Preflight"):
+        cli.run(other, 1)
+    monkeypatch.setattr(TrailsMDCore, "validate_preflight", lambda self: None)
+    _, done = cli.run(other, 1)
+    assert done == 1
+    assert not list((tmp_path / "pre").glob("incomplete_*"))
+    assert len(json.loads((tmp_path / "pre" / "provenance.json").read_text())) == 2
+
+
+# --------------------------------------------------------------------------- #
+# 2.13: mdrun thread count from an environment fallback is logged
+# --------------------------------------------------------------------------- #
+
+
+def test_resolve_ntomp_env_fallback_logged(monkeypatch, caplog):
+    """Walker side: the fallback value is used (unchanged) and logged at DEBUG only;
+    the WARNING is the head's, once per run (next test)."""
+    from trails_md.engines.gromacs import GromacsEngine
+
+    monkeypatch.setenv("OMP_NUM_THREADS", "5")
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "24")
+    engine = GromacsEngine()
+    assert engine.resolve_ntomp() == (5, "OMP_NUM_THREADS")
+    with caplog.at_level(logging.DEBUG):
+        assert engine._resolve_ntomp() == 5
+        assert GromacsEngine()._resolve_ntomp() == 5
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert debug and all("OMP_NUM_THREADS" in m and "-ntomp 5" in m for m in debug)
+    assert engine._mdrun_option_args()[:4] == ["-ntmpi", "1", "-ntomp", "5"]
+
+    caplog.clear()
+    monkeypatch.delenv("OMP_NUM_THREADS")
+    with caplog.at_level(logging.DEBUG):
+        assert GromacsEngine()._resolve_ntomp() == 24
+    assert [r for r in caplog.records if "SLURM_CPUS_PER_TASK" in r.getMessage()]
+
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG):
+        assert GromacsEngine(gromacs_mdrun_ntomp=3)._resolve_ntomp() == 3
+    assert GromacsEngine(gromacs_mdrun_ntomp=3).resolve_ntomp() == (3, "gromacs_mdrun_ntomp")
+    assert not caplog.records
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK")
+    assert GromacsEngine().resolve_ntomp() == (None, "unset (mdrun chooses)")
+    assert "-ntomp" not in GromacsEngine()._mdrun_option_args()
+
+
+# A walker of a non-persistent local pool: a fresh process that resolves -ntomp
+# (as GromacsEngine._mdrun_option_args does for each segment) and logs to stderr.
+_NTOMP_WALKER = """
+import logging, sys
+logging.basicConfig(level=logging.DEBUG, stream=sys.stderr, format="%(levelname)s %(message)s")
+from trails_md.engines.gromacs import GromacsEngine
+print(" ".join(GromacsEngine()._mdrun_option_args()))
+"""
+
+
+def test_ntomp_env_fallback_warns_once_per_run(tmp_path, topology, monkeypatch, no_engine, caplog):
+    """gromacs_mdrun_ntomp unset: exactly one WARNING per run, over several
+    iterations, although every walker of every iteration (non-persistent workers:
+    a new process each) resolves -ntomp from the environment; -ntomp unchanged."""
+    import json
+    import subprocess
+    import sys
+
+    import trails_md
+    from trails_md import cli
+
+    monkeypatch.setenv("OMP_NUM_THREADS", "6")
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    env = dict(os.environ)
+    root = str(Path(trails_md.__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = os.pathsep.join([root, *filter(None, [env.get("PYTHONPATH")])])
+    fake_md = _runner(topology, [OPENMM_FRAMES + 1] * 3)  # GROMACS writes t=0
+    walker_logs: list[tuple[int, str, str]] = []
+
+    def runner(*, walkers, iteration, **kwargs):
+        for _ in walkers:
+            proc = subprocess.run(
+                [sys.executable, "-c", _NTOMP_WALKER],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=120,
+            )
+            walker_logs.append((iteration, proc.stdout.strip(), proc.stderr))
+        return fake_md(walkers=walkers, iteration=iteration, **kwargs)
+
+    _use_runner(monkeypatch, runner)
+    cfg = _config(
+        tmp_path,
+        topology,
+        engine={"md_engine": "gromacs"},
+        execution={"persistent_workers": False},
+    )
+    with caplog.at_level(logging.DEBUG):
+        _, done = cli.run(cfg, 3)
+    assert done == 3
+    assert sorted({it for it, _, _ in walker_logs}) == [0, 1, 2]
+    assert len(walker_logs) == 9
+    assert {out for _, out, _ in walker_logs} == {"-ntmpi 1 -ntomp 6"}  # as in 1.1
+    for _, _, err in walker_logs:
+        assert "DEBUG GromacsEngine: engine.gromacs_mdrun_ntomp is not set" in err
+        assert "WARNING" not in err and "ERROR" not in err
+    head = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.WARNING
+        and ("gromacs_mdrun_ntomp" in r.getMessage() or "-ntomp" in r.getMessage())
+    ]
+    assert len(head) == 1, head
+    assert "gromacs_mdrun_ntomp is not set" in head[0] and "OMP_NUM_THREADS" in head[0]
+    rec = json.loads((tmp_path / "run" / "provenance.json").read_text())
+    assert [r["gromacs_mdrun_ntomp"] for r in rec] == [{"value": 6, "source": "OMP_NUM_THREADS"}]
+
+
+# --------------------------------------------------------------------------- #
+# 2.9: GROMACS quarantine in a finally
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("how", ["raises", "returns_false"])
+def test_quarantine_runs_on_exception(tmp_path, how):
+    from trails_md.engines.gromacs import GromacsEngine
+
+    iter_dir = tmp_path / "iter_3"
+    iter_dir.mkdir()
+    mine = ["_start_2.gro", "_md_2.mdp", "_mdout_2.mdp", "_run_2.tpr", "_run_2.log",
+            "_traj_2.xtc", "_state_2_prev.cpt", "#_run_2.tpr.1#", "#_mdout_2.mdp.1#",
+            "#_state_2_prev.cpt.2#"]
+    others = ["_run_12.tpr", "#_run_12.tpr.1#", "_run_1.tpr", "iteration_3_0.xtc", "#_md_21.mdp.1#"]
+    for name in mine + others:
+        (iter_dir / name).write_text("x")
+
+    engine = GromacsEngine()
+
+    def broken(*args, **kwargs):
+        if how == "raises":
+            raise OSError("disk full while writing the start structure")
+        return False
+
+    engine._run_production = broken
+    traj = iter_dir / "iteration_3_2.xtc"
+    if how == "raises":
+        with pytest.raises(OSError, match="disk full"):
+            engine.run_production(2, None, 10, traj, 1, -1)
+    else:
+        assert engine.run_production(2, None, 10, traj, 1, -1) is False
+    dest = iter_dir / "failed_walker_2"
+    assert sorted(p.name for p in dest.iterdir()) == sorted(mine)
+    assert sorted(p.name for p in iter_dir.iterdir() if p.is_file()) == sorted(others)
+
+
+# --------------------------------------------------------------------------- #
+# 2.14: random-arm saliency refit_index
+# --------------------------------------------------------------------------- #
+
+
+def test_random_arm_saliency_refit_index(tmp_path, topology, monkeypatch):
+    """refit_<k>_saliency.npz numbers the refits 1, 2, 3, ... (the row of the refit
+    in refit_log.tsv), also for the random arm whose map never changes."""
+    from trails_md.core import TrailsMDCore
+
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    for mode in ("random", "tica"):
+        cfg = _config(tmp_path, topology, name=mode, space_mode=mode, retrain_freq=1)
+        core = TrailsMDCore(cfg)
+        _drive(core, 4)
+        rows = [ln.split("\t")[0] for ln in core.refit_log.read_text().splitlines()[1:]]
+        assert len(rows) == 4, (mode, rows)
+        for position, iteration in enumerate(rows, start=1):
+            z = np.load(core.outdir / f"refit_{iteration}_saliency.npz")
+            assert int(z["refit_index"]) == position, (mode, iteration, int(z["refit_index"]))
+        if mode == "tica":  # unchanged meaning where the map changes at every refit
+            assert core.adaptive_space_version == 4
+
+
+# --------------------------------------------------------------------------- #
+# 3.6: short-segment warning once
+# --------------------------------------------------------------------------- #
+
+
+def test_short_segment_warning_once(caplog):
+    from tests.test_segment_lengths import _random_walk_segments
+    from trails_md.spaces import AdaptiveSpaceModel
+
+    lengths = [21, 3, 4, 21]
+    X = _random_walk_segments(lengths)
+    model = AdaptiveSpaceModel("tica", lagtime=5, latent_dim=1)
+    with caplog.at_level(logging.DEBUG):
+        for _ in range(4):
+            model.fit(X, lengths)
+    msgs = [r for r in caplog.records if "shorter than lagtime" in r.getMessage()]
+    assert [r.levelno for r in msgs] == [logging.WARNING] + [logging.DEBUG] * 3
+    assert "2 of 4" in msgs[0].getMessage()
+    # Survives the checkpoint pickle: a resumed run does not warn again.
+    again = pickle.loads(pickle.dumps(model))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        again.fit(X, lengths)
+    assert not [r for r in caplog.records if "shorter than lagtime" in r.getMessage()]
+    # A fresh model (another run) warns again.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        AdaptiveSpaceModel("tica", lagtime=5, latent_dim=1).fit(X, lengths)
+    assert len([r for r in caplog.records if "shorter than lagtime" in r.getMessage()]) == 1

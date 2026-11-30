@@ -58,8 +58,15 @@ def lagged_pairs(
     return np.concatenate(pairs)
 
 
-def _lagged_segments(segments: list[np.ndarray], lagtime: int) -> list[np.ndarray]:
-    """Drop segments too short for one lagged pair, warning once if any are."""
+def _lagged_segments(
+    segments: list[np.ndarray], lagtime: int, warn: bool = True
+) -> list[np.ndarray]:
+    """Drop segments too short for one lagged pair.
+
+    One line if any are dropped: a WARNING when ``warn``, else DEBUG (the model
+    warns once, at its first fit that drops segments; every refit of a run sees
+    the same short segments again, item 3.6).
+    """
     kept = [seg for seg in segments if len(seg) > lagtime]
     n_dropped = len(segments) - len(kept)
     if not kept:
@@ -68,12 +75,14 @@ def _lagged_segments(segments: list[np.ndarray], lagtime: int) -> list[np.ndarra
             f"(lengths {[len(s) for s in segments]}); cannot form time-lagged pairs."
         )
     if n_dropped:
-        logging.warning(
+        logging.log(
+            logging.WARNING if warn else logging.DEBUG,
             "Dropped %d of %d segment(s) shorter than lagtime + 1 = %d frames "
-            "from the time-lagged fit.",
+            "from the time-lagged fit%s.",
             n_dropped,
             len(segments),
             lagtime + 1,
+            " (warned once per run; later fits log this at DEBUG)" if warn else "",
         )
     return kept
 
@@ -283,6 +292,9 @@ class AdaptiveSpaceModel:
             self.last_fit_info = {}
         if not hasattr(self, "interim_pca"):
             self.interim_pca = False
+        if not hasattr(self, "short_segments_warned"):
+            # Set at the first fit that drops short segments (warned once, 3.6).
+            self.short_segments_warned = False
         if not hasattr(self, "fitted_input_key"):
             # Pickled before 1.2.0: the inputs were not recorded; not checkable.
             self.fitted_input_key = None
@@ -477,9 +489,12 @@ class AdaptiveSpaceModel:
         # recorded segment lengths so no pair straddles two walkers.
         traj_list: list[np.ndarray] = []
         if self.type in _LAGGED_MODES:
+            segments = _split(scaled_features, segment_lengths)
             traj_list = _lagged_segments(
-                _split(scaled_features, segment_lengths), self.lagtime
+                segments, self.lagtime, warn=not self.short_segments_warned
             )
+            if len(traj_list) < len(segments):
+                self.short_segments_warned = True
 
         if self.type == "tvae":
             import torch

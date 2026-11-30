@@ -76,6 +76,8 @@ config setting and does not affect the science. See [Execution](execution.md).
 ## Reproducibility & provenance
 
 - Global deterministic seeding (`random_seed`).
+- A provenance record per start (`provenance.json`: version, import path, source
+  sha1, git commit when available, thread settings).
 - Per-iteration checkpoints (`checkpoint_freq`) with `--resume`.
 - Every frame carries lineage (`iteration:walker:frame` + parent), enabling
   connected-path reconstruction with `trails-md-path`.

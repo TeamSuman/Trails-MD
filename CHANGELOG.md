@@ -71,6 +71,53 @@ All notable changes to Trails-MD are documented here. The format is based on
 - **Restore keeps the projection of a history entry saved without features** (older
   checkpoints): it cannot be re-projected and keeps its stored projection with a
   WARNING, instead of leaving the spawning pool.
+- **GROMACS quarantine also when the segment raises.** A failed walker's scratch
+  files are moved to `iter_<k>/failed_walker_<i>/` in a `finally`, so also when
+  `_run_production` raises (1.1 quarantined only on a `False` return; the exception
+  still propagates). The glob now also takes GROMACS backups of the walker's files
+  (`#_run_<i>.tpr.1#`, ...); `_mdout_<i>.mdp` was already taken (grompp is given
+  `-po`, so no bare `mdout.mdp` is written).
+- **`refit_index` of `refit_<k>_saliency.npz`** is the 1-based number of the refit,
+  i.e. its row in `refit_log.tsv`. 1.1 wrote the map version, which stays at 1 for
+  `space_mode: random` (its later refits leave the fixed map unchanged); for the
+  other methods the value is unchanged.
+- **Short-segment warning once.** "Dropped N of M segment(s) shorter than lagtime +
+  1" is a WARNING at the model's first fit that drops segments and DEBUG afterwards
+  (1.1 repeated it at every refit; the flag is pickled with the model, so a resume
+  does not warn again).
+- **mdrun thread-count fallback logged.** With `gromacs_mdrun_ntomp` unset, the
+  `-ntomp` taken from `OMP_NUM_THREADS` or `SLURM_CPUS_PER_TASK` is logged as a
+  WARNING naming the value and the variable, once per run start, in the run header
+  (the head resolves the environment its local-backend walkers inherit); each
+  walker logs the value it uses at DEBUG, so non-persistent workers do not repeat
+  the WARNING per walker and iteration. Unchanged value and `mdrun` command line.
+- **Structure monitor robustness.** An exception inside the monitor's per-frame work
+  (it runs inside the feature extractor's frame loops) no longer propagates: that
+  iteration's monitor is marked failed (columns NA, one WARNING naming the exception
+  type) and the feature extraction goes on. `frac_image_contact` now counts only
+  judged frames, in numerator and denominator: frames that could not be made whole
+  are no longer counted as "not in contact", and for GROMACS from iteration 1 on each
+  segment's frame 0 (the t=0 frame, a repeat of the frame the walker restarted from)
+  is not judged; iteration 0's start frames are. The start-up box-adequacy check uses
+  `conf_file`'s box (read on the trajectory topology) instead of the trajectory
+  topology's own, which can be a stale tleap box, and logs both when they differ.
+  Under `exclude_image_contact_from_spawning`, not-whole frames are counted in the
+  "no image-distance record" WARNING and, like other frames without a record, are
+  not excluded. An unreadable mdp is reported as unreadable (1.1 then said "neither
+  rcoulomb nor rvdw was found").
+- **Image-contact cut-off of an mdp without `rcoulomb` and `rvdw`.** With
+  `image_contact_cutoff_nm` unset, an mdp that sets neither key now gives the
+  GROMACS default cut-off, 1.0 nm (`GROMACS_DEFAULT_CUTOFF_NM`, one INFO line),
+  which is what such a run uses; 1.1 left the cut-off unknown (`frac_image_contact`
+  NA, and `exclude_image_contact_from_spawning` refused to start).
+- **The head-cores wrapper is chosen by the config only.** With
+  `execution.head_process_cores` unset, a `TRAILS_MD_HEAD_*` variable inherited from
+  the environment is removed before MD (one WARNING), so the setting alone decides
+  whether `mdrun` goes through the head-cores wrapper (it used to be the variable).
+- **The head-node probe cannot stall an iteration.** Its `/proc/<pid>/cmdline` read
+  (blocked by a `gmx` in D state) runs in one reusable reader thread and is given up
+  after 0.5 s; `stop()` waits at most 1 s, and no new sampler starts while the
+  previous one is still alive, so at most one thread is ever left blocked.
 
 ### Performance
 
@@ -118,6 +165,21 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
+- **Node preflight before any MD in a multi-node run.** When
+  `gromacs_mdrun_launcher` starts with `srun`, the backend is `local` and the SLURM
+  allocation has two or more nodes, every node is checked first (fresh runs and
+  resumes): one `srun --nodes=1 --ntasks=1 -w <node>` step per node, in parallel,
+  each limited to 60 s, creates and removes a temporary file in the outdir and
+  resolves `gromacs_executable` and the launcher's node-side wrapper (its last
+  element, when a path). A failure stops the run before any MD with one message
+  naming each failed node and check (outdir, executable, no answer, srun). Single-node
+  and local runs, scheduler backends and other engines skip it.
+- **Run header and `provenance.json`.** Every start logs the version, the real
+  import path, a sha1 of `trails_md/**/*.py` (equal to the campaign launcher's
+  `find ... | sha1sum`), the git commit and dirty flag when git is available (null
+  otherwise), the thread environment and, for GROMACS, the `-ntomp` used and its
+  source; the record is appended to `<outdir>/provenance.json` (one per start,
+  atomic, earlier records never rewritten).
 - **`strict_resume`** (default `false`, `trails_md.config.STRICT_RESUME_DEFAULT`). On
   `--resume` the settings saved in the checkpoint (new in 1.2.0) are compared key by
   key, nested keys by dotted path; one WARNING lists every changed setting
@@ -194,7 +256,8 @@ All notable changes to Trails-MD are documented here. The format is based on
   a fresh `trails-md` run finds an outdir with no `output.log` row and no
   checkpoint, holding `iter_0/` and/or the first attempt's own outdir-level files
   (`output.log` header, `refit_log.tsv`, `refit_<k>_saliency.npz`,
-  `recycling_basis_state.npz`, `convergence.json` and their `.tmp` files:
+  `recycling_basis_state.npz`, `convergence.json`, `provenance.json` and their
+  `.tmp` files:
   `trails_md.core.FIRST_ATTEMPT_ARTEFACTS`) and nothing else, it moves all of them
   under the run lock to `<outdir>/incomplete_<UTC time>/` (one WARNING naming the
   backup and each item; nothing is deleted; lock files, an empty `checkpoints/` and
@@ -202,7 +265,8 @@ All notable changes to Trails-MD are documented here. The format is based on
   lost a walker in iteration 0 needed a manual move-aside). Any `iter_*` other than
   `iter_0`, or any other entry next to the leftovers (e.g. a campaign script's
   `mdlogs/`), keeps the refusal, naming what was found. A header-only `output.log`
-  alone (a run stopped in preflight) is kept and reused, as in 1.1.
+  and `provenance.json` alone (a run stopped in preflight) are kept and reused, as
+  in 1.1.
 - **Iteration 0 is always checkpointed**, also with `checkpoint_freq: 0` (which now
   disables periodic checkpoints only). With any `checkpoint_freq >= 1` iteration 0
   was already a checkpoint iteration, so those runs write the same checkpoints as in
