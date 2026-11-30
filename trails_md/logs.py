@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +90,9 @@ def write_exploration_log(
     output = output or run_dir / "output.log"
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    mode = "a" if append and output.exists() else "w"
+    if append and output.exists():
+        _set_aside_torn_tail(output)
+    mode = "a" if append and output.exists() and output.stat().st_size else "w"
     seen: set[tuple[int, ...]] = set()
     cumulative_frames = 0
     total_bins = int(np.prod(n_bins))
@@ -135,6 +139,38 @@ def write_exploration_log(
             handle.write("\t".join(str(value) for value in row) + "\n")
 
     return output
+
+
+def _set_aside_torn_tail(path: Path) -> Path | None:
+    """Cut a torn last line (no newline: a kill during an append) off ``path``.
+
+    Appending after it would glue the first new row onto it. The fragment is
+    copied to ``<path>.torn_<UTC time>`` first (never deleted), then the file is
+    truncated to its last newline; one WARNING names the copy. Returns the copy,
+    or None when the file ends with a newline (or is empty).
+    """
+    with path.open("rb") as handle:
+        data = handle.read()
+    if not data or data.endswith(b"\n"):
+        return None
+    keep = data.rfind(b"\n") + 1  # 0: no complete line at all
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    copy = path.with_name(f"{path.name}.torn_{stamp}")
+    suffix = 1
+    while copy.exists():
+        copy = path.with_name(f"{path.name}.torn_{stamp}_{suffix}")
+        suffix += 1
+    copy.write_bytes(data[keep:])
+    with path.open("r+b") as handle:
+        handle.truncate(keep)
+    logging.warning(
+        "%s: its last line was cut short (no newline; a kill while it was being "
+        "written): moved the %d-byte fragment to %s before appending.",
+        path,
+        len(data) - keep,
+        copy,
+    )
+    return copy
 
 
 def _write_header(

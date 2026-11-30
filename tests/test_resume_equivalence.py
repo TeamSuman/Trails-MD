@@ -14,7 +14,8 @@ fresh interpreter with every thread pool pinned to 1 and ``PYTHONHASHSEED=0``:
 
 For one arm (tica) also:
 
-- ``older_ckpt``: the same kill, then ``--resume 4`` (not the newest checkpoint, 6);
+- ``older_ckpt``: the same kill, then ``--resume 4`` (not the newest checkpoint, 6,
+  which is moved to ``checkpoints/abandoned_<UTC>/`` as ``trails-md`` does);
 - ``kill_in_checkpoint``: killed while checkpoint 6 is being written (after its
   history delta, before its completion marker); the latest COMPLETE checkpoint is 4;
 - ``kill_in_analysis``: killed in iteration 7's analysis phase (after the MD, before
@@ -116,16 +117,21 @@ def _resume(rg, cfg, topology, restore_from, records_before) -> dict[str, Any]:
     latest = core.latest_checkpoint_iteration()
     if restore_from is None:
         restore_from = latest
+    ckpt_root = Path(cfg["outdir"]) / "checkpoints"
+    at_resume = sorted(p.name for p in ckpt_root.glob("iter_*"))
     core.restore_checkpoint(restore_from)
+    # As trails_md.cli._run_locked: checkpoints newer than the one resumed from
+    # move to checkpoints/abandoned_<UTC>/ (no-op when it is the newest).
+    aside = core.checkpoint_manager.move_newer_aside(restore_from)
     walkers = core.resume_walkers()
     resumed = {
         "latest_complete": int(latest),
         "restored_checkpoint": int(restore_from),
         "next_iteration": int(core.iteration),
         "walker_sha256": [rg.walker_sha256(w) for w in walkers],
-        "checkpoint_dirs_at_resume": sorted(
-            p.name for p in (Path(cfg["outdir"]) / "checkpoints").glob("iter_*")
-        ),
+        "checkpoint_dirs_at_resume": at_resume,
+        "checkpoint_dirs_after_move": sorted(p.name for p in ckpt_root.glob("iter_*")),
+        "moved_aside": sorted(p.name for p in aside.iterdir()) if aside else [],
     }
     _, records = rg._run(core, walkers, rg.N_ITERATIONS - core.iteration)
     core.save_final_checkpoint()
@@ -358,14 +364,18 @@ def _summary(arm: str, ref: dict[str, Any], var: dict[str, Any]) -> str:
 def test_resume_from_older_checkpoint(tmp_root):
     """``--resume 4`` while checkpoint 6 exists: core restores exactly 4 (it does
     not move to the newest) and continues as the uninterrupted run. The newer
-    checkpoint is left on disk until the resumed run rewrites it (the campaign
-    launcher refuses RESUME=<k> other than latest: run_trails_multinode.sbatch)."""
+    checkpoint 6 of the abandoned branch is moved to checkpoints/abandoned_<UTC>/
+    before the resumed run saves anything (2.19, fixed in 1.2.0), so neither a
+    later ``--resume latest`` nor pruning can pick it up. (The campaign launcher
+    only ever resumes with RESUME=latest: run_trails_multinode.sbatch.)"""
     rec = _record(EXTRA_ARM, tmp_root)
     var = rec["older_ckpt"]
     assert var["resumed"]["latest_complete"] == LATEST
     assert var["resumed"]["restored_checkpoint"] == OLDER
     assert var["resumed"]["next_iteration"] == OLDER + 1
     assert f"iter_{LATEST}" in var["resumed"]["checkpoint_dirs_at_resume"]
+    assert f"iter_{LATEST}" not in var["resumed"]["checkpoint_dirs_after_move"]
+    assert var["resumed"]["moved_aside"] == [f"iter_{LATEST}"]
     diffs = resume_differences(rec["uninterrupted"], var)
     assert not diffs, "\n".join(diffs[:60])
 
@@ -378,6 +388,9 @@ def test_kill_during_checkpoint_write(tmp_root):
     assert var["resumed"]["latest_complete"] == OLDER
     assert var["resumed"]["restored_checkpoint"] == OLDER
     assert f"iter_{LATEST}" in var["resumed"]["checkpoint_dirs_at_resume"]  # torn one
+    # Resumed from the newest COMPLETE checkpoint: nothing is moved aside; the
+    # torn iter_6 is rewritten in place (its marker was never written).
+    assert var["resumed"]["moved_aside"] == []
     diffs = resume_differences(rec["uninterrupted"], var)
     assert not diffs, "\n".join(diffs[:60])
 

@@ -740,6 +740,60 @@ def test_truncate_output_log_torn_line(tmp_path, caplog, layout, torn):
     assert core._cumulative_failed() == 5  # rows 1,3,5,7,9
 
 
+def test_truncate_output_log_rejects_overlong_row(tmp_path, caplog):
+    """A row with MORE fields than the header -- a torn row with the next row glued
+    on (``trails-md-log --append`` before 1.2.0's final fix) -- is torn, not a row
+    of the iteration its first field names."""
+    from trails_md.core import TrailsMDCore
+
+    core = TrailsMDCore(_minimal(tmp_path / "run"))
+    n = len(_COLS_1_2.split("\t"))
+    glued = _row(4, n)[:9] + _row(4, n)  # "4\t1.0\t0." + a whole row 4
+    assert len(glued.split("\t")) > n and glued.split("\t")[0] == "4"
+    lines = ["# Trails-MD run log", _COLS_1_2] + [_row(it, n) for it in range(4)] + [glued]
+    core.output_log.write_text("\n".join(lines) + "\n")
+
+    with caplog.at_level(logging.WARNING):
+        core._truncate_output_log(10)
+    data = [ln for ln in core.output_log.read_text().splitlines() if ln[:1].isdigit()]
+    assert [ln.split("\t", 1)[0] for ln in data] == ["0", "1", "2", "3"]
+    assert all(len(ln.split("\t")) == n for ln in data)
+    assert any("torn" in r.getMessage() for r in caplog.records)
+
+
+def test_resume_older_moves_newer_checkpoints_aside(
+    tmp_path, topology, monkeypatch, no_engine, caplog
+):
+    """2.19 (b): ``--resume 2`` while checkpoints 4 and 6 exist moves them into
+    checkpoints/abandoned_<UTC>/ (under the run lock, nothing deleted), so a later
+    ``--resume latest`` continues the resumed branch instead of loading the stale
+    checkpoint 6 of the abandoned one."""
+    from trails_md import cli
+
+    _use_runner(monkeypatch, _runner(topology, [OPENMM_FRAMES] * 3))
+    cfg = _config(tmp_path, topology, checkpoint_freq=2)
+    outdir = tmp_path / "run"
+    _, done = cli.run(cfg, 7)  # iterations 0-6
+    assert done == 7 and _ckpts(outdir) == [0, 2, 4, 6]
+
+    with caplog.at_level(logging.WARNING):
+        _, done = cli.run(cfg, 1, resume="2")  # as argparse passes it; runs 3
+    assert done == 1
+    assert _ckpts(outdir) == [0, 2, 3]  # 3: the final checkpoint
+    aside = sorted((outdir / "checkpoints").glob("abandoned_*"))
+    assert len(aside) == 1
+    assert sorted(p.name for p in aside[0].iterdir()) == ["iter_4", "iter_6"]
+    assert (aside[0] / "iter_6" / "format_version").exists()  # moved intact
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(aside[0].name in m and "iter_4" in m and "iter_6" in m for m in warned), warned
+    assert _logged(outdir) == [0, 1, 2, 3]
+
+    _, done = cli.run(cfg, 1, resume="latest")  # continues from 3, not from stale 6
+    assert done == 1
+    assert _logged(outdir) == [0, 1, 2, 3, 4]
+    assert _ckpts(outdir) == [0, 2, 3, 4]
+
+
 def test_restore_keeps_projection_without_features(tmp_path, topology, monkeypatch, caplog):
     """An entry saved without features (old checkpoint) cannot be re-projected: it
     keeps its stored projection instead of leaving the spawning pool."""

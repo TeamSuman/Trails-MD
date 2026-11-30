@@ -36,6 +36,11 @@ _COMPLETION_MARKER = "format_version"
 # Temporary name of a checkpoint directory being deleted by ``prune``.
 _PRUNING_PREFIX = ".pruning_"
 
+# ``checkpoints/abandoned_<UTC time>/``: where ``move_newer_aside`` puts the
+# checkpoints newer than the one a run resumed from (never read as checkpoints:
+# resume, history reconstruction and prune only look at ``checkpoints/iter_*``).
+ABANDONED_PREFIX = "abandoned_"
+
 # CV methods whose projection network lives in ``space_model.fitted`` as a
 # torch module and is additionally snapshotted as ``model.pt``.
 _TORCH_ENCODER_MODES = ("tvae", "vampnet", "spib")
@@ -59,10 +64,13 @@ def _open_fresh(tmp: Path, mode: str = "wb"):
 
 
 def _atomic_write_text(text: str, path: Path) -> None:
-    """Write ``text`` to a fresh ``<path>.tmp``, then rename it onto ``path``."""
+    """Write ``text`` to a fresh ``<path>.tmp``, fsync it, then rename it onto
+    ``path`` (the rename is made durable by the caller's directory fsync)."""
     tmp = path.with_name(path.name + ".tmp")
     with _open_fresh(tmp, "w") as handle:
         handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, path)
 
 
@@ -160,8 +168,10 @@ def reconstruct_history(
     ones that the checkpoint's ``history_chain.json`` lists (all archived ones
     ``<= iteration`` for a checkpoint without a chain file). Each key normally
     lives in exactly one delta; on overlap the newer checkpoint wins. If required
-    deltas are missing or unreadable, raises RuntimeError unless
-    ``ignore_missing=True`` is passed.
+    deltas are missing or unreadable, or the chain file itself cannot be read (it
+    alone says which archived deltas belong to this checkpoint), raises
+    RuntimeError unless ``ignore_missing=True`` is passed; then an unreadable chain
+    file is logged as an ERROR and every archived delta ``<= iteration`` is merged.
     """
     iters = {it for it in _complete_checkpoint_iters(checkpoint_root) if it <= iteration}
 
@@ -172,9 +182,26 @@ def reconstruct_history(
     required: list[int] | None = None
     if chain_file.exists():
         try:
-            required = [int(x) for x in json.loads(chain_file.read_text())]
-        except (json.JSONDecodeError, OSError, ValueError, TypeError):
-            required = []
+            listed = json.loads(chain_file.read_text())
+            if not isinstance(listed, list):
+                raise ValueError(f"not a list: {type(listed).__name__}")
+            required = [int(x) for x in listed]
+        except (json.JSONDecodeError, OSError, ValueError, TypeError) as exc:
+            # Never read an unreadable chain as an empty one: that dropped every
+            # archived delta (the pruned iterations) without a word.
+            msg = (
+                f"Delta-checkpoint history chain {chain_file} is unreadable ({exc}): "
+                "which archived history deltas (under "
+                f"{checkpoint_root / HISTORY_ARCHIVE}) belong to checkpoint "
+                f"iter_{iteration} is unknown. Resume from another complete "
+                "checkpoint, or pass ignore_missing=True (--ignore-missing-history) to "
+                f"merge every archived delta <= {iteration}."
+            )
+            if not ignore_missing:
+                raise RuntimeError(msg) from exc
+            logging.error("%s Merging every archived delta.", msg)
+            required = None
+    if required is not None:
         missing = [r for r in required if _delta_file(checkpoint_root, r) is None]
         if missing:
             msg = (
@@ -236,6 +263,14 @@ class CheckpointManager:
         start = time.perf_counter()
         iter_dir = self.checkpoint_dir / f"iter_{iteration}"
         iter_dir.mkdir(exist_ok=True)
+        # Rewriting an existing directory (a resumed run reaching this iteration
+        # again, or a checkpoint torn by a kill): take its completion marker away
+        # first, durably, so a kill during the rewrite leaves an incomplete
+        # checkpoint, never a complete-looking mix of the old and new files.
+        marker = iter_dir / _COMPLETION_MARKER
+        if marker.exists():
+            marker.unlink()
+            _fsync_dir(iter_dir)
 
         # 1. Save Space Model (TVAE or TICA). The pickle holds the whole model:
         # TICA estimator, torch encoder and scaler included. Nothing of it is
@@ -277,7 +312,7 @@ class CheckpointManager:
         # than silently returning an incomplete history.
         # Deltas archived by pruning stay part of the chain.
         chain = sorted(
-            set(_complete_checkpoint_iters(self.checkpoint_dir))
+            {it for it in _complete_checkpoint_iters(self.checkpoint_dir) if it < iteration}
             | {it for it in _archived_delta_iters(self.checkpoint_dir) if it < iteration}
             | {iteration}
         )
@@ -287,7 +322,11 @@ class CheckpointManager:
             _atomic_pickle(sampler_state, iter_dir / "sampler_state.pkl")
 
         # Write the format marker last: its presence signals a complete checkpoint.
-        _atomic_write_text(str(CHECKPOINT_FORMAT_VERSION), iter_dir / "format_version")
+        # Every file above was fsynced before its rename; one directory fsync makes
+        # those renames durable before the marker can be, one more the marker.
+        _fsync_dir(iter_dir)
+        _atomic_write_text(str(CHECKPOINT_FORMAT_VERSION), iter_dir / _COMPLETION_MARKER)
+        _fsync_dir(iter_dir)
         logging.info(
             "Checkpoint iter_%d saved in %.2f s (%d bytes written%s).",
             iteration,
@@ -393,6 +432,56 @@ class CheckpointManager:
             HISTORY_ARCHIVE,
         )
         return doomed
+
+    def move_newer_aside(self, iteration: int) -> Path | None:
+        """Move every checkpoint directory newer than ``iteration`` (complete or
+        not) into ``checkpoints/abandoned_<UTC time>/``, when ``iteration`` is older
+        than the newest complete checkpoint; return that directory (None: nothing
+        to move).
+
+        Called by ``trails-md --resume N`` after restoring checkpoint N, under the
+        run lock and before the resumed run saves anything. The newer checkpoints
+        belong to the abandoned branch: left in place, a later ``--resume latest``
+        would load one of them, pruning would count them among the newest kept,
+        and a save reaching one of their iterations would rewrite it. They are
+        moved unchanged (one rename each), never deleted. ``history_archive/``
+        holds only deltas older than every kept checkpoint, so nothing in it moves.
+        """
+        complete = _complete_checkpoint_iters(self.checkpoint_dir)
+        if not complete or iteration >= complete[-1]:
+            return None
+        newer = sorted(
+            (
+                path
+                for path in self.checkpoint_dir.glob("iter_*")
+                if path.is_dir()
+                and path.name.removeprefix("iter_").isdigit()
+                and _iter_number(path) > iteration
+            ),
+            key=_iter_number,
+        )
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        backup = self.checkpoint_dir / f"{ABANDONED_PREFIX}{stamp}"
+        suffix = 1
+        while backup.exists():
+            backup = self.checkpoint_dir / f"{ABANDONED_PREFIX}{stamp}_{suffix}"
+            suffix += 1
+        backup.mkdir()
+        for path in newer:
+            os.replace(path, backup / path.name)
+        _fsync_dir(backup)
+        _fsync_dir(self.checkpoint_dir)
+        logging.warning(
+            "Resumed from checkpoint iter_%d, older than the newest complete checkpoint "
+            "iter_%d: moved the %d newer checkpoint(s) of the abandoned run (%s) to %s "
+            "(nothing deleted).",
+            iteration,
+            complete[-1],
+            len(newer),
+            ", ".join(p.name for p in newer),
+            backup,
+        )
+        return backup
 
     def _finish_interrupted_prunes(self) -> None:
         """Delete what an interrupted prune left under its temporary names."""

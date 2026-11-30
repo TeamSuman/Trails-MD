@@ -2603,13 +2603,30 @@ class TrailsMDCore:
 
         Once per process. Warnings only: a monitor that cannot be built (no readable
         topology, empty selection, selection that cannot be made whole on the start
-        structure) is disabled with a WARNING saying why; the run goes on.
+        structure) is disabled with a WARNING saying why; the run goes on. Any other
+        error of the start-up (e.g. a degenerate box in the box-adequacy check) also
+        disables it with a WARNING: this log-only feature never stops a run or a
+        resume.
         """
         if self._monitor_started:
             return
         self._monitor_started = True
         if not self.config.structure_monitor:
             return
+        try:
+            self._build_structure_monitor()
+        except Exception as exc:  # noqa: BLE001 - log-only feature
+            self._monitor = None
+            self._monitor_start_gap_A = None
+            logging.warning(
+                "Structure monitor disabled: its start-up failed (%s: %s); the run "
+                "continues without it (monitor columns NA).",
+                type(exc).__name__,
+                exc,
+            )
+
+    def _build_structure_monitor(self) -> None:
+        """The start-up of :meth:`_start_structure_monitor` (sets ``self._monitor``)."""
         import MDAnalysis as mda
 
         from trails_md.spaces.features import WholeMoleculeError
@@ -3828,8 +3845,9 @@ class TrailsMDCore:
         file's own header's, so a 1.1 log (with or without n_failed) and a 1.2 log
         (monitor columns appended) are kept as they are. A torn row -- the last line
         without its newline, or a data row with fewer fields than the header, left
-        by a kill during the append -- is dropped whatever iteration it seems to
-        start with (a torn "1" of "12" must not pass for iteration 1). The
+        by a kill during the append, or with more (a torn row with the next row glued
+        on) -- is dropped whatever iteration it seems to start with (a torn "1" of
+        "12" must not pass for iteration 1). The
         cumulative failure counter is reset and rebuilt from the kept rows.
         """
         self._failed_so_far = None
@@ -3853,7 +3871,7 @@ class TrailsMDCore:
             if (
                 last_unterminated
                 or not fields[0].isdigit()
-                or (n_columns is not None and len(fields) < n_columns)
+                or (n_columns is not None and len(fields) != n_columns)
             ):
                 if line.strip():
                     torn.append(line)

@@ -199,3 +199,34 @@ def test_log_cli_reads_1_1_and_1_2_logs(tmp_path, layout):
     )
     header, rows = _rows(fresh)
     assert tuple(header) == logs.OUTPUT_LOG_COLUMNS and len(rows) == 3
+
+
+def test_log_cli_append_after_torn_row(tmp_path, caplog):
+    """A last row cut short by a kill (no newline) is moved aside (a copy is kept
+    next to the log, WARNING) before appending, instead of having the first
+    appended row glued onto it."""
+    import logging
+
+    run = _cvs_run(tmp_path, 3)
+    columns = list(logs.OUTPUT_LOG_COLUMNS)
+    row0 = ["0"] + ["1"] * (len(columns) - 1)
+    torn = "1\t2.5\t0.3"
+    (run / "output.log").write_text(
+        "# Trails-MD run log\n" + "\t".join(columns) + "\n" + "\t".join(row0) + "\n" + torn
+    )
+    with caplog.at_level(logging.WARNING):
+        logs.write_exploration_log(
+            run_dir=run, n_bins=[4, 4], min_values=[0.0, 0.0], max_values=[1.0, 1.0],
+            append=True,
+        )
+    text = (run / "output.log").read_text()
+    data = [ln for ln in text.splitlines() if ln[:1].isdigit()]
+    assert all(len(ln.split("\t")) == len(columns) for ln in data), data
+    header, rows = _rows(run / "output.log")
+    assert header == columns
+    assert [r["iteration"] for r in rows] == ["0", "1", "2"]
+    kept = sorted(run.glob("output.log.torn_*"))
+    assert len(kept) == 1 and kept[0].read_text() == torn
+    assert any(
+        r.levelno == logging.WARNING and kept[0].name in r.getMessage() for r in caplog.records
+    )

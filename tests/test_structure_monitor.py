@@ -901,3 +901,35 @@ def test_cutoff_unreadable_mdp_is_reported_as_unreadable(tmp_path, caplog):
         core = TrailsMDCore(cfg)
     assert core._image_cutoff_A == pytest.approx(10.0)
     assert any("GROMACS default" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize("where", ["box_adequacy", "frame_stats", "start_structure"])
+def test_monitor_startup_error_disables_monitor_not_run(tmp_path, monkeypatch, caplog, where):
+    """1.2.0 final review m1: any error in the monitor's start-up (here a
+    ValueError, e.g. a degenerate box) disables the monitor with a WARNING; the
+    run (and so a resume) goes on, logging NA in the monitor columns."""
+    import trails_md.core as core_mod
+    from trails_md.core import TrailsMDCore
+
+    pytest.importorskip("sklearn")
+    top = tmp_path / "top.pdb"
+    _write_pdb(top, _compact(0), BOX)
+
+    def boom(*args, **kwargs):
+        raise ValueError("degenerate box")
+
+    if where == "box_adequacy":
+        monkeypatch.setattr(SM, "box_adequacy", boom)
+    elif where == "frame_stats":
+        monkeypatch.setattr(SM.StructureMonitor, "frame_stats", boom)
+    else:
+        monkeypatch.setattr(TrailsMDCore, "_monitor_start_structure", boom)
+    monkeypatch.setattr(core_mod, "run_iteration_parallel", _contact_runner({(1, 7)}))
+    core = TrailsMDCore(_core_config(tmp_path, top, image_contact_cutoff_nm=1.0))
+    with caplog.at_level(logging.WARNING):
+        core.run_iteration([None, None])
+    assert core._monitor is None
+    warns = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("Structure monitor disabled" in m and "degenerate box" in m for m in warns), warns
+    _, rows = _log_rows(core.outdir / "output.log")
+    assert rows[0]["min_image_A_min"] == "NA" and rows[0]["frac_image_contact"] == "NA"

@@ -177,6 +177,11 @@ def _run_locked(
             checkpoint_iteration,
             ignore_missing_history=ignore_missing_history,
         )
+        # --resume N with N older than the newest complete checkpoint: the newer
+        # checkpoints belong to the abandoned run. Move them to
+        # checkpoints/abandoned_<UTC>/ (under the run lock, before anything is
+        # saved) so a later --resume latest or a prune never picks one up.
+        sampler.checkpoint_manager.move_newer_aside(checkpoint_iteration)
         walkers = sampler.resume_walkers()
         print(
             "Resumed from checkpoint "
@@ -252,13 +257,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Resume from a checkpoint. Use --resume for the latest checkpoint "
-            "or --resume N for checkpoints/iter_N."
+            "or --resume N for checkpoints/iter_N (newer checkpoints are then "
+            "moved to checkpoints/abandoned_<UTC time>/)."
         ),
     )
     parser.add_argument(
         "--ignore-missing-history",
         action="store_true",
-        help="Ignore missing or unreadable history deltas when restoring a checkpoint.",
+        help="Ignore missing or unreadable history deltas when restoring a checkpoint "
+        "(an unreadable history_chain.json: merge every archived delta).",
     )
     parser.add_argument(
         "--check",
