@@ -207,3 +207,19 @@ def test_max_frames_thinning_preserves_budget_and_visits():
     assert thin["edge_recall"] == full["edge_recall"] == 1.0
     assert thin["above_cap"] == pytest.approx(full["above_cap"], abs=0.15)
     assert metrics.connected_lineage(rec, land, 0, 2)
+
+
+def test_segrec_weight_fields_and_legacy_positional():
+    from trails_md.toy.harness import SegRec
+    seg = SegRec(0, 0, -1, -1, 0, 1, np.array([0, 10]), np.zeros((2, 1)), None)  # old positional call
+    assert (seg.weight, seg.kind, seg.state, seg.end_event) == (1.0, "md", -1, "")
+    rec = Record(budget=10)
+    x = np.zeros((2, 3, 1))
+    rec.add_swarm(x, [0, 5, 10], 0, weights=[0.25, 0.75], kinds="fv_qsd", states=[3, 4], end_events=["exit", ""])
+    rec.add_swarm(x[:1], [0, 5, 10], 0)
+    st = rec.stacked()
+    assert st["stat_w"].tolist() == [0.25] * 3 + [0.75] * 3 + [1.0] * 3
+    assert st["kind"].tolist() == ["fv_qsd"] * 6 + ["md"] * 3
+    assert rec.segments[0].state == 3 and rec.segments[1].end_event == ""
+    assert rec.segments[0].end_event == "exit"
+    assert st["w"].shape == st["stat_w"].shape  # budget-weight key unchanged

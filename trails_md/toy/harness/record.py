@@ -31,6 +31,10 @@ class SegRec:
     frame_steps: np.ndarray  # (F,) per-walker integration step of each frame; frame 0 = 0
     x: np.ndarray  # (F, d) latent coordinates (scoring only)
     obs: np.ndarray | None  # (F, m) observed features (float32) or None if not kept
+    weight: float = 1.0  # statistical weight of the segment's frames (FV: empirical-QSD weight)
+    kind: str = "md"  # "settle" | "fv_dephase" | "fv_qsd" | "fv_probe" | "md"
+    state: int = -1  # atlas state the segment belongs to
+    end_event: str = ""  # "exit" | "budget" | "stop" | ""
 
     @property
     def budget_times(self) -> np.ndarray:
@@ -48,10 +52,22 @@ class Record:
     def __len__(self):
         return len(self.segments)
 
-    def add_swarm(self, frames_x, frame_steps, start_step, parents=None, walkers=None, obs=None):
+    def add_swarm(self, frames_x, frame_steps, start_step, parents=None, walkers=None, obs=None,
+                  weights=None, kinds=None, states=None, end_events=None):
         """Append one segment per walker of a swarm. ``frames_x`` (n, F, d); ``parents`` is
-        a sequence of (segment id, frame index) or None for roots; returns the new ids."""
+        a sequence of (segment id, frame index) or None for roots; returns the new ids.
+        ``kinds``/``states``/``end_events`` may be a scalar (applied to all) or a per-walker sequence."""
         n = frames_x.shape[0]
+
+        def per(v, default):
+            if v is None:
+                return [default] * n
+            if np.isscalar(v) or isinstance(v, str):
+                return [v] * n
+            return list(v)
+
+        weights, kinds = per(weights, 1.0), per(kinds, "md")
+        states, end_events = per(states, -1), per(end_events, "")
         ids = []
         for w in range(n):
             pid, pf = (-1, -1) if parents is None or parents[w] is None else (int(parents[w][0]), int(parents[w][1]))
@@ -60,7 +76,9 @@ class Record:
                 id=sid, walker=int(walkers[w]) if walkers is not None else w, parent=pid, parent_frame=pf,
                 start_step=int(start_step), n_par=int(n), frame_steps=np.asarray(frame_steps, dtype=np.int64),
                 x=np.array(frames_x[w], dtype=float),
-                obs=None if obs is None else np.asarray(obs[w], dtype=np.float32)))
+                obs=None if obs is None else np.asarray(obs[w], dtype=np.float32),
+                weight=float(weights[w]), kind=str(kinds[w]), state=int(states[w]),
+                end_event=str(end_events[w])))
             ids.append(sid)
         return ids
 
@@ -68,16 +86,20 @@ class Record:
     def stacked(self):
         """Concatenate all segments. Returns dict with seg (segment index per frame), frame
         (frame index), x (N, d), t (global budget time), w (budget weight of the interval ending
-        at the frame; 0 for frame 0), first (bool, frame 0 of its segment)."""
+        at the frame; 0 for frame 0), first (bool, frame 0 of its segment), stat_w (per-frame
+        statistical weight, the segment's ``weight``), kind (per-frame segment kind)."""
         if not self.segments:
             return dict(seg=np.zeros(0, int), frame=np.zeros(0, int), x=np.zeros((0, 1)), t=np.zeros(0),
-                        w=np.zeros(0), first=np.zeros(0, bool))
+                        w=np.zeros(0), first=np.zeros(0, bool), stat_w=np.zeros(0),
+                        kind=np.zeros(0, dtype="<U1"))
         seg = np.concatenate([np.full(len(s.frame_steps), s.id) for s in self.segments])
         frame = np.concatenate([np.arange(len(s.frame_steps)) for s in self.segments])
         x = np.concatenate([s.x for s in self.segments])
         t = np.concatenate([s.budget_times for s in self.segments]).astype(float)
         w = np.concatenate([np.diff(s.frame_steps, prepend=0).astype(float) for s in self.segments])
-        return dict(seg=seg, frame=frame, x=x, t=t, w=w, first=frame == 0)
+        stat_w = np.concatenate([np.full(len(s.frame_steps), s.weight) for s in self.segments])
+        kind = np.concatenate([np.full(len(s.frame_steps), s.kind) for s in self.segments])
+        return dict(seg=seg, frame=frame, x=x, t=t, w=w, first=frame == 0, stat_w=stat_w, kind=kind)
 
 
 @dataclass
