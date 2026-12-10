@@ -31,7 +31,7 @@ class LOFSpawner(Spawner):
         n_points = len(points)
         if n_points == 0:
             raise ValueError("Cannot sample LOF points from an empty point cloud.")
-        cumulative_points = _cumulative_points(points, history)
+        cumulative_points = _cumulative_points(points, history, self.history_window)
         n_cumulative = len(cumulative_points)
         if n_cumulative == 1:
             return [0 for _ in range(top_n)]
