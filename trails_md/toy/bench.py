@@ -30,17 +30,17 @@ QUICK_LANDSCAPES = ["muller_brown", "mechanism_switch", "embedded_switches"]
 
 def _landscape_names():
     from trails_md.toy.landscapes import LANDSCAPES
-    return [n for n in LANDSCAPES if n != "double_well_1d"]  # test fixture, not a benchmark landscape
+    return [n for n in LANDSCAPES if n not in ("double_well_1d", "devergne_2d")]  # fixtures, not benchmark landscapes
 
 
 def _run_one(task):
-    from trails_md.toy.baselines import BASELINES
+    from trails_md.toy.baselines import ALL_METHODS as BASELINES
     from trails_md.toy.harness import metrics
-    from trails_md.toy.landscapes import LANDSCAPES
+    from trails_md.toy.landscapes import make_landscape
 
     name, method, seed, budget, scheme, path, max_frames, do_rw = task
     t0 = time.time()
-    land = LANDSCAPES[name]()
+    land = make_landscape(name)
     rng = np.random.default_rng(np.random.SeedSequence([seed, zlib.crc32(name.encode()), zlib.crc32(method.encode())]))
     rec = BASELINES[method](land, budget, rng, scheme=scheme, keep_obs=False, seed=seed)
     t1 = time.time()
@@ -159,11 +159,11 @@ def _reweight_section(groups, outdir):
 
 
 def main(argv=None):
-    from trails_md.toy.baselines import BASELINES
+    from trails_md.toy.baselines import BASELINES, SOTA_ARMS
     from trails_md.toy.harness import config
 
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--landscapes", nargs="+", default=None, help="names or 'all'")
+    ap.add_argument("--landscapes", nargs="+", default=None, help="names or 'all'; append @deepest to start in the deepest basin")
     ap.add_argument("--methods", nargs="+", default=None, help="names or 'all'")
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--budget", type=float, default=None, help="steps for every landscape (default: per-landscape table)")
@@ -184,7 +184,7 @@ def main(argv=None):
         lands = QUICK_LANDSCAPES if (a.quick and not a.landscapes) else _landscape_names()
     methods = list(BASELINES) if (not a.methods or a.methods == ["all"]) else a.methods
     for n in methods:
-        if n not in BASELINES:
+        if n not in BASELINES and n not in SOTA_ARMS:
             ap.error(f"unknown method {n}")
     seeds = 2 if a.quick else a.seeds
     over = {} if a.quick else dict(config.BENCH_SEEDS_OVERRIDE) if a.budget is None else {}
@@ -200,9 +200,9 @@ def main(argv=None):
         elif a.quick:
             budget = config.QUICK_BUDGET
         else:
-            budget = int(config.BENCH_BUDGET[ln])
+            budget = int(config.BENCH_BUDGET[ln.partition('@')[0]])
         for m in methods:
-            for s in range(min(over.get(ln, seeds), seeds)):
+            for s in range(min(over.get(ln.partition('@')[0], seeds), seeds)):
                 p = outdir / "runs" / f"{ln}__{m}__s{s}.json"
                 if a.force or not p.exists():
                     tasks.append((ln, m, s, budget, a.scheme, str(p), a.max_frames, a.reweight))
@@ -212,7 +212,7 @@ def main(argv=None):
         tasks.sort(key=lambda t: (order.get(t[1], 9), -t[3]))
         print(f"{len(tasks)} runs -> {outdir}", flush=True)
         t0 = time.time()
-        with Pool(a.workers) as pool:
+        with Pool(a.workers, maxtasksperchild=1) as pool:  # fresh process per run: see plumed_bridge (torch)
             for i, (ln, m, s, dt) in enumerate(pool.imap_unordered(_run_one, tasks, chunksize=1), 1):
                 if i % 20 == 0 or i == len(tasks):
                     print(f"[{i}/{len(tasks)}] {time.time() - t0:.0f}s  last: {ln} {m} s{s} ({dt:.1f}s)", flush=True)
