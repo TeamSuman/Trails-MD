@@ -48,6 +48,7 @@ class Record:
         self.params = params or {}
         self.segments: list[SegRec] = []
         self.steps_used = 0
+        self.extra: dict = {}  # method-specific payload (FV atlas: ``Atlas.to_json()``)
 
     def __len__(self):
         return len(self.segments)

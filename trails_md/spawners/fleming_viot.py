@@ -79,6 +79,18 @@ def gelman_rubin(buf) -> np.ndarray:
     return r
 
 
+#: window strides (in syncs) tried for decorrelation / settling diagnostics: a state with a slow internal
+#: mode needs a window longer than W consecutive syncs before walker means agree (R-hat -> 1)
+GR_STRIDES = (1, 2, 4, 8)
+
+
+def strided_window(hist, W, m):
+    """Last ``W`` entries of ``hist`` taken every ``m``-th (newest last), or None if not enough history."""
+    if len(hist) < (W - 1) * m + 1:
+        return None
+    return hist[::-1][::m][:W][::-1]
+
+
 def fv_observables(domain, F) -> np.ndarray:
     """(N, 3) observables for decorrelation diagnostics: d2, z_1, z_2 (padded with 0)."""
     F = np.atleast_2d(np.asarray(F, dtype=float))
@@ -174,9 +186,21 @@ def fv_sync(pop: FVPopulation, runner, domain, rng, sync_steps: int = 100, check
     elif phase == "dephase":
         F = runner.features(pop.handles)
         pop.gr_buf.append(fv_observables(domain, F))
-        del pop.gr_buf[:-gr_window]
+        del pop.gr_buf[:-((gr_window - 1) * GR_STRIDES[-1] + 1)]
+        ok = False
+        for m in GR_STRIDES:
+            w = strided_window(pop.gr_buf, gr_window, m)
+            if w is None:
+                continue
+            x = np.asarray(w)  # (W, N, n_obs)
+            sd = x.reshape(-1, x.shape[2]).std(0)
+            sd = np.where(sd > 1e-12, sd, 1.0)
+            # R-hat alone cannot see a transient shared by all walkers: also require no drift between window halves
+            drift_ok = float(np.max(np.abs(x[gr_window // 2:].mean((0, 1)) - x[: gr_window // 2].mean((0, 1))) / sd)) < 0.5
+            if drift_ok and bool(np.all(gelman_rubin(x) < gr_tol)):
+                ok = True
+                break
         if len(pop.gr_buf) >= gr_window:
-            ok = bool(np.all(gelman_rubin(np.asarray(pop.gr_buf)) < gr_tol))
             pop.gr_ok = pop.gr_ok + 1 if ok else 0
         if pop.gr_ok >= 2:
             pop.phase, pop.tau_dec = "qsd", pop.t_elapsed

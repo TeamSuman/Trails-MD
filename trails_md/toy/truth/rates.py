@@ -26,6 +26,7 @@ class RateTruth:
     start: int
     pop: np.ndarray
     name: str
+    core_of: Callable[[np.ndarray], np.ndarray] | None = None  # latent -> kinetic-basin label of its core, -1 outside all cores
 
 
 class _GridLabeler:
@@ -87,28 +88,33 @@ def _from_grid(land, n, name, to_grid=None, grid_land=None, start_x=None, cache=
     if cache is not None and cache.exists():
         z = np.load(cache)
         lab = _GridLabeler(z["bounds"], z["shape"], z["labels"], to_grid)
-        return RateTruth(z["K"], lab, int(z["start"]), z["pop"], name)
+        core = _GridLabeler(z["bounds"], z["shape"], z["core_labels"], to_grid) if "core_labels" in z.files else None
+        return RateTruth(z["K"], lab, int(z["start"]), z["pop"], name, core)
     gl = grid_land if grid_land is not None else land
     gen = GridGenerator(gl, n)
     part = basin_partition(gen)
-    K = basin_rates(gen, part)
+    K, det = basin_rates(gen, part, return_details=True)
+    core_lab = np.full(gen.n, -1, dtype=np.int64)
+    for b, c in enumerate(det["cores"]):
+        core_lab[np.asarray(c, bool).reshape(-1)] = b
     lab = _GridLabeler(gen.bounds, gen.shape, part.labels, to_grid)
+    core = _GridLabeler(gen.bounds, gen.shape, core_lab, to_grid)
     x0 = np.atleast_2d(land.start_state() if start_x is None else start_x)
     start = int(lab(x0)[0])
     if cache is not None:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(cache, K=K, labels=part.labels, bounds=gen.bounds, shape=np.asarray(gen.shape),
-                 pop=part.pop, start=start)
-    return RateTruth(K, lab, start, np.asarray(part.pop), name)
+        np.savez_compressed(cache, K=K, labels=part.labels, core_labels=core_lab.reshape(part.labels.shape),
+                            bounds=gen.bounds, shape=np.asarray(gen.shape), pop=part.pop, start=start)
+    return RateTruth(K, lab, start, np.asarray(part.pop), name, core)
 
 
 def rate_truth(land, cache_dir: Path | None = None) -> RateTruth | None:
     """Exact rate truth for ``land`` or None (golf_course_*, many_basin, unknown landscapes)."""
     name = getattr(land, "name", "")
     cache = None if cache_dir is None else Path(cache_dir) / f"{name}.npz"
-    if name == "double_well_1d":
+    if name.startswith("double_well_1d"):  # incl. double_well_1d_h5 / _h6
         return _from_grid(land, 800, name)
-    if name.startswith("muller_brown"):
+    if name.startswith("muller_brown"):  # incl. muller_brown_hot
         return _from_grid(land, 150, name)
     if name in ("hidden_barrier_mb", "hidden_barrier_mb_control"):
         return _from_grid(land, 40, name, cache=cache)

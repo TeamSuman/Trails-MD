@@ -49,3 +49,20 @@ def test_p_escape_true():
     p = p_escape_true(rt, {rt.start}, 1.0 / (-rt.K[rt.start, rt.start]))
     assert p == pytest.approx(1 - np.exp(-1), rel=1e-6)
     assert p_escape_true(rt, {1 - rt.start}, 1.0) == 1.0
+
+
+def test_fv_landscapes_have_rate_truth_and_are_not_in_bench_all():
+    from trails_md.toy.bench import _landscape_names
+    from trails_md.toy.landscapes import LANDSCAPES
+
+    for n in ("double_well_1d_h5", "double_well_1d_h6", "muller_brown_hot"):
+        assert n in LANDSCAPES and n not in _landscape_names()
+    for n, h in (("double_well_1d_h5", 5), ("double_well_1d_h6", 6)):
+        land = LANDSCAPES[n]()
+        rt = rate_truth(land)
+        assert land.name == n and rt.K.shape == (2, 2)
+        assert rt.K[0, 1] == pytest.approx(rate_truth(DoubleWell1D(h=h)).K[0, 1], rel=1e-9)
+        assert rt.core_of(np.array([[-1.0], [0.0], [1.0]])).tolist() == [0, -1, 1]
+    hot = LANDSCAPES["muller_brown_hot"]()
+    rt = rate_truth(hot)
+    assert hot.kT == 1.5 and rt.K.shape == (2, 2) and rt.K[0, 1] == pytest.approx(0.0118, rel=0.02)
