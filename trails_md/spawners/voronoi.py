@@ -38,7 +38,7 @@ class VoronoiSpawner(DensitySpawner):
 
     def sample(self, points: np.ndarray, top_n: int, history=None) -> list[int]:
         points = np.asarray(points, dtype=float)
-        cumulative_points = _cumulative_points(points, history)
+        cumulative_points = _cumulative_points(points, history, self.history_window)
         binner = VoronoiBinner(
             n_clusters=self.n_clusters,
             min_values=self.min_values,

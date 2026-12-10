@@ -26,7 +26,7 @@ class FPSSpawner(Spawner):
     def sample(self, points: np.ndarray, top_n: int, history=None) -> list:
         """Greedily selects the farthest points, optionally anchored near *target*."""
         points = np.asarray(points, dtype=float)
-        cumulative_points = _cumulative_points(points, history)
+        cumulative_points = _cumulative_points(points, history, self.history_window)
         n_points = len(cumulative_points)
         if n_points <= top_n:
             return list(range(n_points))
