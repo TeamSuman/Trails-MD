@@ -1,10 +1,13 @@
 """Baseline samplers (swarmlab/SPEC.md part C). Each ``run_<name>(land, budget_steps, rng, **params)``
 returns a ``swarmlab.harness.Record``."""
 
+from functools import partial
+
 from .fps import run_fps
 from .least_counts import run_least_counts
 from .pathgennie_escape import run_pathgennie_escape
 from .plain_md import run_plain_md
+from .trailsmd import run_trailsmd_density, run_trailsmd_fps
 from .wtmetad import WTMetaDBias, run_wtmetad_true_cvs
 
 BASELINES = {
@@ -13,7 +16,10 @@ BASELINES = {
     "fps": run_fps,
     "pathgennie_escape": run_pathgennie_escape,
     "wtmetad_true_cvs": run_wtmetad_true_cvs,
+    "trailsmd_density_obs": partial(run_trailsmd_density, cv="observed"),
+    "trailsmd_density_true": partial(run_trailsmd_density, cv="true"),
+    "trailsmd_fps_true": partial(run_trailsmd_fps, cv="true"),
 }
 
 __all__ = ["BASELINES", "WTMetaDBias", "run_plain_md", "run_least_counts", "run_fps", "run_pathgennie_escape",
-           "run_wtmetad_true_cvs"]
+           "run_wtmetad_true_cvs", "run_trailsmd_density", "run_trailsmd_fps"]
