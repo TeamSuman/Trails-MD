@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 from scipy import ndimage
 
-from swarmlab.landscapes import (LANDSCAPES, AnisotropicMB, EmbeddedSwitches, EntropicMaze, GolfCourse,
+from trails_md.toy.landscapes import (LANDSCAPES, AnisotropicMB, EmbeddedSwitches, EntropicMaze, GolfCourse,
                                  HiddenBarrierMB, HiddenBarrierMBControl, ManyBasin, MechanismSwitch,
                                  MullerBrown, finite_difference_gradient)
-from swarmlab.landscapes._util import descend, hessian_fd
+from trails_md.toy.landscapes._util import descend, hessian_fd
 
 NAMES = sorted(LANDSCAPES)
 

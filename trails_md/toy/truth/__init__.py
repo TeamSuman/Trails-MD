@@ -1,4 +1,4 @@
-"""Exact ground truth for swarmlab landscapes (grid generator for d <= 3,
+"""Exact ground truth for toy landscapes (grid generator for d <= 3,
 composition for separable landscapes). See grid.py, critical.py, compose.py."""
 
 from .compose import ProductTruth

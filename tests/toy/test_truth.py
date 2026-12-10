@@ -1,10 +1,10 @@
-"""Closed-form and convergence tests for swarmlab.truth (test-only landscapes)."""
+"""Closed-form and convergence tests for trails_md.toy.truth (test-only landscapes)."""
 
 import numpy as np
 import pytest
 
-from swarmlab.landscapes.base import Landscape
-from swarmlab.truth import (
+from trails_md.toy.landscapes.base import Landscape
+from trails_md.toy.truth import (
     GridGenerator, ProductTruth, basin_partition, basin_rates, committor,
     exit_eigenpair, mfpt, minima_and_saddles, stationary,
 )

@@ -13,7 +13,7 @@ class AnisotropicMB(MullerBrown):
 
     Let g(x, y) = (1 + tanh(1.5 (x - y + 0.7))) / 2 (0 near A, 1 near B). With
     ``rotated=False`` (default) D = D0 diag(1 + 4g, 5 - 4g): diagonal in (x, y), so the
-    grid reference of swarmlab.truth (which ignores off-diagonal D) is exact.
+    grid reference of trails_md.toy.truth (which ignores off-diagonal D) is exact.
     With ``rotated=True`` the same principal values are rotated by an angle
     theta(x, y) = 0.6 (x - y), giving full D tensors (the grid truth is then approximate).
     Both variants have an analytic ``div_diffusion``."""

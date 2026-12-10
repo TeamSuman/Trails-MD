@@ -23,7 +23,7 @@ def default_seg_steps(land, dt: float | None = None) -> int:
     return int(min(5000, max(100, steps)))
 
 
-#: Benchmark budgets (integrated walker-steps) per landscape for ``swarmlab.bench`` (filled from a
+#: Benchmark budgets (integrated walker-steps) per landscape for ``trails_md.toy.bench`` (filled from a
 #: plain-MD pilot, see results/phase0_baselines/README in the report). ``--quick`` uses QUICK_BUDGET.
 BENCH_BUDGET: dict[str, int] = {
     "muller_brown": 2_500_000,

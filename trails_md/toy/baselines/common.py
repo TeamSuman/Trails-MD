@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from swarmlab.harness import Sim
+from trails_md.toy.harness import Sim
 
 
 def make_sim(land, budget, rng, method, seed=None, scheme="overdamped", dt=None, gamma=None, stride=None,

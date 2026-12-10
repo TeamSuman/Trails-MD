@@ -1,5 +1,5 @@
-"""Baseline samplers (swarmlab/SPEC.md part C). Each ``run_<name>(land, budget_steps, rng, **params)``
-returns a ``swarmlab.harness.Record``."""
+"""Baseline samplers (trails_md/toy/SPEC.md part C). Each ``run_<name>(land, budget_steps, rng, **params)``
+returns a ``trails_md.toy.harness.Record``."""
 
 from functools import partial
 

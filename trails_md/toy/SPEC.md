@@ -1,4 +1,4 @@
-# swarmlab — Phase 0 specification
+# trails_md.toy -- Phase 0 specification (formerly swarmlab)
 
 Pure NumPy/SciPy lab for testing enhanced-sampling ideas on toy landscapes with
 exact ground truth, before anything is ported to Trails-MD. Plan:
@@ -9,18 +9,18 @@ Rules for every module
 - Python >= 3.10, numpy + scipy only (pytest for tests). No torch, no MD engines.
 - Vectorised over walkers: never loop over walkers in Python inside a time step.
 - Every random draw goes through an explicit `numpy.random.Generator` argument.
-- Tests in `swarmlab/tests/`, run with `PYTHONPATH=. pytest -q swarmlab/tests`
+- Tests in `tests/toy/`, run with `PYTHONPATH=. pytest -q tests/toy`
   from the repo root. The full suite must finish in < 3 minutes on 4 CPUs.
-- Do not touch `trails_md/` or anything outside `swarmlab/`.
-- The interface is `swarmlab/landscapes/base.py`; do not change it without
+- (Historical: written when the lab lived in `swarmlab/`; it now lives in `trails_md/toy/`.).
+- The interface is `trails_md/toy/landscapes/base.py`; do not change it without
   saying why in your final report.
 
-## A. Landscapes (`swarmlab/landscapes/`) and dynamics (`swarmlab/dynamics/`)
+## A. Landscapes (`trails_md/toy/landscapes/`) and dynamics (`trails_md/toy/dynamics/`)
 
 Landscapes (each a `Landscape` subclass; choose kT so the main barriers are
 8–12 kT unless stated; each must implement energy, gradient, basin_of, truth,
 start_state; minima/saddles of d<=3 landscapes may be filled by the truth
-solvers in part B — import `swarmlab.truth` lazily if you need them, or
+solvers in part B — import `trails_md.toy.truth` lazily if you need them, or
 hard-code values you verify by Newton refinement in a test):
 
 1. `MullerBrown` (2-D) and `WolfeQuapp` (2-D). Same forms as
@@ -62,7 +62,7 @@ hard-code values you verify by Newton refinement in a test):
    latent state, so dim = 15) as in the handoff doc §11.3. 32 basins = 2^5;
    basin_of from the signs of the 5 switch coordinates; edges = single flips.
 
-Dynamics (`swarmlab/dynamics/`):
+Dynamics (`trails_md/toy/dynamics/`):
 - `overdamped_step(land, x, dt, rng, extra_force=None)` — Euler–Maruyama, Ito,
   with drift -beta D grad V + div D, noise sqrt(2 dt) * chol(D(x)). When the
   landscape has constant diffusion, use the cheap path.
@@ -85,7 +85,7 @@ landscape for tests) reproduce the exact marginal (histogram, total variation
 < 0.03); BAOAB velocity variance = kT/m within 2 %; reproducibility with a
 fixed seed.
 
-## B. Exact ground truth (`swarmlab/truth/`)
+## B. Exact ground truth (`trails_md/toy/truth/`)
 
 For d <= 3 by a grid generator; for separable high-D landscapes by
 composition. Functions take a Landscape and return arrays on the grid.
@@ -121,7 +121,7 @@ D pi^2 / L^2 for both ends absorbing); harmonic well stationary density;
 grid-convergence test (committor at the MB saddle changes < 0.02 between two
 resolutions); stationary distribution reproduces Boltzmann exactly.
 
-## C. Harness, metrics, baselines (`swarmlab/harness/`, `swarmlab/baselines/`)
+## C. Harness, metrics, baselines (`trails_md/toy/harness/`, `trails_md/toy/baselines/`)
 
 - `Record`: append-only log of segments: for each segment its walker id,
   parent (segment id, frame index), start step in the global budget, frames
@@ -129,7 +129,7 @@ resolutions); stationary distribution reproduces Boltzmann exactly.
   see observed features.
 - Budget: total integrated steps across all walkers (`engine.steps_used`);
   every method (including probe/certification costs later) is charged.
-- Metrics (in `swarmlab/harness/metrics.py`), from a Record + Landscape:
+- Metrics (in `trails_md/toy/harness/metrics.py`), from a Record + Landscape:
   first-visit step per true basin; number of basins found at budget;
   Kaplan–Meier estimator over seeds with right-censoring; edge recall
   (observed transitions between basin labels within a segment, or across
@@ -147,8 +147,8 @@ resolutions); stationary distribution reproduces Boltzmann exactly.
   `wtmetad_true_cvs` (well-tempered metadynamics with Gaussians on
   `true_cvs`, bias factor 10, bias as `extra_force`; reference method).
   Use overdamped dynamics by default; every baseline must also run with BAOAB.
-- `swarmlab/bench.py`: CLI `python -m swarmlab.bench --landscapes ... --methods
+- `trails_md/toy/bench.py`: CLI `python -m trails_md.toy.bench --landscapes ... --methods
   ... --seeds 20 --budget ...` writing one JSON per (landscape, method, seed)
   and a summary table (median first-visit per basin, basins at budget, edge
-  recall, revisit, above-cap) to `swarmlab/results/`. Parallel over seeds
+  recall, revisit, above-cap) to `benchmarks/toy/results/`. Parallel over seeds
   with multiprocessing.
