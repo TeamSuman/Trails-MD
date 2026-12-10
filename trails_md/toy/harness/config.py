@@ -38,6 +38,9 @@ BENCH_BUDGET: dict[str, int] = {
     "curved_valley": 8_000_000,
     "anisotropic_mb": 2_500_000,
     "embedded_switches": 1_500_000,
+    "barrier_ladder": 2_500_000,
+    "decoy_trap": 2_500_000,
+    "devergne_2d": 2_000_000,
 }
 #: landscapes whose benchmark is run with fewer seeds to fit the wall-time limit
 BENCH_SEEDS_OVERRIDE = {"mechanism_switch": 10, "golf_course_10": 10, "curved_valley": 10}
