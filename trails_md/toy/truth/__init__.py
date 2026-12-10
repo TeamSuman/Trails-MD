@@ -15,7 +15,10 @@ from .grid import (
     stationary,
 )
 
+from .rates import RateTruth, p_escape_true, rate_truth
+
 __all__ = [
+    "RateTruth", "rate_truth", "p_escape_true",
     "GridGenerator", "Partition", "ExitResult", "ProductTruth", "stationary", "committor",
     "mfpt", "basin_partition", "basin_rates", "exit_eigenpair", "minima_and_saddles",
     "edges_from_saddles",
