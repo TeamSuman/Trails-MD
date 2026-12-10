@@ -49,7 +49,7 @@ BENCH_MAX_FRAMES = 6000
 #: (docs/fv_atlas_spec.md section 4). ``bench --fv-budgets`` uses this table for every listed landscape.
 FV_BUDGET: dict[str, int] = {
     "double_well_1d_h6": 10_000_000,
-    "muller_brown_hot": 20_000_000,
+    "muller_brown_hot": 60_000_000,  # certification needs ~4e7 (Gate B runs)
     "hidden_barrier_mb": 100_000_000,
     "hidden_barrier_mb_control": 40_000_000,
     "mechanism_switch": 400_000_000,
