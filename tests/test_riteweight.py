@@ -224,3 +224,85 @@ def test_clustering_assigns_each_point_to_its_nearest_centre():
     )
     np.testing.assert_array_equal(labels, brute)
     assert centres.shape[0] <= 7
+
+
+# ---------------------------------------------------------------------------
+# Clusters reached only as segment ends (frontier-heavy adaptive sampling)
+# ---------------------------------------------------------------------------
+
+
+def _chain_with_end_only_state(n=6000, seed=0):
+    """States 0,1 have starts; state 2 is only ever an END (a frontier state)."""
+    rng = np.random.default_rng(seed)
+    P = np.array([[0.70, 0.20, 0.10], [0.25, 0.70, 0.05]])
+    starts = rng.choice(2, size=n, p=[0.85, 0.15])  # wrong start distribution
+    ends = np.array([rng.choice(3, p=P[s]) for s in starts])
+    coord = np.array([0.0, 10.0, 20.0])
+    x0 = coord[starts] + rng.normal(0, 0.05, n)
+    x1 = coord[ends] + rng.normal(0, 0.05, n)
+    return x0.reshape(-1, 1), x1.reshape(-1, 1), starts, P
+
+
+def test_end_only_cluster_does_not_become_absorbing():
+    """A cluster reached only as a segment end used to get a self-loop, making it
+    absorbing: the dominant eigenvector sat on it, pi was 0 elsewhere and no weight
+    was ever updated. The stationary law must instead be taken on the recurrent core
+    (clusters with starts), here the chain conditioned on staying in {0, 1}."""
+    x0, x1, starts, P = _chain_with_end_only_state()
+    core = P[:, :2] / P[:, :2].sum(axis=1, keepdims=True)
+    target = exact_stationary(core)
+    res = riteweight(x0, x1, n_clusters=30, n_iterations=600, average_last=300, seed=0)
+    est = np.array([res.weights[starts == s].sum() for s in (0, 1)])
+    assert est == pytest.approx(target, abs=0.05)
+    assert res.weights.sum() == pytest.approx(1.0)
+
+
+def test_end_only_clusters_leave_weights_finite_and_normalised():
+    x0, x1, _, _ = _chain_with_end_only_state(n=500, seed=2)
+    res = riteweight(x0, x1, n_clusters=40, n_iterations=60, average_last=20, seed=1)
+    assert np.all(np.isfinite(res.weights)) and res.weights.sum() == pytest.approx(1.0)
+
+
+def _double_well_frontier_segments(seed, n=4000, lag=300, dt=0.005):
+    """Overdamped 2-D double well V = 2(x^2-1)^2 + 2 y^2 (kT = 1). Starts are
+    frontier-heavy: 85% uniform over the barrier/shoulder box, 3% left basin, the
+    rest right basin, so ends frequently spill into start-free clusters."""
+    rng = np.random.default_rng(seed)
+    m = int(n * 0.85)
+    kl = int(n * 0.03)
+    kr = n - m - kl
+    s = np.vstack(
+        [
+            np.c_[rng.uniform(-1.4, 1.4, m), rng.uniform(-0.8, 0.8, m)],
+            rng.normal(size=(kr, 2)) * 0.35 + [1.0, 0.0],
+            rng.normal(size=(kl, 2)) * 0.35 + [-1.0, 0.0],
+        ]
+    )
+    x = s.copy()
+    for _ in range(lag):
+        grad = np.stack([8 * x[:, 0] * (x[:, 0] ** 2 - 1), 4 * x[:, 1]], axis=1)
+        x = x - grad * dt + np.sqrt(2 * dt) * rng.normal(size=x.shape)
+    return s, x
+
+
+def _double_well_left_population():
+    g = np.linspace(-4, 4, 801)
+    X, Y = np.meshgrid(g, g, indexing="ij")
+    p = np.exp(-(2 * (X**2 - 1) ** 2 + 2 * Y**2))
+    return p[X < 0].sum() / p.sum()
+
+
+def test_double_well_frontier_heavy_basin_population():
+    exact = _double_well_left_population()
+    errs = []
+    for ds in range(6):
+        s, e = _double_well_frontier_segments(ds)
+        for sd in range(2):
+            res = riteweight(
+                s, e, n_clusters=60, n_iterations=300, average_last=100, seed=sd
+            )
+            errs.append(res.weights[s[:, 0] < 0].sum() - exact)
+    rms = float(np.sqrt(np.mean(np.square(errs))))
+    # 1.0.0 behaviour (end-only clusters absorbing): rms ~0.092 on this data set;
+    # fixed: ~0.070.
+    assert rms < 0.08, f"basin-population rms error {rms:.3f}"
