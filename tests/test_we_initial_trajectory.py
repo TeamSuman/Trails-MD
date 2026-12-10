@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.abc
 import importlib.machinery
+import importlib.util
 import sys
 from types import SimpleNamespace
 from unittest import mock
@@ -26,9 +27,17 @@ import pytest
 _ROOTS = ("MDAnalysis", "sklearn", "deeptime", "openmm", "torch", "shapely")
 
 
+def _missing_roots():
+    """Only the heavy packages that are really absent get stubbed."""
+    return tuple(r for r in _ROOTS if importlib.util.find_spec(r) is None)
+
+
 class _StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def __init__(self, roots):
+        self.roots = tuple(roots)
+
     def find_spec(self, name, path, target=None):
-        if name.split(".")[0] in _ROOTS:
+        if name.split(".")[0] in self.roots:
             return importlib.machinery.ModuleSpec(name, self, is_package=True)
         return None
 
@@ -46,8 +55,9 @@ class _StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 @pytest.fixture
 def core_module():
-    before = set(sys.modules)
-    finder = _StubFinder()
+    roots = _missing_roots()
+    finder = _StubFinder(roots)
+    had_core = "trails_md.core" in sys.modules
     sys.meta_path.insert(0, finder)
     try:
         import trails_md.core as core
@@ -55,8 +65,14 @@ def core_module():
         yield core
     finally:
         sys.meta_path.remove(finder)
-        for name in set(sys.modules) - before:
-            del sys.modules[name]
+        # Remove only the stubs this fixture created (never a real module), plus
+        # trails_md.core if we imported it, since it is bound to those stubs.
+        for name in list(sys.modules):
+            mod = sys.modules[name]
+            if getattr(mod, "__loader__", None) is finder:
+                del sys.modules[name]
+        if not had_core and roots:
+            sys.modules.pop("trails_md.core", None)
 
 
 def _fake_core(spawner, n_frames, n_walkers):
@@ -106,3 +122,5 @@ def test_we_initial_trajectory_does_not_freeze_spawner_state(core_module):
     # the initial frames are still injected into permanent history
     assert -1 in fake.history
     assert len(fake.history[-1]["spawn_indices"]) == n_walkers
+    expected = [int(i) for i in np.linspace(0, n_frames - 1, n_walkers, dtype=int)]
+    assert [int(i) for i in fake.history[-1]["spawn_indices"]] == expected

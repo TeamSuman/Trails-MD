@@ -246,7 +246,7 @@ def _chain_with_end_only_state(n=6000, seed=0):
 def test_end_only_cluster_does_not_become_absorbing():
     """A cluster reached only as a segment end used to get a self-loop, making it
     absorbing: the dominant eigenvector sat on it, pi was 0 elsewhere and no weight
-    was ever updated. The stationary law must instead be taken on the recurrent core
+    was ever updated. The stationary law must instead be taken on the largest connected set
     (clusters with starts), here the chain conditioned on staying in {0, 1}."""
     x0, x1, starts, P = _chain_with_end_only_state()
     core = P[:, :2] / P[:, :2].sum(axis=1, keepdims=True)
@@ -303,6 +303,45 @@ def test_double_well_frontier_heavy_basin_population():
             )
             errs.append(res.weights[s[:, 0] < 0].sum() - exact)
     rms = float(np.sqrt(np.mean(np.square(errs))))
-    # 1.0.0 behaviour (end-only clusters absorbing): rms ~0.092 on this data set;
-    # fixed: ~0.070.
+    # Improvement indicator, not an accuracy proof: 1.0.0 behaviour (end-only clusters
+    # absorbing) gives rms ~0.092 on this data set; fixed ~0.070 (threshold 0.08).
+    # The estimate still carries the bias of dropping transitions that leave the set.
     assert rms < 0.08, f"basin-population rms error {rms:.3f}"
+
+
+def _chain_plus_isolated(n_iso=200):
+    """The end-only-state chain plus segments that start at 30 and end at 40: their
+    start cluster has an outgoing edge but is never reachable from, nor returns to,
+    the main chain, so it can never be in the largest strongly connected set."""
+    x0, x1, _, _ = _chain_with_end_only_state(n=800, seed=3)
+    iso0 = np.full((n_iso, 1), 30.0)
+    iso1 = np.full((n_iso, 1), 40.0)
+    return np.vstack([x0, iso0]), np.vstack([x1, iso1]), np.arange(len(x0), len(x0) + n_iso)
+
+
+def test_in_core_fraction_is_one_for_fully_connected_data():
+    rng = np.random.default_rng(0)
+    x0 = rng.normal(size=(300, 1))
+    x1 = x0 + rng.normal(scale=0.1, size=x0.shape)
+    res = riteweight(x0, x1, n_clusters=1, n_iterations=10, average_last=5, seed=0)
+    assert res.in_core_fraction.shape == (300,)
+    np.testing.assert_allclose(res.in_core_fraction, 1.0)
+
+
+def test_outside_keep_retains_weight_and_zero_drops_it():
+    x0, x1, iso = _chain_plus_isolated()
+    kw = dict(n_clusters=60, n_iterations=120, average_last=60, seed=0)
+    keep = riteweight(x0, x1, **kw)
+    zero = riteweight(x0, x1, outside="zero", **kw)
+    assert np.all(keep.in_core_fraction[iso] == 0.0)
+    assert np.all(keep.weights[iso] > 0)
+    np.testing.assert_array_equal(zero.weights[iso], 0.0)
+    assert zero.weights.sum() == pytest.approx(1.0)
+    assert keep.weights.sum() == pytest.approx(1.0)
+    assert np.all(zero.weights[:-len(iso)] >= 0)
+
+
+def test_outside_argument_is_validated():
+    x = np.zeros((5, 1))
+    with pytest.raises(ValueError, match="outside"):
+        riteweight(x, x, outside="drop")
