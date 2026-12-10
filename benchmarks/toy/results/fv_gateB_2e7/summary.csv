@@ -1,0 +1,2 @@
+landscape,method,n_seeds,budget,n_basins,found_median,found_q25,found_q75,found_mean,edge_recall_mean,revisit_mean,above_cap_mean,km_median_first_visit,wall_run_mean
+muller_brown_hot,fv_atlas_obs,3,20000000,3,3.0,3.0,3.0,3.0,1.0,0.7367595968799675,0.0,0;192000;409600,25.549736102422077
