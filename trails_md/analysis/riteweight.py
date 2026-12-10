@@ -34,14 +34,26 @@ Frontier-heavy data (end-only and transient clusters)
 Adaptive sampling restarts from the frontier, so many clusters are reached only as
 segment *ends* and have no outgoing segments. The transition matrix is therefore
 built on, and its stationary distribution taken over, the largest strongly connected
-set of clusters that have outgoing starts (``scipy.sparse.csgraph``); transitions
-leaving that set are conditioned away. Giving end-only clusters a self-loop would
-make them absorbing (degenerate unit eigenvalue, pi = 0 for every cluster that can
-actually be updated). Clusters outside the recurrent set keep their current weights
-for that iteration; weight inside the set is rescaled to pi times the weight the set
-already holds, so total weight is conserved. The estimate is thus the stationary
-law of the chain restricted to well-sampled recurrent states: it says nothing about
-the probability of regions only ever reached as ends.
+set of clusters that have outgoing starts (``scipy.sparse.csgraph``). Giving end-only
+clusters a self-loop would make them absorbing (degenerate unit eigenvalue, pi = 0
+for every cluster that can actually be updated). Weight inside the set is rescaled
+to pi times the weight the set already holds, so total weight is conserved.
+
+Caveats of restricting to the largest strongly connected set (which is *not* closed:
+edges may leave it):
+
+* Transitions that leave the set are dropped and each row is renormalised over the
+  set. This is standard (deeptime / PyEMMA do the same) but it biases the stationary
+  weight *down* for clusters that leak more probability out of the set than others.
+  The estimate is the stationary law of the chain conditioned on staying in the
+  set; it says nothing about regions only ever reached as ends.
+* Segments whose start cluster is outside the set keep their previous weight for
+  that iteration (``outside="keep"``, the default). ``RiteWeightResult.
+  in_core_fraction`` reports, per segment, how often its start was in the set, so
+  callers can see which weights the chain actually informed. ``outside="zero"``
+  instead gives such segments zero weight in that iteration's weight vector (which is
+  renormalised); the running weights used for the next update are not zeroed, so a
+  segment that is only occasionally outside is not permanently lost.
 
 The key algorithmic device is that the clustering is *re-randomised every
 iteration*. Segments that shared a cluster (and so kept fixed relative
@@ -81,12 +93,17 @@ class RiteWeightResult:
         convergence rather than assume it.
     n_clusters:
         Cluster count used for each random discretisation.
+    in_core_fraction:
+        Per segment, the fraction of iterations in which its start cluster was in
+        the largest strongly connected set (1 for fully connected data). Segments
+        with a low value were not (or rarely) informed by the stationary update.
     """
 
     weights: np.ndarray
     n_iterations: int
     weight_drift: np.ndarray = field(repr=False)
     n_clusters: int = 0
+    in_core_fraction: np.ndarray = field(default_factory=lambda: np.zeros(0), repr=False)
 
     @property
     def converged(self) -> bool:
@@ -154,7 +171,7 @@ def _stationary_distribution(T: np.ndarray) -> np.ndarray:
     return v / s
 
 
-def _recurrent_core(
+def _largest_connected_set(
     start_labels: np.ndarray,
     end_labels: np.ndarray,
     k: int,
@@ -162,14 +179,14 @@ def _recurrent_core(
     weights: np.ndarray,
 ) -> np.ndarray:
     """Boolean mask over clusters: the largest strongly connected set of clusters
-    that have outgoing starts (``w_cluster > 0``).
+    that have outgoing starts (``w_cluster > 0``). The set need not be closed: edges
+    may leave it, and are dropped by the caller.
 
     Only transitions between such clusters count as edges. A cluster that is reached
     only as a segment end has no outgoing row in T; giving it a self-loop (as the
     naive construction does) makes it absorbing, adds a degenerate unit eigenvalue and
-    drives the stationary distribution onto it. Transient clusters (can leave but not
-    be re-entered from the core) likewise have stationary weight zero, so they are
-    excluded rather than silently zeroed. "Largest" is by number of segment starts
+    drives the stationary distribution onto it. Clusters that can leave but not be
+    re-entered likewise fall outside the set. "Largest" is by number of segment starts
     inside the set, which is what matters for the update.
     """
     has_out = w_cluster > 0
@@ -179,7 +196,7 @@ def _recurrent_core(
     )
     _, comp = connected_components(graph, directed=True, connection="strong")
     comp = np.where(has_out, comp, -1)
-    # A singleton component is recurrent only if it has a self-transition; otherwise
+    # A singleton component is kept only if it has a self-transition; otherwise
     # it is a transient pass-through with an empty row in the restricted T.
     size = np.bincount(comp[comp >= 0], minlength=k)
     selfloop = np.zeros(k, dtype=bool)
@@ -204,6 +221,7 @@ def riteweight(
     learning_rate: float = 1.0,
     average_last: int = 1000,
     seed: int | None = None,
+    outside: str = "keep",
 ) -> RiteWeightResult:
     """Reweight trajectory segments toward the stationary distribution.
 
@@ -234,6 +252,11 @@ def riteweight(
         suppresses noise from the random clustering.
     seed:
         Seed for the clustering RNG, for reproducibility.
+    outside:
+        What to do with segments whose start cluster is outside the largest
+        strongly connected set in a given iteration. ``"keep"`` (default): they
+        keep their previous weight. ``"zero"``: they get zero weight in that
+        iteration's weight vector, which is renormalised to the same total.
 
     Returns
     -------
@@ -250,6 +273,8 @@ def riteweight(
             "start_features and end_features must have the same shape; got "
             f"{start_features.shape} and {end_features.shape}"
         )
+    if outside not in ("keep", "zero"):
+        raise ValueError(f"outside must be 'keep' or 'zero'; got {outside!r}")
     if n_clusters < 1:
         raise ValueError(f"n_clusters must be >= 1; got {n_clusters}")
     if n_iterations < 1:
@@ -274,6 +299,7 @@ def riteweight(
     drift = np.empty(n_iterations)
     accum = np.zeros(n_segments)
     n_accum = 0
+    in_core_count = np.zeros(n_segments)
     keep_from = max(0, n_iterations - average_last)
 
     for it in range(n_iterations):
@@ -284,8 +310,10 @@ def riteweight(
 
         w_cluster = np.zeros(k)
         np.add.at(w_cluster, start_labels, weights)
-        core = _recurrent_core(start_labels, end_labels, k, w_cluster, weights)
+        core = _largest_connected_set(start_labels, end_labels, k, w_cluster, weights)
 
+        in_set = core[start_labels]
+        in_core_count += in_set
         ratio = np.ones(k)
         if core.sum() >= 1:
             # Transition matrix restricted to the largest strongly connected set of
@@ -330,7 +358,15 @@ def riteweight(
         weights = new_weights
 
         if it >= keep_from:
-            accum += weights
+            if outside == "zero":
+                # Per-iteration view only: the running weights keep their values so a
+                # segment outside the set now is not lost for later iterations.
+                eff = np.where(in_set, weights, 0.0)
+                eff_total = eff.sum()
+                eff = eff / eff_total if eff_total > 0 else weights
+                accum += eff
+            else:
+                accum += weights
             n_accum += 1
 
     final = accum / n_accum if n_accum else weights
@@ -340,4 +376,5 @@ def riteweight(
         n_iterations=n_iterations,
         weight_drift=drift,
         n_clusters=n_clusters,
+        in_core_fraction=in_core_count / n_iterations,
     )

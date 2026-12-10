@@ -36,9 +36,30 @@ def test_spawner_indices_stay_inside_windowed_pool(name, window):
     if name == "voronoi":
         kwargs["n_clusters"] = 4
     spawner = SpawnerFactory.get(name, **kwargs)
-    idx = spawner.sample(points, 4, history)
+    # Record the exact candidate array the spawner scores/selects from, so we can check
+    # pool[idx] by value and not merely that indices are in range.
+    seen = {}
+    mod = __import__(f"trails_md.spawners.{name}", fromlist=["x"])
+    orig = mod._cumulative_points
+
+    def recording(pts, hist, win=None):
+        out = orig(pts, hist, win)
+        seen["pool"] = np.array(out, copy=True)
+        return out
+
+    setattr(mod, "_cumulative_points", recording)
+    try:
+        idx = spawner.sample(points, 4, history)
+    finally:
+        setattr(mod, "_cumulative_points", orig)
     assert len(idx) == 4
     assert max(idx) < n_pool, f"{name}: index {max(idx)} outside windowed pool {n_pool}"
+    # The pool the spawner used must be core's windowed pool: windowed history, then
+    # the current frames, in that order.
+    expected_pool = np.vstack(
+        [history[i]["projection"] for i in pooled] + [points]
+    )
+    np.testing.assert_array_equal(seen["pool"], expected_pool)
 
 
 def test_fps_window_zero_selects_only_current_frames():

@@ -4,6 +4,33 @@ All notable changes to Trails-MD are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`history_window` now applies to every spawner's pool.** FPS, LOF, Voronoi, MSM
+  and WE built their candidate pool from the full cumulative history, so with
+  `history_window` set their spawn indices pointed at different frames (or beyond
+  the pool) from the windowed pool `core.py` maps them through. They now use the
+  same `pooled_history_iterations` window.
+- **RiteWeight no longer lets frontier-only clusters absorb the stationary
+  distribution.** The transition matrix is built on the largest strongly connected
+  set of clusters that have outgoing starts (`_largest_connected_set`). Transitions
+  leaving the set are dropped (as in deeptime/PyEMMA), which biases stationary weight
+  down for clusters that leak more out of the set; segments starting outside it keep
+  their previous weight. New `RiteWeightResult.in_core_fraction` reports how often
+  each segment's start was in the set, and `outside="zero"` optionally gives such
+  segments zero weight per iteration instead.
+- **WE no longer runs the spawner on the `initial_trajectory`.** That call froze
+  `basis_cv` from a bogus "endpoint", booked a flux for the initial frames and
+  overwrote the walker weights. WE now starts from evenly spaced frames.
+  Fixed-seed WE runs that use `initial_trajectory` therefore start from different
+  frames than before and the WE RNG stream shifts (the spawner RNG is no longer
+  consumed at start-up), so results are not reproducible against earlier versions.
+  **WE checkpoints written before this fix carry a corrupted `basis_cv`, `weights`
+  and `flux_history` and must be restarted, not resumed.** (The spawner state has no
+  version field, so a resume does not warn.)
+
 ## [1.2.0] — 2026-11-30
 
 ### Fixed
