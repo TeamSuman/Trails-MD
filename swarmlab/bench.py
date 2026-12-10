@@ -37,7 +37,7 @@ def _run_one(task):
     from swarmlab.harness import metrics
     from swarmlab.landscapes import LANDSCAPES
 
-    name, method, seed, budget, scheme, path, max_frames = task
+    name, method, seed, budget, scheme, path, max_frames, do_rw = task
     t0 = time.time()
     land = LANDSCAPES[name]()
     rng = np.random.default_rng(np.random.SeedSequence([seed, zlib.crc32(name.encode()), zlib.crc32(method.encode())]))
@@ -46,6 +46,12 @@ def _run_one(task):
     summ = metrics.summarize(rec, land, budget=budget, max_frames=max_frames)
     out = dict(landscape=name, method=method, seed=seed, scheme=scheme, wall_run=t1 - t0,
                wall_score=time.time() - t1, n_segments=len(rec), params=rec.params, **summ)
+    if do_rw:
+        from swarmlab.harness import reweight
+
+        t2 = time.time()
+        out["reweight"] = reweight.analyze(rec, land, seed=seed)
+        out["wall_reweight"] = time.time() - t2
     Path(path).write_text(json.dumps(out))
     return name, method, seed, time.time() - t0
 
@@ -101,8 +107,54 @@ def summarize_dir(outdir: Path):
         ks = r["km_median_first_visit"].split(";")
         shown = ", ".join(f"{i}:{k}" for i, k in enumerate(ks[:8])) + (" ..." if len(ks) > 8 else "")
         lines.append(f"- {r['landscape']} / {r['method']}: {shown}")
+    lines += _reweight_section(groups, outdir)
     (outdir / "summary.md").write_text("\n".join(lines) + "\n")
     return rows
+
+
+def _med_iqr(v, nd=2):
+    v = np.array([x for x in v if x is not None and np.isfinite(x)], float)
+    if len(v) == 0:
+        return "-"
+    return f"{np.median(v):.{nd}f} [{np.percentile(v, 25):.{nd}f}, {np.percentile(v, 75):.{nd}f}]"
+
+
+def _reweight_section(groups, outdir):
+    """Median [IQR] table of post-hoc reweighting / crude-MSM scores (runs carrying a 'reweight' entry)."""
+    keys = ["macro_recovered", "macro_spurious", "macro_n", "pop_err_frames", "pop_err_msm", "fes_rmse", "ess_frac"]
+    rows, out = [], []
+    for (ln, m), rs in sorted(groups.items()):
+        rs = [r for r in rs if "reweight" in r]
+        if not rs:
+            continue
+        row = dict(landscape=ln, method=m, n_seeds=len(rs), n_basins=rs[0]["n_basins"], weights=rs[0]["reweight"]["weights"],
+                   found=_med_iqr([r["n_found"] for r in rs], 0))
+        for sp in ("true", "obs"):
+            for k in keys:
+                row[f"{sp}_{k}"] = _med_iqr([r["reweight"][sp].get(k) for r in rs], 0 if k.startswith("macro") else 3)
+        rows.append(row)
+    if not rows:
+        return []
+    import csv as _csv
+    with open(outdir / "reweight_summary.csv", "w", newline="") as f:
+        w = _csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    out += ["", "## Post-hoc reweighting + crude MSM (median [Q1, Q3] over seeds)", "",
+            "weights: RiteWeight (unbiased methods) or WTMetaD final-bias. MSM: k-means microstates, lag 1 frame, spectral "
+            "lumping. rec/spur = true basins matched by a macrostate (>=70 % weighted purity) / unmatched macrostates. "
+            "popTV = total-variation error of basin populations (reweighted frames | MSM stationary); FES = RMSE in kT over "
+            "sampled bins with exact F < 10 kT (d<=3; `-` otherwise).", ""]
+    for sp, title in (("true", "MSM / FES on true CVs"), ("obs", "MSM / FES on observed features")):
+        out += [f"### {title}", "",
+                "| landscape | method | seeds | basins found | macro rec | macro spur | popTV frames | popTV MSM | FES RMSE | ESS frac |",
+                "|---|---|---|---|---|---|---|---|---|---|"]
+        for r in rows:
+            out.append(f"| {r['landscape']} | {r['method']} | {r['n_seeds']} | {r['found']} / {r['n_basins']} | "
+                       f"{r[sp + '_macro_recovered']} | {r[sp + '_macro_spurious']} | {r[sp + '_pop_err_frames']} | "
+                       f"{r[sp + '_pop_err_msm']} | {r[sp + '_fes_rmse']} | {r[sp + '_ess_frac']} |")
+        out.append("")
+    return out
 
 
 def main(argv=None):
@@ -121,6 +173,7 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="rerun even if the JSON exists")
     ap.add_argument("--seeds-for", nargs="*", default=[], metavar="LANDSCAPE=N", help="per-landscape seed override")
     ap.add_argument("--max-frames", type=int, default=config.BENCH_MAX_FRAMES)
+    ap.add_argument("--reweight", action="store_true", help="also run harness.reweight.analyze on every run")
     ap.add_argument("--summary-only", action="store_true")
     ap.add_argument("--out", default=None, help="results root (default swarmlab/results)")
     a = ap.parse_args(argv)
@@ -151,10 +204,10 @@ def main(argv=None):
             for s in range(min(over.get(ln, seeds), seeds)):
                 p = outdir / "runs" / f"{ln}__{m}__s{s}.json"
                 if a.force or not p.exists():
-                    tasks.append((ln, m, s, budget, a.scheme, str(p), a.max_frames))
+                    tasks.append((ln, m, s, budget, a.scheme, str(p), a.max_frames, a.reweight))
     if not a.summary_only and tasks:
         # slowest method first so the pool stays busy
-        order = {"wtmetad_true_cvs": 0, "fps": 1, "least_counts": 2, "pathgennie_escape": 3, "plain_md": 4}
+        order = {"mechanism_switch": 0, "wtmetad_true_cvs": 0, "fps": 1, "least_counts": 2, "pathgennie_escape": 3, "plain_md": 4}
         tasks.sort(key=lambda t: (order.get(t[1], 9), -t[3]))
         print(f"{len(tasks)} runs -> {outdir}", flush=True)
         t0 = time.time()
