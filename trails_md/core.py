@@ -1376,12 +1376,26 @@ class TrailsMDCore:
         lap("extract_s")
 
         expected_frames = self.config.spawning.step // self.config.spawning.stride
+        # Spawners that carry walker weights (WE) stamp them on the frame lineage.
+        frame_weights = getattr(self.spawner, "weights", None)
+        if frame_weights is not None:
+            frame_weights = np.asarray(frame_weights, dtype=float).ravel()
+            live_idx = getattr(self, "_live_walker_indices", None)
+            if live_idx is not None:
+                try:
+                    frame_weights = frame_weights[list(live_idx)]
+                except IndexError:
+                    frame_weights = None
+            if frame_weights is not None and len(frame_weights) != len(trajectories):
+                frame_weights = None
         current_frame_records = build_frame_records(
             iteration=self.iteration,
             trajectories=trajectories,
             points=np.asarray(points),
             walker_parents=self.walker_parents,
             expected_frames=expected_frames,
+            walker_weights=frame_weights,
+            weight_kind="we" if frame_weights is not None else None,
         )
         self._prune_unusable_history_trajectories()
         # Hand the MSM-guided spawner the previous iteration's MSM + its clustering
