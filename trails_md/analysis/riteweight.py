@@ -29,6 +29,20 @@ Two consequences follow, and both are limitations worth stating plainly:
   must never straddle a respawn boundary -- the same constraint that governs
   the time-lagged CV estimators.
 
+Frontier-heavy data (end-only and transient clusters)
+-----------------------------------------------------
+Adaptive sampling restarts from the frontier, so many clusters are reached only as
+segment *ends* and have no outgoing segments. The transition matrix is therefore
+built on, and its stationary distribution taken over, the largest strongly connected
+set of clusters that have outgoing starts (``scipy.sparse.csgraph``); transitions
+leaving that set are conditioned away. Giving end-only clusters a self-loop would
+make them absorbing (degenerate unit eigenvalue, pi = 0 for every cluster that can
+actually be updated). Clusters outside the recurrent set keep their current weights
+for that iteration; weight inside the set is rescaled to pi times the weight the set
+already holds, so total weight is conserved. The estimate is thus the stationary
+law of the chain restricted to well-sampled recurrent states: it says nothing about
+the probability of regions only ever reached as ends.
+
 The key algorithmic device is that the clustering is *re-randomised every
 iteration*. Segments that shared a cluster (and so kept fixed relative
 weights) in one iteration are separated in the next, so the fixed point is
@@ -42,6 +56,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 __all__ = ["riteweight", "RiteWeightResult"]
 
@@ -138,6 +154,46 @@ def _stationary_distribution(T: np.ndarray) -> np.ndarray:
     return v / s
 
 
+def _recurrent_core(
+    start_labels: np.ndarray,
+    end_labels: np.ndarray,
+    k: int,
+    w_cluster: np.ndarray,
+    weights: np.ndarray,
+) -> np.ndarray:
+    """Boolean mask over clusters: the largest strongly connected set of clusters
+    that have outgoing starts (``w_cluster > 0``).
+
+    Only transitions between such clusters count as edges. A cluster that is reached
+    only as a segment end has no outgoing row in T; giving it a self-loop (as the
+    naive construction does) makes it absorbing, adds a degenerate unit eigenvalue and
+    drives the stationary distribution onto it. Transient clusters (can leave but not
+    be re-entered from the core) likewise have stationary weight zero, so they are
+    excluded rather than silently zeroed. "Largest" is by number of segment starts
+    inside the set, which is what matters for the update.
+    """
+    has_out = w_cluster > 0
+    keep = has_out[start_labels] & has_out[end_labels] & (weights > 0)
+    graph = coo_matrix(
+        (np.ones(int(keep.sum())), (start_labels[keep], end_labels[keep])), shape=(k, k)
+    )
+    _, comp = connected_components(graph, directed=True, connection="strong")
+    comp = np.where(has_out, comp, -1)
+    # A singleton component is recurrent only if it has a self-transition; otherwise
+    # it is a transient pass-through with an empty row in the restricted T.
+    size = np.bincount(comp[comp >= 0], minlength=k)
+    selfloop = np.zeros(k, dtype=bool)
+    selfloop[start_labels[keep & (start_labels == end_labels)]] = True
+    singleton_bad = (comp >= 0) & (size[np.maximum(comp, 0)] == 1) & ~selfloop
+    comp = np.where(singleton_bad, -1, comp)
+    valid = comp >= 0
+    if not valid.any():
+        return np.zeros(k, dtype=bool)
+    # Rank components by starts held, not by cluster count.
+    mass = np.bincount(comp[valid], weights=np.bincount(start_labels, minlength=k)[valid])
+    return comp == int(np.argmax(mass))
+
+
 def riteweight(
     start_features: np.ndarray,
     end_features: np.ndarray,
@@ -226,26 +282,38 @@ def riteweight(
         end_labels = labels[n_segments:]
         k = int(labels.max()) + 1
 
-        # Weighted transition counts between clusters, then row-normalise.
-        counts = np.zeros((k, k))
-        np.add.at(counts, (start_labels, end_labels), weights)
-        row = counts.sum(axis=1)
-        occupied = row > 0
-        T = np.zeros((k, k))
-        T[occupied] = counts[occupied] / row[occupied, None]
-        # Unvisited clusters get a self-transition so T stays a stochastic
-        # matrix; they carry no weight and cannot affect the update below.
-        T[~occupied, ~occupied] = 1.0
-
-        pi = _stationary_distribution(T)
-
-        # Rescale each cluster's total weight to pi_I, leaving the relative
-        # weights of segments inside a cluster untouched (Eq. 2 of the paper).
         w_cluster = np.zeros(k)
         np.add.at(w_cluster, start_labels, weights)
+        core = _recurrent_core(start_labels, end_labels, k, w_cluster, weights)
+
         ratio = np.ones(k)
-        good = (w_cluster > 0) & (pi > 0)
-        ratio[good] = pi[good] / w_cluster[good]
+        if core.sum() >= 1:
+            # Transition matrix restricted to the largest strongly connected set of
+            # clusters with outgoing starts; rows renormalised over that set
+            # (transitions leaving it are conditioned away). Its stationary
+            # distribution is unique.
+            idx = -np.ones(k, dtype=np.int64)
+            idx[core] = np.arange(int(core.sum()))
+            inside = core[start_labels] & core[end_labels]
+            m = int(core.sum())
+            counts = np.zeros((m, m))
+            np.add.at(
+                counts, (idx[start_labels[inside]], idx[end_labels[inside]]),
+                weights[inside],
+            )
+            T = counts / counts.sum(axis=1, keepdims=True)
+            pi = _stationary_distribution(T)
+
+            # Rescale each core cluster's total weight to pi_I times the weight the
+            # core already holds, leaving relative weights inside a cluster (Eq. 2
+            # of the paper) and everything OUTSIDE the core untouched, so total
+            # weight is conserved and clusters the chain cannot speak for keep
+            # their prior weight instead of being zeroed.
+            w_core = w_cluster[core]
+            good = (w_core > 1e-250) & (pi > 0)  # guard denormal underflow
+            r = np.ones(m)
+            r[good] = pi[good] * w_core.sum() / w_core[good]
+            ratio[core] = r
         if learning_rate != 1.0:
             ratio = ratio**learning_rate
 
