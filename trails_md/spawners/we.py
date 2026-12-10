@@ -122,7 +122,7 @@ class WESpawner(Spawner):
         points = np.asarray(points, dtype=float)
         if len(points) == 0:
             raise ValueError("Cannot run WE on an empty point cloud.")
-        cumulative = _cumulative_points(points, history)
+        cumulative = _cumulative_points(points, history, self.history_window)
         offset = len(cumulative) - len(points)  # current frames start here
 
         # Endpoint frame of each live walker. Frames are laid out contiguously per

@@ -80,7 +80,7 @@ class MSMSpawner(Spawner):
         points = np.asarray(points, dtype=float)
         if len(points) == 0:
             raise ValueError("Cannot sample MSM points from an empty point cloud.")
-        cumulative = _cumulative_points(points, history)
+        cumulative = _cumulative_points(points, history, self.history_window)
         if cumulative.ndim == 1:
             cumulative = cumulative.reshape(-1, 1)
         if len(cumulative) == 1:
