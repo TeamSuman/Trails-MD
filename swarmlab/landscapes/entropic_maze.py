@@ -44,6 +44,9 @@ class EntropicMaze(Landscape):
     goal_sigma = 0.5
     wall_k = 20.0
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 1.2e-4
+
     def __init__(self):
         self._truth = None
 

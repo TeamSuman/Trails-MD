@@ -1,0 +1,171 @@
+"""Benchmark CLI: ``python -m swarmlab.bench --landscapes ... --methods ... --seeds 20 --budget N``.
+
+One JSON per (landscape, method, seed) under ``swarmlab/results/<tag>/runs/``; afterwards
+``summary.md`` and ``summary.csv`` are (re)built from every JSON in that directory, so a run can be
+resumed or extended (existing JSON is skipped unless ``--force``). Parallel over all tasks with
+multiprocessing."""
+
+from __future__ import annotations
+
+import os
+
+# one BLAS thread per worker process: the pool already uses every CPU (must precede the numpy import)
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
+import argparse
+import csv
+import json
+import time
+import zlib
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+
+RESULTS = Path(__file__).resolve().parent / "results"
+QUICK_LANDSCAPES = ["muller_brown", "mechanism_switch", "embedded_switches"]
+
+
+def _landscape_names():
+    from swarmlab.landscapes import LANDSCAPES
+    return [n for n in LANDSCAPES if n != "double_well_1d"]  # test fixture, not a benchmark landscape
+
+
+def _run_one(task):
+    from swarmlab.baselines import BASELINES
+    from swarmlab.harness import metrics
+    from swarmlab.landscapes import LANDSCAPES
+
+    name, method, seed, budget, scheme, path, max_frames = task
+    t0 = time.time()
+    land = LANDSCAPES[name]()
+    rng = np.random.default_rng(np.random.SeedSequence([seed, zlib.crc32(name.encode()), zlib.crc32(method.encode())]))
+    rec = BASELINES[method](land, budget, rng, scheme=scheme, keep_obs=False, seed=seed)
+    t1 = time.time()
+    summ = metrics.summarize(rec, land, budget=budget, max_frames=max_frames)
+    out = dict(landscape=name, method=method, seed=seed, scheme=scheme, wall_run=t1 - t0,
+               wall_score=time.time() - t1, n_segments=len(rec), params=rec.params, **summ)
+    Path(path).write_text(json.dumps(out))
+    return name, method, seed, time.time() - t0
+
+
+def _fmt_iqr(v):
+    v = np.asarray(v, float)
+    return f"{np.median(v):.1f} [{np.percentile(v, 25):.1f}, {np.percentile(v, 75):.1f}]"
+
+
+def summarize_dir(outdir: Path):
+    from swarmlab.harness.metrics import km_median_first_visit
+
+    runs = [json.loads(p.read_text()) for p in sorted((outdir / "runs").glob("*.json"))]
+    groups: dict = {}
+    for r in runs:
+        groups.setdefault((r["landscape"], r["method"]), []).append(r)
+    rows = []
+    for (ln, m), rs in sorted(groups.items()):
+        fv = np.array([[np.inf if v is None else v for v in r["first_visit"]] for r in rs])
+        budget = rs[0]["budget"]
+        km = km_median_first_visit(fv, budget)
+        er = [r["edge_recall"] for r in rs if r["edge_recall"] is not None]
+        rows.append(dict(
+            landscape=ln, method=m, n_seeds=len(rs), budget=budget, n_basins=rs[0]["n_basins"],
+            found_median=float(np.median([r["n_found"] for r in rs])),
+            found_q25=float(np.percentile([r["n_found"] for r in rs], 25)),
+            found_q75=float(np.percentile([r["n_found"] for r in rs], 75)),
+            found_mean=float(np.mean([r["n_found"] for r in rs])),
+            edge_recall_mean=float(np.mean(er)) if er else None,
+            revisit_mean=float(np.mean([r["revisit"] for r in rs])),
+            above_cap_mean=float(np.mean([r["above_cap"] for r in rs])),
+            km_median_first_visit=";".join("inf" if not np.isfinite(k) else f"{k:.0f}" for k in km),
+            wall_run_mean=float(np.mean([r["wall_run"] for r in rs])),
+        ))
+    if not rows:
+        return rows
+    with open(outdir / "summary.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    lines = ["# Baseline benchmark summary", "",
+             "basins found at budget: median [Q1, Q3] over seeds; edge recall, revisit fraction and above-cap "
+             "fraction: mean over seeds (`-` = landscape has no truth edges).", "",
+             "| landscape | budget (steps) | seeds | method | basins found | edge recall | revisit | above cap |",
+             "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        er = "-" if r["edge_recall_mean"] is None else f"{r['edge_recall_mean']:.2f}"
+        lines.append(f"| {r['landscape']} | {r['budget']:.2e} | {r['n_seeds']} | {r['method']} | "
+                     f"{r['found_median']:.0f} [{r['found_q25']:.0f}, {r['found_q75']:.0f}] / {r['n_basins']} | "
+                     f"{er} | {r['revisit_mean']:.2f} | {r['above_cap_mean']:.3f} |")
+    lines += ["", "## Kaplan-Meier median first-visit step per basin (censored at budget; inf = median not reached)", ""]
+    for r in rows:
+        ks = r["km_median_first_visit"].split(";")
+        shown = ", ".join(f"{i}:{k}" for i, k in enumerate(ks[:8])) + (" ..." if len(ks) > 8 else "")
+        lines.append(f"- {r['landscape']} / {r['method']}: {shown}")
+    (outdir / "summary.md").write_text("\n".join(lines) + "\n")
+    return rows
+
+
+def main(argv=None):
+    from swarmlab.baselines import BASELINES
+    from swarmlab.harness import config
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--landscapes", nargs="+", default=None, help="names or 'all'")
+    ap.add_argument("--methods", nargs="+", default=None, help="names or 'all'")
+    ap.add_argument("--seeds", type=int, default=20)
+    ap.add_argument("--budget", type=float, default=None, help="steps for every landscape (default: per-landscape table)")
+    ap.add_argument("--scheme", default="overdamped", choices=["overdamped", "baoab"])
+    ap.add_argument("--tag", default=None, help="results subdirectory (default 'quick' or 'default')")
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--quick", action="store_true", help="2 seeds, small budget, 3 landscapes (CI smoke)")
+    ap.add_argument("--force", action="store_true", help="rerun even if the JSON exists")
+    ap.add_argument("--seeds-for", nargs="*", default=[], metavar="LANDSCAPE=N", help="per-landscape seed override")
+    ap.add_argument("--max-frames", type=int, default=config.BENCH_MAX_FRAMES)
+    ap.add_argument("--summary-only", action="store_true")
+    ap.add_argument("--out", default=None, help="results root (default swarmlab/results)")
+    a = ap.parse_args(argv)
+
+    lands = a.landscapes
+    if not lands or lands == ["all"]:
+        lands = QUICK_LANDSCAPES if (a.quick and not a.landscapes) else _landscape_names()
+    methods = list(BASELINES) if (not a.methods or a.methods == ["all"]) else a.methods
+    for n in methods:
+        if n not in BASELINES:
+            ap.error(f"unknown method {n}")
+    seeds = 2 if a.quick else a.seeds
+    over = {} if a.quick else dict(config.BENCH_SEEDS_OVERRIDE) if a.budget is None else {}
+    over.update({k: int(v) for k, v in (s.split("=") for s in a.seeds_for)})
+    tag = a.tag or ("quick" if a.quick else "default")
+    outdir = Path(a.out or RESULTS) / tag
+    (outdir / "runs").mkdir(parents=True, exist_ok=True)
+
+    tasks = []
+    for ln in lands:
+        if a.budget is not None:
+            budget = int(a.budget)
+        elif a.quick:
+            budget = config.QUICK_BUDGET
+        else:
+            budget = int(config.BENCH_BUDGET[ln])
+        for m in methods:
+            for s in range(min(over.get(ln, seeds), seeds)):
+                p = outdir / "runs" / f"{ln}__{m}__s{s}.json"
+                if a.force or not p.exists():
+                    tasks.append((ln, m, s, budget, a.scheme, str(p), a.max_frames))
+    if not a.summary_only and tasks:
+        # slowest method first so the pool stays busy
+        order = {"wtmetad_true_cvs": 0, "fps": 1, "least_counts": 2, "pathgennie_escape": 3, "plain_md": 4}
+        tasks.sort(key=lambda t: (order.get(t[1], 9), -t[3]))
+        print(f"{len(tasks)} runs -> {outdir}", flush=True)
+        t0 = time.time()
+        with Pool(a.workers) as pool:
+            for i, (ln, m, s, dt) in enumerate(pool.imap_unordered(_run_one, tasks, chunksize=1), 1):
+                if i % 20 == 0 or i == len(tasks):
+                    print(f"[{i}/{len(tasks)}] {time.time() - t0:.0f}s  last: {ln} {m} s{s} ({dt:.1f}s)", flush=True)
+    rows = summarize_dir(outdir)
+    print(f"summary: {outdir / 'summary.md'} ({len(rows)} rows)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

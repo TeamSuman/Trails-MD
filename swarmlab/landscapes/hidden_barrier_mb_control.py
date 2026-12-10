@@ -20,6 +20,9 @@ class HiddenBarrierMBControl(HiddenBarrierMB):
     name = "hidden_barrier_mb_control"
     kz = 16.0
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 1.5e-4
+
     def _crit(self):
         return _CRIT
 
