@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from ..utils.threads import preserve_thread_counts
 from .diagnostics import ITSResult, MSMResult
 
 logger = logging.getLogger(__name__)
@@ -137,40 +138,44 @@ class MSMEstimator:
         stacked = np.vstack(traj_list)
         n_clusters = min(self.n_microstates, stacked.shape[0])
 
-        if self.cluster_method == "kmeans":
-            from deeptime.clustering import KMeans
+        import deeptime.clustering  # noqa: F401 - load its OpenMP runtime first
 
-            kmeans_kwargs: dict[str, Any] = {}
-            # Stable clustering: seed from the previous centres so microstate IDs
-            # stay comparable across iterations (needed for T_ij convergence and
-            # MSM-guided spawning on a shared clustering).
-            prev = getattr(self._cluster_model, "cluster_centers", None)
-            if self.stable_clustering and prev is not None and len(prev) == n_clusters:
-                kmeans_kwargs["initial_centers"] = np.asarray(prev, dtype=float)
-            estimator = KMeans(
-                n_clusters=n_clusters,
-                max_iter=200,
-                fixed_seed=self.seed,
-                progress=None,
-                **kmeans_kwargs,
-            )
-            self._cluster_model = estimator.fit_fetch(stacked)
-        else:  # regspace
-            from deeptime.clustering import RegularSpace
+        # deeptime's kernels set the OpenMP default to n_jobs (1); keep the run's.
+        with preserve_thread_counts():
+            if self.cluster_method == "kmeans":
+                from deeptime.clustering import KMeans
 
-            dmin = self.regspace_dmin
-            if dmin is None:
-                # Heuristic: spread the requested microstate budget over the
-                # data extent so regular-space clustering yields ~n_microstates.
-                extent = float(np.linalg.norm(stacked.max(0) - stacked.min(0)))
-                dmin = max(extent / max(n_clusters, 1), 1e-6)
-            estimator = RegularSpace(dmin=dmin, max_centers=n_clusters)
-            self._cluster_model = estimator.fit_fetch(stacked)
+                kmeans_kwargs: dict[str, Any] = {}
+                # Stable clustering: seed from the previous centres so microstate IDs
+                # stay comparable across iterations (needed for T_ij convergence and
+                # MSM-guided spawning on a shared clustering).
+                prev = getattr(self._cluster_model, "cluster_centers", None)
+                if self.stable_clustering and prev is not None and len(prev) == n_clusters:
+                    kmeans_kwargs["initial_centers"] = np.asarray(prev, dtype=float)
+                estimator = KMeans(
+                    n_clusters=n_clusters,
+                    max_iter=200,
+                    fixed_seed=self.seed,
+                    progress=None,
+                    **kmeans_kwargs,
+                )
+                self._cluster_model = estimator.fit_fetch(stacked)
+            else:  # regspace
+                from deeptime.clustering import RegularSpace
 
-        dtrajs = [
-            np.asarray(self._cluster_model.transform(t), dtype=np.int64)
-            for t in traj_list
-        ]
+                dmin = self.regspace_dmin
+                if dmin is None:
+                    # Heuristic: spread the requested microstate budget over the
+                    # data extent so regular-space clustering yields ~n_microstates.
+                    extent = float(np.linalg.norm(stacked.max(0) - stacked.min(0)))
+                    dmin = max(extent / max(n_clusters, 1), 1e-6)
+                estimator = RegularSpace(dmin=dmin, max_centers=n_clusters)
+                self._cluster_model = estimator.fit_fetch(stacked)
+
+            dtrajs = [
+                np.asarray(self._cluster_model.transform(t), dtype=np.int64)
+                for t in traj_list
+            ]
         return dtrajs, self._cluster_model
 
     # ------------------------------------------------------------------ #

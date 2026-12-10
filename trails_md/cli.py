@@ -35,6 +35,12 @@ def resolve_config_paths(config: dict[str, Any], base_dir: Path) -> dict[str, An
         if value and not Path(value).is_absolute():
             system[key] = str((base_dir / value).resolve())
 
+    density_check = system.get("density_check")
+    if isinstance(density_check, dict):
+        value = density_check.get("topology")
+        if value and not Path(value).is_absolute():
+            density_check["topology"] = str((base_dir / value).resolve())
+
     engine = resolved.get("engine", {})
     amber_input = engine.get("amber_input_file")
     if amber_input and not Path(amber_input).is_absolute():
@@ -57,17 +63,111 @@ def load_config(config_path: Path) -> dict[str, Any]:
     return resolve_config_paths(config, config_path.parent)
 
 
+RUN_LOCK_NAME = ".run.lock"
+
+
+def acquire_run_lock(outdir: Path) -> int:
+    """Take an exclusive, non-blocking flock on ``<outdir>/.run.lock``.
+
+    Returns the open descriptor; the lock lives as long as it stays open and the
+    kernel drops it when the process exits for any reason. Raises RuntimeError if
+    another process holds it (e.g. a requeued job while the first is still alive),
+    so two heads never write the same iter_* and checkpoints. The file is hidden
+    and is not an ``iter_*`` directory, so it never trips the fresh-run guard.
+    """
+    import fcntl
+
+    path = Path(outdir) / RUN_LOCK_NAME
+    fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise RuntimeError(
+            f"another trails-md process holds {path}: a run is already writing to "
+            f"{outdir}. Refusing to start a second one on the same outdir."
+        ) from None
+    except OSError as exc:  # filesystem without flock support
+        logging.warning(
+            "Could not lock %s (%s); continuing WITHOUT protection against a "
+            "second process on the same outdir.",
+            path,
+            exc,
+        )
+    return fd
+
+
 def run(
     config: dict[str, Any],
     iterations: int,
     resume: str | int | None = None,
     ignore_missing_history: bool = False,
 ) -> tuple[Path, int]:
-    from trails_md.core import TrailsMDCore
+    from trails_md.core import IncompleteRunError, TrailsMDCore
 
-    sampler = TrailsMDCore(config)
+    lock_fd = None
+    try:
+        try:
+            sampler = TrailsMDCore(config, resume=resume is not None)
+        except IncompleteRunError as exc:
+            # A fresh run whose outdir holds only the iteration dirs of a run that
+            # completed nothing (e.g. a walker failure in iteration 0, before the
+            # first checkpoint): move them aside -- under the run lock, so a live
+            # head's iteration is never touched -- and start.
+            lock_fd = acquire_run_lock(exc.outdir)
+            from trails_md.core import fresh_run_guard
+
+            try:
+                fresh_run_guard(exc.outdir)  # re-check under the lock
+            except IncompleteRunError as again:
+                again.move_aside()
+            sampler = TrailsMDCore(config, resume=False)
+        if lock_fd is None:
+            lock_fd = acquire_run_lock(sampler.outdir)
+        return _run_locked(sampler, iterations, resume, ignore_missing_history)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+def _log_thread_counts() -> None:
+    """Head-process thread pools at start (refit_log.tsv repeats them per fit)."""
+    try:
+        from trails_md.spaces.diagnostics import thread_counts
+
+        counts = thread_counts()
+        logging.info(
+            "Head-process threads at start: torch %s, OpenMP %s, MKL %s "
+            "(OMP_NUM_THREADS=%s, MKL_NUM_THREADS=%s; TRAILS-MD sets neither for the head)",
+            counts["threads_torch"],
+            counts["threads_omp"],
+            counts["threads_mkl"],
+            os.environ.get("OMP_NUM_THREADS"),
+            os.environ.get("MKL_NUM_THREADS"),
+        )
+    except Exception:  # noqa: BLE001 - log-only
+        logging.debug("thread-count log failed", exc_info=True)
+
+
+def _run_locked(
+    sampler: Any,
+    iterations: int,
+    resume: str | int | None,
+    ignore_missing_history: bool,
+) -> tuple[Path, int]:
+    if resume is not None:
+        from trails_md.core import refuse_if_compacted
+
+        refuse_if_compacted(sampler.outdir)  # fail before preflight/engine setup
+    # Run header: which source runs, where, with which threads (provenance.json).
+    from trails_md.provenance import write_run_header
+
+    write_run_header(sampler, resume=resume)
     sampler.validate_preflight()
     sampler.prepare()
+    _log_thread_counts()
+    # Multi-node runs: every node sees the outdir and the engine, before any MD.
+    sampler.node_preflight()
 
     if resume is not None:
         checkpoint_iteration = (
@@ -77,6 +177,11 @@ def run(
             checkpoint_iteration,
             ignore_missing_history=ignore_missing_history,
         )
+        # --resume N with N older than the newest complete checkpoint: the newer
+        # checkpoints belong to the abandoned run. Move them to
+        # checkpoints/abandoned_<UTC>/ (under the run lock, before anything is
+        # saved) so a later --resume latest or a prune never picks one up.
+        sampler.checkpoint_manager.move_newer_aside(checkpoint_iteration)
         walkers = sampler.resume_walkers()
         print(
             "Resumed from checkpoint "
@@ -97,6 +202,10 @@ def run(
         if result.get("converged"):
             print(f"Converged: {result.get('convergence_reason')}")
             break
+
+    # With checkpoint_freq > 1 the last iteration is usually not a checkpoint
+    # iteration: checkpoint it so the run ends resumable at its last row.
+    sampler.save_final_checkpoint()
 
     # Persist a machine-readable campaign outcome next to the outputs so tooling
     # (validators, analysis, an HPC benchmarking workflow) does not have
@@ -125,7 +234,9 @@ def run(
 def check_config(config: dict[str, Any]) -> Path:
     from trails_md.core import TrailsMDCore
 
-    sampler = TrailsMDCore(config)
+    # check-config only validates: a used outdir is fine, and nothing is written
+    # (no outdir, output.log header or checkpoints/ directory).
+    sampler = TrailsMDCore(config, resume=True, check_only=True)
     sampler.validate_preflight()
     return sampler.outdir
 
@@ -146,13 +257,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Resume from a checkpoint. Use --resume for the latest checkpoint "
-            "or --resume N for checkpoints/iter_N."
+            "or --resume N for checkpoints/iter_N (newer checkpoints are then "
+            "moved to checkpoints/abandoned_<UTC time>/)."
         ),
     )
     parser.add_argument(
         "--ignore-missing-history",
         action="store_true",
-        help="Ignore missing or unreadable history deltas when restoring a checkpoint.",
+        help="Ignore missing or unreadable history deltas when restoring a checkpoint "
+        "(an unreadable history_chain.json: merge every archived delta).",
     )
     parser.add_argument(
         "--check",

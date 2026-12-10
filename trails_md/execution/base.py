@@ -12,6 +12,7 @@ orchestrator is agnostic to where walkers actually run.
 
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -123,16 +124,86 @@ def run_walker_task(task: WalkerTask, *, engine_cache: dict | None = None) -> bo
     if walker_seed is not None:
         from trails_md.utils.seeds import SeedManager
 
-        SeedManager(int(walker_seed)).set_seed()
+        # Python + NumPy only: walkers of subprocess engines (GROMACS, Amber) and
+        # the OpenMM engine never use torch, and importing torch/lightning here
+        # cost 35-47 s per iteration for 16 concurrent workers. Seeds are
+        # bit-identical to the previous behaviour for random and numpy. An
+        # in-process engine that sets ``needs_torch = True`` gets torch seeded
+        # right after construction (see _seed_torch_if_needed).
+        SeedManager(int(walker_seed)).set_seed(torch=False)
 
     if engine_cache is not None:
         cached = _warm_engine(task, engine_cache)
         if cached is not None:
+            mark_md_start(task)
             return bool(cached.run_production(**task.run_kwargs()))
 
     engine = EngineFactory.get(task.engine_name, **task.engine_kwargs)
+    _seed_torch_if_needed(engine, walker_seed)
     engine.prepare(**task.prepare_kwargs)
+    mark_md_start(task)
     return bool(engine.run_production(**task.run_kwargs()))
+
+
+# Per-walker time stamp of the moment the engine's production call starts, read by
+# the core for the ``launch_s`` column of output.log (everything before it --
+# worker start, imports, seeding, engine construction and prepare -- is launch;
+# what follows, grompp included for GROMACS, is MD). One small file per walker
+# beside its trajectory, removed by the core after reading.
+MD_START_MARK = ".md_start_{index}"
+
+
+def mark_md_start(task: WalkerTask) -> None:
+    """Write the walker's MD start time (epoch seconds); never fails the walker."""
+    try:
+        out_dir = Path(task.traj_out).parent
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / MD_START_MARK.format(index=task.index)).write_text(
+            repr(time.time())
+        )
+    except OSError:
+        pass
+
+
+def _md_start_marks(out_dir: Path) -> list[Path]:
+    try:
+        return [p for p in Path(out_dir).glob(".md_start_*") if p.is_file()]
+    except OSError:
+        return []
+
+
+def clear_md_start_marks(out_dir: Path) -> None:
+    """Remove the MD start marks of an iteration directory (e.g. a re-run's)."""
+    for path in _md_start_marks(out_dir):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def earliest_md_start(out_dir: Path, not_before: float) -> float | None:
+    """Earliest walker MD start written at or after ``not_before``; marks removed.
+
+    None when no walker wrote a mark (a custom runner, or every walker failed
+    before its engine started)."""
+    times = []
+    for path in _md_start_marks(out_dir):
+        try:
+            value = float(path.read_text())
+        except (OSError, ValueError):
+            value = None
+        if value is not None and value >= not_before:
+            times.append(value)
+    clear_md_start_marks(out_dir)
+    return min(times) if times else None
+
+
+def _seed_torch_if_needed(engine, walker_seed) -> None:
+    """Seed torch only for an in-process engine that declares ``needs_torch``."""
+    if walker_seed is not None and getattr(engine, "needs_torch", False):
+        from trails_md.utils.seeds import SeedManager
+
+        SeedManager(int(walker_seed)).set_seed()
 
 
 def _warm_engine_key(task: WalkerTask) -> tuple:
@@ -164,11 +235,13 @@ def _warm_engine(task: WalkerTask, cache: dict):
     engine = cache.get(key)
     if engine is not None:
         engine.rearm_for_walker(task.engine_kwargs.get("seed"))
+        _seed_torch_if_needed(engine, task.engine_kwargs.get("seed"))
         return engine
 
     engine = EngineFactory.get(task.engine_name, **task.engine_kwargs)
     if not getattr(engine, "supports_warm_reuse", False):
         return None  # subprocess engine: no warm benefit, use the fresh path
+    _seed_torch_if_needed(engine, task.engine_kwargs.get("seed"))
     engine.prepare(**task.prepare_kwargs)
     engine._warm_reuse = True
     cache[key] = engine

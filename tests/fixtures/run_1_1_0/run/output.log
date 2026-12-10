@@ -1,0 +1,23 @@
+# Trails-MD run log
+# outdir=run
+# md_engine=openmm
+# space_mode=tica
+# spawn_scheme=density
+# spawn_type=hard
+# walker=4
+# step=200
+# stride=10
+# dt=0.002
+# n_bins=[8, 8]
+# min_values=null
+# max_values=null
+# adaptive_feature_type=distances
+# adaptive_feature_pbc=whole
+# adaptive_feature_pbc_link_fraction=0.25
+iteration	runner_s	analysis_s	total_s	successful_walkers	failed_walkers	frames_this_iteration	cumulative_frames	occupied_bins	total_bins	exploration_fraction	spawn_indices	cvs_file	trajectory_dir	checkpoint_dir	n_failed
+0	0.029124	3.805598	3.834723	4	0	71	71	24	64	0.37500000	[50, 12, 51, 35]	run/iter_0/cvs.npz	run/iter_0	run/checkpoints/iter_0	0
+1	0.010351	0.027223	0.037574	3	1	54	125	31	64	0.48437500	[77, 42, 73, 116]	run/iter_1/cvs.npz	run/iter_1	run/checkpoints/iter_1	1
+2	0.013319	0.043567	0.056885	4	0	71	196	35	64	0.54687500	[189, 5, 129, 193]	run/iter_2/cvs.npz	run/iter_2	run/checkpoints/iter_2	1
+3	0.013166	0.036144	0.049310	4	0	71	267	37	64	0.57812500	[234, 133, 136, 132]	run/iter_3/cvs.npz	run/iter_3	run/checkpoints/iter_3	1
+4	0.009607	0.041203	0.050810	3	1	50	317	45	64	0.70312500	[223, 195, 308, 123]	run/iter_4/cvs.npz	run/iter_4	run/checkpoints/iter_4	2
+5	0.013220	0.040200	0.053420	4	0	71	388	46	64	0.71875000	[138, 247, 250, 123]	run/iter_5/cvs.npz	run/iter_5	run/checkpoints/iter_5	2
