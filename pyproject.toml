@@ -98,6 +98,7 @@ trails-md-init = "trails_md.init_cli:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["slow: long-running test (< 30 s each)"]
 
 [tool.black]
 line-length = 88
