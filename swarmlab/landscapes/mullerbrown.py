@@ -47,6 +47,9 @@ class MullerBrown(DescentBasinMixin, Landscape):
     descent_lr = 1.5e-3
     core_kT = 3.0
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 1.5e-4
+
     def __init__(self):
         self._truth = None
         if _CRIT is not None:

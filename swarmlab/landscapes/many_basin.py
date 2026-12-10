@@ -30,6 +30,9 @@ class ManyBasin(Landscape):
     bump_height = 40.0
     bump_width = 0.2
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 1.5e-4
+
     def __init__(self, d: int = 5, n_wells: int = 24, seed: int = 0):
         self.dim = int(d)
         self.name = f"many_basin_{d}_{n_wells}"

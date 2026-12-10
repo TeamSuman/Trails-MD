@@ -59,6 +59,9 @@ class Landscape:
     bounds: np.ndarray = np.array([[-1.0, -1.0], [1.0, 1.0]])
     #: Scalar diffusion constant used when ``diffusion`` is not overridden.
     D0: float = 1.0
+    #: Default overdamped time step for the benchmark harness (None = use
+    #: ``swarmlab.harness.config.default_dt`` fallback). Added in part C; purely advisory.
+    dt: float | None = None
 
     # ---- physics -----------------------------------------------------------
     def energy(self, x: np.ndarray) -> np.ndarray:  # (n, d) -> (n,)

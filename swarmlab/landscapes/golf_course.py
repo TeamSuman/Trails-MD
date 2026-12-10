@@ -17,6 +17,9 @@ class GolfCourse(Landscape):
     kT = 1.0
     wall_k = 10.0 / 0.2**4
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 1.2e-5
+
     def __init__(self, d: int = 6, n_wells: int = 4, seed: int = 0, depth: float = 10.0, width: float = 0.04):
         self.dim = int(d)
         self.name = f"golf_course_{d}"

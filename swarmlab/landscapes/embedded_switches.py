@@ -31,6 +31,9 @@ class EmbeddedSwitches(Landscape):
     zbox = 3.5
     n_features = 300
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 2e-4
+
     def __init__(self, seed: int = 0):
         self.bounds = np.array([[-2.0] * 5 + [-self.zbox] * 10, [2.0] * 5 + [self.zbox] * 10])
         rng = np.random.default_rng(seed)

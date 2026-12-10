@@ -20,6 +20,9 @@ class AnisotropicMB(MullerBrown):
 
     name = "anisotropic_mb"
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 4e-5
+
     def __init__(self, D0: float = 1.0, rotated: bool = False):
         super().__init__()
         self.D0 = float(D0)

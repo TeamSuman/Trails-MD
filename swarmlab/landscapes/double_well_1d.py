@@ -16,6 +16,9 @@ class DoubleWell1D(DescentBasinMixin, Landscape):
     kT = 1.0
     descent_lr = 1e-2
 
+    #: default overdamped time step for the harness (stable at the steepest curvature walkers reach)
+    dt = 5e-4
+
     def __init__(self, h: float = 3.0, D0: float = 1.0, kT: float = 1.0):
         self.h = float(h)
         self.D0 = float(D0)
