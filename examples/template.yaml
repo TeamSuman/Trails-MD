@@ -17,6 +17,7 @@ system:
   # project_file: project.py    # required for space_mode: fixed (defines extract_cvs)
   trajectory_topology_file: start.gro
   feature_selection: "protein and not (type H)"   # MDAnalysis atom selection
+  # density_check: {topology: prod.tpr, min: 0.97, max: 1.05}   # refuse to start if conf_file box density (g/cm3, masses from topology) is out of range
 
 # ---- Engine: the MD backend and thermodynamic settings ---------------------
 engine:
@@ -33,6 +34,7 @@ engine:
   # --- GROMACS-only ---
   # gromacs_executable: gmx
   # gromacs_include_dir: /path/to/gromacs/top   # also needed when OpenMM reads a GROMACS .top with force-field includes
+  # gromacs_mdrun_launcher: [srun, --nodes=1, --ntasks=1, --cpus-per-task=48, --exact, --cpu-bind=cores]   # prefix for mdrun only (not grompp)
   # --- Amber-only ---
   # amber_executable: pmemd.cuda
   # amber_input_file: prod.in
@@ -70,6 +72,20 @@ space_mode: tica
 adaptive_feature_type: distances        # distances | fitted_coords | phi_psi (AIB9-only)
 # adaptive_angle_encoding: sincos       # raw | sincos — for phi_psi features, embed
                                         # dihedrals as [sin, cos] so they aren't torn at ±pi
+# adaptive_feature_pbc: whole           # whole (default): true intramolecular distances,
+                                        # selection made whole per frame | legacy: old
+                                        # minimum-image distances (reproduce old runs only)
+# adaptive_feature_pbc_link_fraction: 0.25  # 0 < f <= 0.5: consecutive selected atoms must be
+                                        # closer than f x shortest box height. Larger f admits
+                                        # sparser/multi-chain selections but leaves more
+                                        # aliasing undetected
+# structure_monitor: true               # per-iteration min distance to own periodic image,
+                                        # Rg, C-alpha gaps (log only; output.log columns
+                                        # min_image_A_min, frac_image_contact)
+# structure_monitor_selection: null     # null: protein heavy atoms
+# image_contact_cutoff_nm: null         # null: max(rcoulomb, rvdw) of the GROMACS mdp
+# exclude_image_contact_from_spawning: false  # true: never spawn from frames in image
+                                        # contact (density spawner; behaviour change)
 retrain_freq: 5                         # retrain cadence for retrain_policy: fixed
 retrain_policy: fixed                   # fixed | vamp_adaptive (retrain on VAMP-2 drop)
 # vamp_retrain_tol: 0.1                 # relative VAMP-2 drop that triggers a retrain
@@ -77,6 +93,8 @@ retrain_policy: fixed                   # fixed | vamp_adaptive (retrain on VAMP
 # retrain_max_interval: 20
 aggregate_memory: true
 max_adaptive_memory_frames: 50000
+# projection_dtype: float64             # history re-projection after a refit: float64 (exact) | float32 (last-bit differences)
+# refit_heldout_every: 1                # pca/tica held-out diagnostic fit: 1 every refit | k: 1st and every k-th | 0 never
 
 adaptive_model:                         # hyperparameters for learned CVs
   lagtime: 5                            # in FRAMES, so lag time = lagtime x stride x dt
@@ -92,6 +110,9 @@ adaptive_model:                         # hyperparameters for learned CVs
   tvae_beta: 1.0                        # TVAE only: KL weight in mse + beta*kld/n_features
   spib_n_states: 10                     # SPIB only
   spib_beta: 0.001                      # SPIB only
+  # spib_kmeans_threads: 1              # SPIB only: k-means threads (1: the 1.1 single-threaded path)
+  # tica_min_frames_per_feature: 5        # TICA only: interim PCA map until lagged pairs >= 5 x features (default off)
+  # tica_var_cutoff: 0.95                 # TICA only: whiten on the C0 directions holding 95 % of the variance (default off)
 
 # ---- Feature selection: VAMP-2 optimisation of the input features ----------
 feature_selection:
@@ -143,6 +164,7 @@ execution:
   backend: local                        # local | slurm | pbs
   # walker_timeout: 3600                 # local: kill a walker after N seconds (hang guard)
   # persistent_workers: true             # local: reuse workers + warm OpenMM Contexts across iterations (big speed-up for short segments)
+  # head_process_cores: "0-1"            # GROMACS: pin the head process to these cores during MD; head-node walkers use the rest
   # --- scheduler settings (slurm/pbs) ---
   # gres: "gpu:1"                        # first-class SLURM --gres (preferred over a raw extra_directive)
   # partition: gpu
@@ -166,6 +188,9 @@ outdir: runs/my_run
 random_seed: 42                         # base seed; per-walker seeds derive from it deterministically
 checkpoint_freq: 1
 # min_success_fraction: 1.0             # HPC: continue an iteration if >= this fraction of walkers succeed
+# strict_failures: false               # true: any failed segment raises (no replacement/drop); for benchmarks
+# checkpoint_keep: 5                    # keep only the newest N checkpoints (default: all)
+# strict_resume: false                 # true: refuse a resume whose settings changed since the checkpoint
 save_features: true
 n_bins: [30, 30]                        # binning for coverage / fixed-space grid
 # min_values: [-3.14159, -3.14159]      # fixed-space bounds (space_mode: fixed)

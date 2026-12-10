@@ -72,6 +72,11 @@ class MDEngine(ABC):
     # Amber) leave it False and always run fresh.
     supports_warm_reuse = False
 
+    # Whether the engine runs torch code in the walker process (e.g. an ML force).
+    # Only then does the walker seed torch; none of the shipped engines do, and
+    # importing torch costs tens of seconds per iteration on a cold environment.
+    needs_torch = False
+
     def rearm_for_walker(self, seed: int | None) -> None:
         """Re-point a cached engine at the next walker (persistent-worker mode).
 

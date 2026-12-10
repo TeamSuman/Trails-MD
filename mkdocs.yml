@@ -40,6 +40,7 @@ nav:
       - Execution (workstation & HPC): execution.md
       - HPC scaling & WESTPA comparison: hpc_scaling.md
       - Performance & GPU utilization: performance.md
+      - Campaign guidance (GROMACS, CPU nodes): campaign-guidance.md
   - Analysis:
       - MSM analysis & plotting: analysis.md
       - Reweighting an adaptive ensemble: reweighting.md

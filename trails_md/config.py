@@ -1,9 +1,33 @@
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Default of ``strict_resume`` (the owner may flip it; keep it in this one place).
+# False: a setting changed since the checkpoint is reported with one WARNING and the
+# run continues with the new value; True: the resume is refused.
+STRICT_RESUME_DEFAULT = False
+
+
+class DensityCheck(BaseModel):
+    """Start-up guard: refuse to run if the start box density is out of range."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    topology: Path
+    min: float
+    max: float
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "DensityCheck":
+        if not 0 < self.min <= self.max:
+            raise ValueError("density_check requires 0 < min <= max (g/cm^3)")
+        return self
 
 
 class SystemConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     conf_file: str
     top_file: str
     topology: str = "amber"
@@ -12,9 +36,14 @@ class SystemConfig(BaseModel):
     initial_trajectory: str | None = None
     trajectory_topology_file: str | None = None
     feature_selection: str = "protein and not (type H)"
+    # Optional start-up density guard (g/cm^3), computed from `topology` masses
+    # (e.g. a GROMACS .tpr) over the box of `conf_file`.
+    density_check: DensityCheck | None = None
 
 
 class EngineConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     md_engine: str = "openmm"
     platform_name: str = "CUDA"
     precision: str = "mixed"
@@ -34,6 +63,9 @@ class EngineConfig(BaseModel):
     gromacs_mdrun_ntmpi: int = 1
     gromacs_mdrun_ntomp: int | None = None
     gromacs_mdrun_extra_args: list[str] = []
+    # Command prefix for `gmx mdrun` only (never grompp), e.g. an `srun ...` line
+    # that places one mdrun per node from a multi-node allocation.
+    gromacs_mdrun_launcher: list[str] = []
     # Max grompp warnings tolerated. Default 0 (strict): grompp warnings often
     # flag real problems (net charge, atom/molecule-name or coordinate/topology
     # mismatches). Raise deliberately only if you have vetted the warnings.
@@ -70,6 +102,8 @@ class EngineConfig(BaseModel):
 
 
 class SpawningConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     spawn_scheme: str = "density"
     spawn_type: str = "hard"
     search_mode: str = "explore"
@@ -115,6 +149,8 @@ class SpawningConfig(BaseModel):
 
 
 class AdaptiveModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     lagtime: int = 5
     latent_dim: int = 2
     epochs: int = 50
@@ -135,6 +171,76 @@ class AdaptiveModelConfig(BaseModel):
     # Rounds of self-consistent relabelling. This loop is what makes SPIB
     # 'state predictive'; 0 reproduces the pre-1.1 fixed-k-means behaviour.
     spib_refine_rounds: int = 5
+    # Refinement stops in the first round in which fewer than this fraction of
+    # frames change state label (per-frame churn; 0.01 is the 1.1 value).
+    spib_refine_tol: float = 0.01
+    # False (1.1): the converged round still retrains once on its new labels
+    # before stopping. True: stop without that training (one training fewer per
+    # converged fit; changes the result whenever refinement converges).
+    spib_refine_fix: bool = False
+    # Threads of SPIB's initial k-means. 1 (default): the 1.1 single-threaded
+    # deeptime k-means, unchanged. Above 1: scikit-learn's seeded k-means on this
+    # many threads (another implementation: other initial labels, so another SPIB
+    # model; not guaranteed bit-reproducible). The process' OpenMP/BLAS/torch
+    # thread counts are restored afterwards. See docs/performance.md.
+    spib_kmeans_threads: int = 1
+    # spawn_scheme: entropy only: number of softmax outputs (states) of the
+    # MaxEnt VAMPNet state network (Kleiman & Shukla, JCTC 2023 used 8).
+    vampnet_n_states: int = 8
+    # Deep methods (tvae, deep-tica, vampnet, spib, and the MaxEnt state network):
+    # a refit continues from the previous network weights instead of a fresh
+    # network, provided the inputs (feature type, selected columns, width) and the
+    # architecture are unchanged; otherwise it starts fresh. Not carried over: the
+    # min-max scaler is refit every time (warm weights see rescaled inputs), and
+    # deep-tica keeps its first-fit input normalisation. On resume the value
+    # pickled with the model wins over the config, as for every adaptive_model key.
+    warm_start: bool = False
+    # space_mode tica only; both None (off) reproduce 1.1 exactly.
+    # Delay the first TICA fit until the fit pool holds at least this many lagged
+    # pairs per input feature (pairs at lagtime within segments, not frames); until then the map is a PCA of the same features (no
+    # time lag needed), refitted every iteration until the threshold is reached.
+    tica_min_frames_per_feature: float | None = None
+    # Regularised TICA: keep only the leading eigen-directions of the
+    # instantaneous covariance C0 that carry this fraction (0, 1] of the feature
+    # variance (at least latent_dim of them); passed to deeptime as its C0
+    # eigenvalue cutoff ``epsilon``. Not deeptime's own ``var_cutoff``, which
+    # sets the output dimension and would override latent_dim.
+    tica_var_cutoff: float | None = None
+
+    @field_validator("spib_kmeans_threads")
+    @classmethod
+    def validate_spib_kmeans_threads(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("spib_kmeans_threads must be >= 1")
+        return value
+
+    @field_validator("tica_min_frames_per_feature")
+    @classmethod
+    def validate_min_frames_per_feature(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("tica_min_frames_per_feature must be > 0 (or null: off)")
+        return value
+
+    @field_validator("tica_var_cutoff")
+    @classmethod
+    def validate_tica_var_cutoff(cls, value: float | None) -> float | None:
+        if value is not None and not 0 < value <= 1:
+            raise ValueError("tica_var_cutoff must be in (0, 1] (or null: off)")
+        return value
+
+    @field_validator("spib_refine_tol")
+    @classmethod
+    def validate_spib_refine_tol(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError("spib_refine_tol is a fraction of frames: must be in [0, 1]")
+        return value
+
+    @field_validator("vampnet_n_states")
+    @classmethod
+    def validate_n_states(cls, value: int) -> int:
+        if value < 2:
+            raise ValueError("vampnet_n_states must be >= 2 (entropy needs 2+ states)")
+        return value
 
     @field_validator("lagtime", "latent_dim", "epochs")
     @classmethod
@@ -192,6 +298,8 @@ class MSMConfig(BaseModel):
     adaptive loop keeps its legacy bin-occupancy convergence and no MSM is built,
     so existing configs and examples are unaffected.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
     # How often (in iterations) to (re)estimate the MSM. 1 = every iteration.
@@ -265,6 +373,8 @@ class FeatureSelectionConfig(BaseModel):
     iterations.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
     method: str = "greedy_vamp"  # "greedy_vamp" | "all"
     lagtime: int = 10
@@ -312,6 +422,8 @@ class ExecutionConfig(BaseModel):
     clusters. Scheduler fields are ignored by the local backend.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     backend: str = "local"  # "local" | "slurm" | "pbs"
     # Local backend: kill a walker (and abort the rest of the batch) if it runs
     # longer than this many seconds. None disables the timeout (default). Guards
@@ -324,6 +436,14 @@ class ExecutionConfig(BaseModel):
     # (the engine reseeds + reinitializes). Only OpenMM benefits; subprocess
     # engines (GROMACS/Amber) run fresh regardless.
     persistent_workers: bool = False
+    # Head-node core sharing (1.2.0). None (default): no affinity is changed and the
+    # mdrun command line is as in 1.1. A Linux CPU list such as "0-1": while walkers
+    # run, the head process (every thread) and everything it starts -- the walker
+    # pool, grompp, srun clients -- are pinned to these cores, and a walker's mdrun
+    # that runs on the head node is confined to its own cores minus these, with
+    # -ntomp / -pinoffset / OMP_NUM_THREADS adjusted to match. The analysis between
+    # segments gets the head's full CPU set back. GROMACS engine only.
+    head_process_cores: str | None = None
     # Scheduler resource requests (per array task = one walker).
     partition: str | None = None  # SLURM partition / PBS queue
     account: str | None = None
@@ -377,6 +497,21 @@ class ExecutionConfig(BaseModel):
             raise ValueError("execution.backend must be 'local', 'slurm', or 'pbs'")
         return value
 
+    @field_validator("head_process_cores")
+    @classmethod
+    def _head_process_cores(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        from trails_md.engines.head_cores_exec import parse_cpu_list
+
+        try:
+            parse_cpu_list(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"head_process_cores must be a CPU list such as '0-1' or '0,2': {exc}"
+            ) from None
+        return value
+
     @field_validator("cpus_per_task", "gpus_per_task", "max_retries", "submit_retry_limit")
     @classmethod
     def _non_negative_int(cls, value: int) -> int:
@@ -407,6 +542,8 @@ class BinningConfig(BaseModel):
     coarser in flat basins, recomputed every iteration.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     scheme: str = "uniform"  # uniform | gradient | mab | eigenvector
     n_fine: int = 100  # histogram resolution for the gradient scheme
     smoothing: int = 3  # density smoothing window for the gradient scheme
@@ -421,6 +558,8 @@ class BinningConfig(BaseModel):
 
 
 class TrailsMDConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     system: SystemConfig
     engine: EngineConfig
     spawning: SpawningConfig
@@ -443,6 +582,21 @@ class TrailsMDConfig(BaseModel):
     # a few transient node/GPU/integrator failures per iteration do not throw
     # away days of progress; failed walkers are dropped and sampling continues.
     min_success_fraction: float = 1.0
+    # When True ANY failed segment raises RuntimeError (naming iteration and walker)
+    # before a replacement trajectory can be used, and engines that would otherwise
+    # recover a failed segment by a minimised restart (OpenMM) fail the walker
+    # instead. Use for benchmarks, where a silently substituted segment corrupts the
+    # study. Overrides min_success_fraction.
+    strict_failures: bool = False
+    # Keep only the newest N checkpoints/iter_* directories (None = keep all).
+    # Older checkpoints are deleted after each write; the oldest kept one is made
+    # self-contained (full history) so every kept checkpoint stays loadable.
+    checkpoint_keep: int | None = None
+    # On --resume the settings saved in the checkpoint are compared key by key with
+    # this config (keys that legitimately change at a resume are ignored, see
+    # trails_md.core.RESUME_IGNORED_SETTINGS). False: one WARNING lists every
+    # changed setting; True: the resume is refused.
+    strict_resume: bool = STRICT_RESUME_DEFAULT
     save_features: bool = True
     retrain_freq: int = 1
     # CV-retraining policy: "fixed" (every retrain_freq iters) or "vamp_adaptive"
@@ -453,12 +607,54 @@ class TrailsMDConfig(BaseModel):
     retrain_max_interval: int | None = None
     aggregate_memory: bool = True
     max_adaptive_memory_frames: int = 50000
+    # Precision of the re-projection of the whole history after each refit.
+    # "float64" (default): one float64 call per history entry, deliberately not
+    # batched across entries (the bits of a row depend on how many rows share the
+    # call), bit-identical to 1.1. "float32": the stored float32 features are scaled
+    # and projected without the float64 copy, in bounded chunks within each entry --
+    # less memory traffic, projections differ in the last bits (a spawn choice can
+    # differ where two frames are nearly tied).
+    projection_dtype: Literal["float64", "float32"] = "float64"
+    # Held-out diagnostic fit of pca / tica (refit_log.tsv score_heldout; a second
+    # fit on the oldest ~80 % of the fit pool). 1: every refit; k: the 1st refit and
+    # every k-th after it (refits 1, k+1, 2k+1, ...); 0: never. NA where it did not
+    # run. Diagnostic only: never changes what is sampled.
+    refit_heldout_every: int = 1
     adaptive_feature_type: str = "distances"
     # Encoding for angular (phi_psi) input features before CV learning:
     # "raw" (default, legacy) feeds radians directly; "sincos" applies the
     # periodicity-safe [sin, cos] embedding (strongly recommended whenever a
     # dihedral CV can cross ±pi — e.g. the AIB9 phi/psi workflow).
     adaptive_angle_encoding: str = "raw"
+    # Periodic-boundary treatment of the coordinate features (pairwise distances,
+    # fitted coordinates, internal Rg/RMSD). "whole" (default): the selection is made
+    # whole per frame and TRUE intramolecular quantities are computed; a frame that
+    # breaks the whole-making assumption raises. "legacy": the pre-fix behaviour,
+    # bit-for-bit -- minimum-image distances, which fold every pair separated by more
+    # than half a box edge onto a periodic copy. Use only to reproduce old runs.
+    adaptive_feature_pbc: str = "whole"
+    # Whole-making link bound, as a fraction of the shortest box height: consecutive
+    # selected atoms must be closer than this fraction (0 < f <= 0.5). 0.25 detects
+    # nearly every link that would alias to a periodic image; a larger value accepts
+    # sparser selections or multi-chain ones but leaves more aliasing undetected.
+    adaptive_feature_pbc_link_fraction: float = 0.25
+    # Per-iteration structure monitor (log only): for every new frame, the minimum
+    # distance between the monitored molecule and its own periodic images, its radius
+    # of gyration and the largest consecutive C-alpha gap; output.log columns
+    # min_image_A_min and frac_image_contact, iter_<n>/structure_monitor.npz, and a
+    # start-up box-adequacy check. Never changes what a run samples.
+    structure_monitor: bool = True
+    # Atoms monitored (made whole by chaining them in index order). None: heavy atoms
+    # of "protein" (or of the feature selection if the system has no protein).
+    structure_monitor_selection: str | None = None
+    # Non-bonded cut-off (nm) defining an image contact. None: max(rcoulomb, rvdw) of
+    # the GROMACS mdp (system.system_file, or the built-in mdp); other engines have no
+    # mdp, so contacts are then not judged (frac_image_contact = NA).
+    image_contact_cutoff_nm: float | None = None
+    # Behaviour change (off by default): frames closer to their own image than the
+    # cut-off are never chosen as spawn targets (they still count for the density).
+    # Requires spawn_scheme density and a known cut-off.
+    exclude_image_contact_from_spawning: bool = False
     adaptive_model: AdaptiveModelConfig = Field(default_factory=AdaptiveModelConfig)
 
     @field_validator("retrain_policy")
@@ -506,6 +702,22 @@ class TrailsMDConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _entropy_and_random_requirements(self):
+        """MaxEnt seeding needs the VAMPNet state network; the random arm needs a
+        fixed input (its matrix is drawn once for one feature count)."""
+        if self.spawning.spawn_scheme == "entropy" and self.space_mode != "vampnet":
+            raise ValueError(
+                "spawning.spawn_scheme: entropy (MaxEnt VAMPNet seeding) requires "
+                f"space_mode: vampnet; got space_mode: {self.space_mode}."
+            )
+        if self.space_mode == "random" and self.feature_selection.enabled:
+            raise ValueError(
+                "space_mode: random is a fixed projection of a fixed feature set; "
+                "feature_selection.enabled must be false."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _kinetics_mode_requirements(self):
         """Velocity inheritance (kinetics mode) is only meaningful, and only
         implemented, for weighted-ensemble spawning on the OpenMM engine."""
@@ -537,12 +749,81 @@ class TrailsMDConfig(BaseModel):
             )
         return value
 
+    @field_validator("refit_heldout_every")
+    @classmethod
+    def _refit_heldout_every(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("refit_heldout_every must be >= 0 (0: never)")
+        return value
+
+    @field_validator("checkpoint_keep")
+    @classmethod
+    def _checkpoint_keep(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError("checkpoint_keep must be >= 1 (or None to keep all)")
+        return value
+
     @field_validator("min_success_fraction")
     @classmethod
     def _min_success_fraction(cls, value: float) -> float:
         if not 0.0 < value <= 1.0:
             raise ValueError("min_success_fraction must be in (0, 1]")
         return value
+
+    @field_validator("adaptive_feature_pbc")
+    @classmethod
+    def _feature_pbc(cls, value: str) -> str:
+        if value not in {"whole", "legacy"}:
+            raise ValueError("adaptive_feature_pbc must be 'whole' or 'legacy'")
+        return value
+
+    @field_validator("adaptive_feature_pbc_link_fraction", mode="before")
+    @classmethod
+    def _feature_pbc_link_fraction(cls, value):
+        from trails_md.spaces.features import validate_link_fraction
+
+        return validate_link_fraction(value)
+
+    @field_validator("image_contact_cutoff_nm")
+    @classmethod
+    def _image_contact_cutoff(cls, value: float | None) -> float | None:
+        if value is not None and not (value > 0.0 and value < float("inf")):
+            raise ValueError("image_contact_cutoff_nm must be a positive number (nm) or null")
+        return value
+
+    @model_validator(mode="after")
+    def _image_contact_exclusion_requirements(self):
+        """Spawn exclusion needs the monitor, the density spawner and a cut-off."""
+        if not self.exclude_image_contact_from_spawning:
+            return self
+        if not self.structure_monitor:
+            raise ValueError(
+                "exclude_image_contact_from_spawning requires structure_monitor: true "
+                "(the monitor measures the image distances it excludes on)."
+            )
+        if self.spawning.spawn_scheme != "density":
+            raise ValueError(
+                "exclude_image_contact_from_spawning is implemented for spawn_scheme: "
+                f"density only; got {self.spawning.spawn_scheme!r}."
+            )
+        if self.image_contact_cutoff_nm is None and self.engine.md_engine != "gromacs":
+            raise ValueError(
+                "exclude_image_contact_from_spawning needs a cut-off: set "
+                "image_contact_cutoff_nm (nm); it is read from the mdp only for "
+                f"md_engine gromacs, not {self.engine.md_engine!r}."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _head_process_cores_engine(self):
+        """Only the GROMACS engine knows how to keep a walker off the head cores."""
+        if self.execution.head_process_cores is not None and self.engine.md_engine != "gromacs":
+            raise ValueError(
+                "execution.head_process_cores is implemented for md_engine gromacs only "
+                f"(got {self.engine.md_engine!r}): other engines' walkers would inherit "
+                "the head pin."
+            )
+        return self
 
     @field_validator("adaptive_angle_encoding")
     @classmethod

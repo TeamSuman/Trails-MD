@@ -68,7 +68,9 @@ for post-hoc Markov State Model (MSM) construction — see
 - New here? Start with the **[Quickstart](quickstart.md)**.
 - Want the full picture? Read **[Concepts](concepts.md)**.
 - Configuring a run? See the **[Configuration reference](configuration.md)**.
-- Running on a cluster? See **[Execution](execution.md)**.
+- Running on a cluster? See **[Execution](execution.md)**, and
+  **[Campaign guidance](campaign-guidance.md)** for a long multi-node GROMACS campaign
+  (walkers per node, threads, refit and checkpoint intervals, segment length, box).
 - Worked end-to-end examples: **[Alanine dipeptide](tutorials/alad.md)** and
   **[AIB9](tutorials/aib9.md)**.
 - Curious what Trails-MD found in the paper? See

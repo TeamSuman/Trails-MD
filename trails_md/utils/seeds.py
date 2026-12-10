@@ -28,14 +28,21 @@ class SeedManager:
         # checkpointed by the core for deterministic resume.
         self.rng = np.random.default_rng(seed)
 
-    def set_seed(self) -> None:
-        """Initialise random seeds globally across all relevant backends."""
+    def set_seed(self, torch: bool = True) -> None:
+        """Initialise random seeds globally across all relevant backends.
+
+        ``torch=False`` seeds Python and NumPy only and never imports torch or
+        Lightning (used by walker processes of subprocess engines, where the ML
+        stack import costs tens of seconds per iteration)."""
         # 1. Standard Python library
         random.seed(self.seed)
         os.environ["PYTHONHASHSEED"] = str(self.seed)
 
         # 2. NumPy backend
         np.random.seed(self.seed)
+
+        if not torch:
+            return
 
         # 3. PyTorch (CPU & GPU) — optional; skip cleanly if torch is absent.
         try:

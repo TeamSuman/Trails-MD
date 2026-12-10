@@ -64,10 +64,10 @@ def trajectory_frame_counts(
         traj_str = str(trajectory)
         if traj_str.endswith(".xtc"):
             try:
-                from MDAnalysis.coordinates.XTC import XTCReader  # type: ignore
+                # No MDAnalysis offset/lock files beside the source.
+                from trails_md.spaces.features import xdr_frame_count
 
-                with XTCReader(traj_str) as reader:
-                    counts.append(int(reader.n_frames))
+                counts.append(int(xdr_frame_count(traj_str)))
             except Exception:
                 if expected_frames is None:
                     raise

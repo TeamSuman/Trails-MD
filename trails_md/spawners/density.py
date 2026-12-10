@@ -38,6 +38,11 @@ class DensitySpawner(Spawner):
         self.history_window = history_window
         # Optional landscape-adaptive binner (set by the orchestrator); None -> grid.
         self.binner = None
+        # Optional bool mask over the cumulative pool (history then current points):
+        # True frames are never returned as spawn targets but still count for the
+        # density (``exclude_image_contact_from_spawning``; set by the orchestrator
+        # for one sample() call). None: every frame is a candidate (default).
+        self.exclude_mask: np.ndarray | None = None
 
     def sample(
         self, points: np.ndarray, top_n: int, history: dict[int, Any] | None = None
@@ -55,6 +60,8 @@ class DensitySpawner(Spawner):
                 max_values=self.max_values,
                 target=self.target if self.mode == "target" else None,
             ).fit(cumulative_points)
+        if self.exclude_mask is not None and np.any(self.exclude_mask):
+            table = _exclude_frames(table, self.exclude_mask, len(cumulative_points))
         selected_rows = (
             self._probabilistic_rows(table, top_n)
             if self.probabilistic
@@ -147,6 +154,38 @@ class DensitySpawner(Spawner):
                         for bin_id in bins
                     }
                 )
+
+
+def _exclude_frames(table: BinTable, mask: np.ndarray, n_points: int) -> BinTable:
+    """``table`` whose bins offer only frames not in ``mask``; populations unchanged.
+
+    A bin whose every frame is excluded is not a candidate (selection reads
+    ``occupied_indices``, so its population is reported as 0 for selection only);
+    other bins keep their full population, so excluded frames still count for the
+    density, and offer only their allowed frames.
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if mask.shape != (n_points,):
+        raise ValueError(
+            f"exclude_mask has {mask.shape} entries for a pool of {n_points} frames"
+        )
+    data = [[int(i) for i in frames if not mask[int(i)]] for frames in table.populated_data]
+    if not any(data):
+        raise ValueError(
+            "every candidate frame is excluded (image contact); cannot spawn. "
+            "Use a larger box or set exclude_image_contact_from_spawning: false."
+        )
+    populations = np.where(
+        np.asarray([len(d) > 0 for d in data]), np.asarray(table.populations), 0
+    )
+    return BinTable(
+        ids=table.ids,
+        centers=table.centers,
+        populations=populations,
+        populated_data=data,
+        area=table.area,
+        target_closeness=table.target_closeness,
+    )
 
 
 def _sample_frames(
