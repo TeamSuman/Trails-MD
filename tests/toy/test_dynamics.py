@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from swarmlab.dynamics import Segment, ToyEngine, baoab_step, overdamped_step, run
-from swarmlab.landscapes import AnisotropicMB, DoubleWell1D, Landscape, MullerBrown
+from trails_md.toy.dynamics import Segment, ToyEngine, baoab_step, overdamped_step, run
+from trails_md.toy.landscapes import AnisotropicMB, DoubleWell1D, Landscape, MullerBrown
 
 
 def _exact_hist(land, edges):

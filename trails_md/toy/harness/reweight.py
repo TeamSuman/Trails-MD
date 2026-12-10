@@ -26,7 +26,7 @@ import numpy as np
 from scipy.cluster.vq import kmeans2
 from scipy.spatial import cKDTree
 
-from swarmlab.harness.record import Record
+from trails_md.toy.harness.record import Record
 
 
 # ---------------------------------------------------------------- data
@@ -166,7 +166,7 @@ def exact_populations(land, n_grid=None):
     """Exact basin populations (labels 0..n_basins-1 then 'other'), or None if no exact reference."""
     nb = len(land.truth().minima)
     if land.dim <= 3:
-        from swarmlab.truth import GridGenerator
+        from trails_md.toy.truth import GridGenerator
 
         key = getattr(land, "_rw_pop", None)
         if key is None:
@@ -189,7 +189,7 @@ def _pop_from(labels, w, nb):
 
 def exact_fes_grid(land, fn, nbins, kT):
     """Exact histogram F(s) = -kT ln P(s) of the CV map ``fn`` on a grid (via the d<=3 GridGenerator)."""
-    from swarmlab.truth import GridGenerator
+    from trails_md.toy.truth import GridGenerator
 
     n = {1: 400, 2: 120, 3: 36}[land.dim]
     gen = GridGenerator(land, n)

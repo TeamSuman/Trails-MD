@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
-from swarmlab.baselines import BASELINES, WTMetaDBias
-from swarmlab.harness import metrics
-from swarmlab.landscapes import EmbeddedSwitches, HiddenBarrierMB, MullerBrown
+from trails_md.toy.baselines import BASELINES, WTMetaDBias
+from trails_md.toy.harness import metrics
+from trails_md.toy.landscapes import EmbeddedSwitches, HiddenBarrierMB, MullerBrown
 
 BUDGET = 40_003  # deliberately not divisible by walker counts / segment lengths
 
@@ -89,7 +89,7 @@ def test_wtmetad_heights_follow_well_tempering_rule():
 def test_bench_quick_cli(tmp_path):
     import json
 
-    from swarmlab import bench
+    from trails_md.toy import bench
 
     rc = bench.main(["--quick", "--landscapes", "muller_brown", "--methods", "plain_md", "fps", "--workers", "2",
                      "--out", str(tmp_path)])

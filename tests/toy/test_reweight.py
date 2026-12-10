@@ -1,12 +1,12 @@
-"""Reweighting / crude MSM post-analysis (swarmlab.harness.reweight)."""
+"""Reweighting / crude MSM post-analysis (trails_md.toy.harness.reweight)."""
 
 import numpy as np
 
-from swarmlab.baselines import run_wtmetad_true_cvs
-from swarmlab.harness import Sim, reweight
-from swarmlab.landscapes import MullerBrown
-from swarmlab.landscapes.base import Landscape, Minimum, Truth
-from swarmlab.truth import GridGenerator
+from trails_md.toy.baselines import run_wtmetad_true_cvs
+from trails_md.toy.harness import Sim, reweight
+from trails_md.toy.landscapes import MullerBrown
+from trails_md.toy.landscapes.base import Landscape, Minimum, Truth
+from trails_md.toy.truth import GridGenerator
 
 
 class DoubleWell2D(Landscape):

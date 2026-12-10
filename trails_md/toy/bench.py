@@ -1,6 +1,6 @@
-"""Benchmark CLI: ``python -m swarmlab.bench --landscapes ... --methods ... --seeds 20 --budget N``.
+"""Benchmark CLI: ``python -m trails_md.toy.bench --landscapes ... --methods ... --seeds 20 --budget N``.
 
-One JSON per (landscape, method, seed) under ``swarmlab/results/<tag>/runs/``; afterwards
+One JSON per (landscape, method, seed) under ``benchmarks/toy/results/<tag>/runs/``; afterwards
 ``summary.md`` and ``summary.csv`` are (re)built from every JSON in that directory, so a run can be
 resumed or extended (existing JSON is skipped unless ``--force``). Parallel over all tasks with
 multiprocessing."""
@@ -23,19 +23,20 @@ from pathlib import Path
 
 import numpy as np
 
-RESULTS = Path(__file__).resolve().parent / "results"
+# repo-root benchmarks/toy/results (kept out of the installed package)
+RESULTS = Path(__file__).resolve().parents[2] / "benchmarks" / "toy" / "results"
 QUICK_LANDSCAPES = ["muller_brown", "mechanism_switch", "embedded_switches"]
 
 
 def _landscape_names():
-    from swarmlab.landscapes import LANDSCAPES
+    from trails_md.toy.landscapes import LANDSCAPES
     return [n for n in LANDSCAPES if n != "double_well_1d"]  # test fixture, not a benchmark landscape
 
 
 def _run_one(task):
-    from swarmlab.baselines import BASELINES
-    from swarmlab.harness import metrics
-    from swarmlab.landscapes import LANDSCAPES
+    from trails_md.toy.baselines import BASELINES
+    from trails_md.toy.harness import metrics
+    from trails_md.toy.landscapes import LANDSCAPES
 
     name, method, seed, budget, scheme, path, max_frames, do_rw = task
     t0 = time.time()
@@ -47,7 +48,7 @@ def _run_one(task):
     out = dict(landscape=name, method=method, seed=seed, scheme=scheme, wall_run=t1 - t0,
                wall_score=time.time() - t1, n_segments=len(rec), params=rec.params, **summ)
     if do_rw:
-        from swarmlab.harness import reweight
+        from trails_md.toy.harness import reweight
 
         t2 = time.time()
         out["reweight"] = reweight.analyze(rec, land, seed=seed)
@@ -62,7 +63,7 @@ def _fmt_iqr(v):
 
 
 def summarize_dir(outdir: Path):
-    from swarmlab.harness.metrics import km_median_first_visit
+    from trails_md.toy.harness.metrics import km_median_first_visit
 
     runs = [json.loads(p.read_text()) for p in sorted((outdir / "runs").glob("*.json"))]
     groups: dict = {}
@@ -158,8 +159,8 @@ def _reweight_section(groups, outdir):
 
 
 def main(argv=None):
-    from swarmlab.baselines import BASELINES
-    from swarmlab.harness import config
+    from trails_md.toy.baselines import BASELINES
+    from trails_md.toy.harness import config
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--landscapes", nargs="+", default=None, help="names or 'all'")
@@ -175,7 +176,7 @@ def main(argv=None):
     ap.add_argument("--max-frames", type=int, default=config.BENCH_MAX_FRAMES)
     ap.add_argument("--reweight", action="store_true", help="also run harness.reweight.analyze on every run")
     ap.add_argument("--summary-only", action="store_true")
-    ap.add_argument("--out", default=None, help="results root (default swarmlab/results)")
+    ap.add_argument("--out", default=None, help="results root (default benchmarks/toy/results)")
     a = ap.parse_args(argv)
 
     lands = a.landscapes

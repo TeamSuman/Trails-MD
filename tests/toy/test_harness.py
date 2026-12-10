@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from swarmlab.harness import Record, Sim, metrics
-from swarmlab.landscapes import Landscape, Minimum, Truth
+from trails_md.toy.harness import Record, Sim, metrics
+from trails_md.toy.landscapes import Landscape, Minimum, Truth
 
 
 class Line(Landscape):
@@ -164,7 +164,7 @@ def test_summarize_keys():
 
 
 def test_sim_budget_exact_and_truncation():
-    from swarmlab.landscapes import MullerBrown
+    from trails_md.toy.landscapes import MullerBrown
 
     land = MullerBrown()
     sim = Sim(land, 1000, np.random.default_rng(0), seg_steps=100)
@@ -183,7 +183,7 @@ def test_sim_budget_exact_and_truncation():
 
 
 def test_methods_see_only_observed_features():
-    from swarmlab.landscapes import EmbeddedSwitches
+    from trails_md.toy.landscapes import EmbeddedSwitches
 
     land = EmbeddedSwitches()
     sim = Sim(land, 2000, np.random.default_rng(0), seg_steps=100)

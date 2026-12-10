@@ -1,4 +1,4 @@
-"""Landscape zoo for the swarm lab (see swarmlab/SPEC.md part A)."""
+"""Landscape zoo for the swarm lab (see trails_md/toy/SPEC.md part A)."""
 
 from .anisotropic_mb import AnisotropicMB
 from .base import Landscape, Minimum, Saddle, Truth, finite_difference_gradient

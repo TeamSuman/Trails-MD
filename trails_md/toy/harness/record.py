@@ -16,8 +16,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from swarmlab.dynamics import ToyEngine
-from swarmlab.harness import config
+from trails_md.toy.dynamics import ToyEngine
+from trails_md.toy.harness import config
 
 
 @dataclass

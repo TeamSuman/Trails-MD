@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from swarmlab.landscapes.base import Minimum, Saddle
+from trails_md.toy.landscapes.base import Minimum, Saddle
 
 from .grid import basin_partition
 
