@@ -89,3 +89,16 @@ def run_wtmetad_true_cvs(land, budget_steps, rng, n_walkers: int = 16, bias_fact
         bias.deposit(x)
     sim.record.bias = bias
     return sim.record
+
+
+def run_wtmetad_true_cvs_fair(land, budget_steps, rng, pace_factor: float = 1.0, **kw):
+    """Budget-independent WTMetaD: one deposition round every ``pace_factor * seg_steps`` steps per walker
+    (``run_wtmetad_true_cvs`` instead sets pace = budget/max_hills, which delays the bias for large budgets).
+    ``max_hills`` is lifted so the hill cap does not re-introduce a budget dependence. Everything else is the
+    default of ``run_wtmetad_true_cvs``."""
+    from trails_md.toy.harness import config
+
+    dt = kw.get("dt")
+    seg = int(kw.get("seg_steps") or config.default_seg_steps(land, dt))
+    kw.setdefault("max_hills", int(1e9))
+    return run_wtmetad_true_cvs(land, budget_steps, rng, pace=max(1, int(round(pace_factor * seg))), **kw)

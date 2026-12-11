@@ -110,3 +110,18 @@ def test_bench_quick_cli(tmp_path):
     # second invocation reuses the JSONs
     assert bench.main(["--quick", "--landscapes", "muller_brown", "--methods", "plain_md", "fps",
                        "--out", str(tmp_path)]) == 0
+
+
+def test_wtmetad_fair_pace_is_budget_independent():
+    from trails_md.toy.harness import config
+    from trails_md.toy.landscapes import LANDSCAPES
+
+    land = LANDSCAPES["double_well_1d_h6"]()
+    seg = config.default_seg_steps(land)
+    n = {}
+    for B in (20 * seg * 16, 40 * seg * 16):
+        rec = BASELINES["wtmetad_true_cvs_fair"](land, B, np.random.default_rng(0), keep_obs=False, seed=0)
+        n[B] = len(rec.bias.heights)
+    b1, b2 = sorted(n)
+    assert n[b2] == 2 * n[b1] and n[b1] >= 10  # hills scale with budget (fixed pace), unlike budget/300
+    assert "wtmetad_true_cvs_fair_2seg" in BASELINES

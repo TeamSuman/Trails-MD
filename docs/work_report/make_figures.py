@@ -3,6 +3,10 @@
 
     python docs/work_report/make_figures.py
 
+Requirements: python >= 3.10 with numpy, scipy, matplotlib (figures use the Agg backend) and the repo
+(``pip install -e .``); OMP_NUM_THREADS=1 is set by default. ``tables/gates_unit.md`` is a captured test
+output (not regenerated here).
+
 Reads  benchmarks/toy/results/<tag>/runs/*.json (+ before_after.md, fv_invariance_quick/summary.md)
 Writes docs/work_report/figures/*.png (dpi 150), docs/work_report/tables/*.md and renders
 docs/work_report/WORK_REPORT.md from docs/work_report/WORK_REPORT.template.md (every ``{{table:NAME}}``
@@ -25,7 +29,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from scipy.stats import chi2  # noqa: E402
+from scipy.stats import beta as _beta, chi2  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -42,11 +46,26 @@ plt.rcParams.update({"font.size": 8, "axes.spines.top": False, "axes.spines.righ
 COL = {"wtmetad_true_cvs": "#d95f02", "plain_md": "#666666", "fv_atlas_obs": "#7570b3", "fv_atlas_true": "#1b9e77",
        "trailsmd_density_obs": "#e7298a", "trailsmd_density_true": "#a6761d", "wtmetad_fv": "#66a61e",
        "wtmetad_fv_obs": "#e6ab02", "trailsmd_fps_true": "#1f78b4", "least_counts": "#999999",
-       "pathgennie_escape": "#b2df8a", "fps": "#a6cee3"}
+       "pathgennie_escape": "#b2df8a", "fps": "#a6cee3",
+       "wtmetad_true_cvs_fair": "#d95f02", "wtmetad_true_cvs_fair_2seg": "#d95f02"}
+#: budget-scaled WTMetaD (pace = budget/300): its time-to-find scales with the budget, numbers are invalid
+OLD_WT = "wtmetad_true_cvs"
+
+
+def mname(m):
+    """markdown method cell; the budget-scaled WTMetaD is struck through and flagged"""
+    return f"~~`{m}`~~ **[budget-scaled pace: invalid]**" if m == OLD_WT else f"`{m}`"
 
 
 def save_table(name, text):
     (TAB / f"{name}.md").write_text(text.rstrip() + "\n")
+
+
+def cp_ci(k, n, a=0.05):
+    """Clopper-Pearson two-sided (1-a) interval for k successes in n trials"""
+    lo = 0.0 if k == 0 else _beta.ppf(a / 2, k, n - k + 1)
+    hi = 1.0 if k == n else _beta.ppf(1 - a / 2, k + 1, n - k)
+    return lo, hi
 
 
 def md_table(header, rows):
@@ -149,7 +168,7 @@ def zoo():
 
 # ------------------------------------------------------------------------------------------- 4a. discovery
 DISC_LANDS = ["double_well_1d_h6", "hidden_barrier_mb_control", "muller_brown_hot", "hidden_barrier_mb", "golf_course_6"]
-DISC_METHODS = ["wtmetad_true_cvs", "plain_md", "fv_atlas_obs", "fv_atlas_true", "wtmetad_fv", "wtmetad_fv_obs",
+DISC_METHODS = ["wtmetad_true_cvs", "wtmetad_true_cvs_fair", "wtmetad_true_cvs_fair_2seg", "least_counts", "fps", "plain_md", "fv_atlas_obs", "fv_atlas_true", "wtmetad_fv", "wtmetad_fv_obs",
                 "trailsmd_density_obs", "trailsmd_density_true"]
 
 
@@ -176,11 +195,11 @@ def discovery():
             for tag, rs in groups_for(ln, m):
                 fv, B = fvmat(rs), rs[0]["budget"]
                 grid = np.unique(np.concatenate([np.geomspace(1e3, B, 300), [B]]))
-                ax.plot(grid, frac_found_curve(fv, B, grid), color=COL[m], lw=1.4,
-                        ls="-" if tag == "density_check" else "--", label=f"{m} [{tag}, B={B:.0e}, n={len(rs)}]")
+                ax.plot(grid, frac_found_curve(fv, B, grid), color="#bbbbbb" if m == OLD_WT else COL[m],
+                        lw=1.0 if m == OLD_WT else 1.4, ls=":" if m == OLD_WT else "-" if tag == "density_check" else "--", label=f"{m} [{tag}, B={B:.0e}, n={len(rs)}]")
                 med = km_medians(fv, B)
                 found = int(np.median([r["n_found"] for r in rs]))
-                rows.append([f"`{ln}`", f"`{m}`", tag, len(rs), f"{B:.1e}", f"{found} / {rs[0]['n_basins']}",
+                rows.append([f"`{ln}`", mname(m), tag, len(rs), f"{B:.1e}", f"{found} / {rs[0]['n_basins']}",
                              f"{np.mean([r['n_found'] for r in rs]):.2f}", fmt_steps(np.max(med)).replace("never", "inf"),
                              ", ".join(fmt_steps(x).replace("never", "inf") for x in med[:8]) + (" ..." if len(med) > 8 else "")])
         ax.set_xscale("log")
@@ -194,7 +213,7 @@ def discovery():
             hh.setdefault(l.split(" [")[0] + " " + ("(equal budget)" if "density_check" in l else "(earlier budget)"), h)
     axs[-1].legend(list(hh.values()), list(hh), fontsize=5.5, loc="center left", bbox_to_anchor=(1.0, 0.5))
     fig.suptitle("Discovery: Kaplan-Meier fraction of true basins found vs steps (solid: equal-budget density_check runs; "
-                 "dashed: earlier runs at their own budget; curves end at each run's budget = censoring point)", fontsize=8)
+                 "dashed: earlier runs at their own budget; grey dotted = budget-scaled WTMetaD, INVALID; curves end at each run's budget = censoring point)", fontsize=8)
     fig.tight_layout()
     fig.savefig(FIG / "fig4a_discovery_km.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -202,11 +221,12 @@ def discovery():
         ["landscape", "method", "source dir", "seeds", "budget (censoring)", "basins found median / total", "mean found",
          "KM median first visit of LAST basin (max over basins)", "KM median per basin (first 8)"], rows))
 
-    # density vs WTMetaD at EQUAL budget (density_check only): Wilcoxon-free summary = per-seed last-basin time
-    rows = []
+    # discovery at density_check: every method, last-basin time per seed + wall time
+    rows, rows2 = [], []
+    dc = load("density_check")
     for ln in DISC_LANDS:
-        dc = load("density_check")
-        for m in ("trailsmd_density_obs", "trailsmd_density_true", "wtmetad_true_cvs", "plain_md"):
+        for m in ("trailsmd_density_obs", "trailsmd_density_true", "wtmetad_true_cvs_fair", "wtmetad_true_cvs_fair_2seg",
+                  "least_counts", "fps", "plain_md", "wtmetad_true_cvs"):
             rs = dc.get((ln, m))
             src = "density_check"
             if not rs:  # golf_course_6: fv_full ran WTMetaD / plain MD at the identical budget (6e7)
@@ -217,11 +237,41 @@ def discovery():
                 continue
             fv, B = fvmat(rs), rs[0]["budget"]
             last = np.where(np.isfinite(fv).all(1), fv.max(1), np.inf)
-            rows.append([f"`{ln}`", f"`{m}`", src, len(rs), f"{B:.0e}", f"{int(np.isfinite(last).sum())} / {len(rs)}",
-                         ", ".join(fmt_steps(x) for x in np.sort(last))])
+            kmlast = np.max(km_medians(fv, B))
+            rows.append([f"`{ln}`", mname(m), src, len(rs), f"{B:.0e}", f"{int(np.isfinite(last).sum())} / {len(rs)}",
+                         fmt_steps(kmlast).replace("never", "inf"), ", ".join(fmt_steps(x) for x in np.sort(last))])
+            wr = np.array([r["wall_run"] for r in rs])
+            rows2.append([f"`{ln}`", mname(m), len(rs), f"{B:.0e}", f"{np.median(wr):.1f}", f"{np.median(wr) / B * 1e6:.2f}"])
     save_table("discovery_equal_budget", md_table(
-        ["landscape", "method", "source dir", "seeds", "budget", "runs that found ALL basins", "per-seed step of last first-visit (sorted; never = not found)"],
-        rows))
+        ["landscape", "method", "source dir", "seeds", "budget", "runs that found ALL basins", "KM median first visit of last basin",
+         "per-seed step of last first-visit (sorted; never = not found)"], rows))
+    # compact verdict table: KM median of the last basin (found-all runs), all methods, one row per landscape
+    vm = ["trailsmd_density_obs", "trailsmd_density_true", "wtmetad_true_cvs_fair", "wtmetad_true_cvs_fair_2seg", "least_counts", "fps", "plain_md", OLD_WT]
+    vrows = []
+    for ln in DISC_LANDS[:4]:
+        row = [f"`{ln}`"]
+        for m in vm:
+            rs = dc.get((ln, m))
+            if not rs:
+                row.append("-")
+                continue
+            fv, B = fvmat(rs), rs[0]["budget"]
+            med = np.max(km_medians(fv, B))
+            nall = int(np.isfinite(fv).all(1).sum())
+            row.append(f"{fmt_steps(med).replace('never', 'inf')} ({nall}/{len(rs)} all; B={B:.0e})")
+        vrows.append(row)
+    save_table("discovery_verdict", md_table(["landscape (KM median of last basin, steps)"] + [mname(m) for m in vm], vrows))
+    save_table("wall", md_table(["landscape", "method", "seeds", "budget", "median wall_run (s)", "s per 1e6 budget steps"], rows2))
+    # wall-clock ratios density / WTMetaD (budget-scaled, 1e7 on DW) as stored in the JSONs
+    ratios = []
+    for ln in ("double_well_1d_h6", "muller_brown_hot", "hidden_barrier_mb_control"):
+        w = {m: np.array([r["wall_run"] for r in dc.get((ln, m), [])]) for m in ("trailsmd_density_obs", "trailsmd_density_true", OLD_WT, "plain_md")}
+        for dm in ("trailsmd_density_obs", "trailsmd_density_true"):
+            if len(w[dm]) and len(w[OLD_WT]):
+                ratios.append([f"`{ln}`", f"`{dm}`", f"{np.median(w[dm]):.0f}", f"{np.median(w[OLD_WT]):.1f}", f"{np.median(w['plain_md']):.1f}",
+                               f"{np.median(w[dm]) / np.median(w[OLD_WT]):.0f}x"])
+    save_table("wall_ratio", md_table(["landscape", "density variant", "density median wall_run (s)", "WTMetaD (budget-scaled, 300 hills) wall_run (s)",
+                                       "plain MD wall_run (s)", "density / WTMetaD wall"], ratios))
 
 
 # ------------------------------------------------------------------------------------- 4b. reweighting
@@ -258,7 +308,7 @@ def reweighting():
                 continue
             q = lambda key: (lambda v: f"{np.median(v):.3f} [{np.percentile(v, 25):.3f}, {np.percentile(v, 75):.3f}]" if len(v) else "-")(  # noqa: E731
                 np.array([x for x in (r["reweight"]["true"].get(key) for r in rs) if x is not None and np.isfinite(x)], float))
-            rows.append([f"`{ln}`", f"`{m}`", len(rs), f"{np.median([r['n_found'] for r in rs]):.0f} / {rs[0]['n_basins']}",
+            rows.append([f"`{ln}`", mname(m) if m == OLD_WT else f"`{m}`", len(rs), f"{np.median([r['n_found'] for r in rs]):.0f} / {rs[0]['n_basins']}",
                          rs[0]["reweight"]["weights"], q("fes_rmse"), q("pop_err_frames"), q("macro_recovered"), q("macro_spurious"), q("ess_frac")])
     save_table("reweighting", md_table(["landscape", "method", "seeds", "basins found", "weights", "FES RMSE (kT)", "popTV frames",
                                         "macro recovered", "macro spurious", "ESS frac"], rows))
@@ -320,7 +370,19 @@ def rates():
                         c_[0] += int(lo <= rt.K[i, j] <= hi)
                         c_[1] += 1
                         c_[2].append(np.log10(kh[i, j] / rt.K[i, j]))
-    save_table('rates_parity_cov', md_table(['landscape', 'edge-seeds (n>=5)', 'exact k inside Poisson 95% CI', 'median log10(k_hat/k_exact)'], [[f'`{k}`', v[1], f'{v[0]}/{v[1]}', f'{np.median(v[2]):+.3f}'] for k, v in cov.items()]))
+    ntr = {}
+    for tag in ("fv_full", "wtmetad_fv"):
+        for (l2, m2), rs2 in load(tag).items():
+            if m2 == "plain_md":
+                for r in rs2:
+                    if r.get("md_rates"):
+                        ntr.setdefault(l2, {})[(r["seed"], r["budget"])] = r["md_rates"]["n_transitions"]
+    def _ntr(k):
+        v = list(ntr.get(k, {}).values())
+        return f"{min(v)}-{max(v)}" if v else "-"
+    save_table('rates_parity_cov', md_table(['landscape', 'edge-seeds (n>=5)', 'exact k inside Poisson 95% CI', 'coverage, Clopper-Pearson 95% CI',
+                                             'median log10(k_hat/k_exact)', 'plain-MD transitions per run (min-max; not a rare-event regime if >> 10)'],
+        [[f'`{k}`', v[1], f'{v[0]}/{v[1]}', '[%.2f, %.2f]' % cp_ci(v[0], v[1]), f'{np.median(v[2]):+.3f}', _ntr(k)] for k, v in cov.items()]))
     lim = [1e-5, 1]
     axs[0].plot(lim, lim, "k-", lw=0.6)
     axs[0].set_xscale("log")
@@ -336,6 +398,7 @@ def rates():
         for jj, m in enumerate(meths):
             vals, cov = [], []
             seen = set()
+            n_runs = 0
             for tag in ("fv_full", "wtmetad_fv"):
                 for r in load(tag).get((ln, m), []):
                     key = (r["seed"], r["budget"])
@@ -343,13 +406,17 @@ def rates():
                         continue
                     seen.add(key)
                     d = r.get("fv") or r.get("md_rates")
+                    n_runs += 1 if d else 0
                     if d and d.get("rate_log10_err") is not None:
                         vals.append(d["rate_log10_err"])
                         cov.append(d.get("rate_coverage95"))
             if vals:
                 axs[1].scatter(np.full(len(vals), ii) + (jj - 2) * 0.15, vals, color=COL[m], s=9, label=m if ii == 0 else None)
                 c = [x for x in cov if x is not None]
-                rows.append([f"`{ln}`", f"`{m}`", len(vals), f"{np.median(vals):.3f}", f"{np.mean(c):.2f}" if c else "-"])
+                nz = [x for x in cov if x is not None]
+                rows.append([f"`{ln}`", mname(m), f"{len(vals)} / {n_runs}", n_runs - len(vals), f"{np.median(vals):.3f}",
+                             f"{np.median(vals + [np.inf] * (n_runs - len(vals))):.3f}", f"{np.mean(c):.2f}" if c else "-",
+                             f"{sum(1 for x in nz if x >= 0.9)}/{len(nz)}" if nz else "-"])
     axs[1].axhline(0.15, color="r", lw=0.7, ls="--")
     axs[1].set_xticks(range(len(lands)))
     axs[1].set_xticklabels(lands, rotation=20, fontsize=6)
@@ -359,7 +426,9 @@ def rates():
     fig.tight_layout()
     fig.savefig(FIG / "fig4c_rates_parity.png", dpi=150)
     plt.close(fig)
-    save_table("rates", md_table(["landscape", "method", "runs with rate score", "median per-run |log10 err|", "mean coverage95"], rows))
+    save_table("rates", md_table(["landscape", "method", "runs scored / runs", "runs with NO rate estimate (counted as failures)",
+                                  "median per-run |log10 err| (scored runs)", "median counting no-estimate runs as +inf", "mean coverage95 (scored runs)",
+                                  "runs with coverage >= 0.9 / scored"], rows))
 
 
 # ----------------------------------------------------------------------------------- 4d. certification
@@ -455,12 +524,27 @@ def gates():
     unf = [r["fv"]["log10_p_ratio"] for r in pool if r["fv"].get("p_true") and r["fv"]["p_true"] > 1e-9 and r["fv"].get("log10_p_ratio") is not None]
     unf_obs = [r["fv"]["log10_p_ratio"] for r in pool if r["method"] == "fv_atlas_obs" and r["fv"].get("p_true") and r["fv"]["p_true"] > 1e-9 and r["fv"].get("log10_p_ratio") is not None]
     cert_lands = sorted({r["landscape"] for r in pool if r["fv"]["certified"]})
+    # duplicates: wtmetad_fv/runs holds byte-identical copies of fv_full runs; fv_runs_all() keeps one per (landscape, method, seed, budget)
+    raw = sum(1 for tag in ("fv_full", "wtmetad_fv") for rs in load(tag).values() for r in rs
+              if r["method"] in ("fv_atlas_obs", "fv_atlas_true") and r.get("fv") and r["fv"].get("false_cert") is not None)
+    complete = lambda r: r["fv"].get("n_labels_found") == r["fv"].get("n_kinetic_basins")  # noqa: E731
+    inc = [r for r in pool if not complete(r)]
+    inc_inf = [r for r in inc if r["fv"].get("p_true") and r["fv"]["p_true"] > 1e-9 and r["fv"].get("log10_p_ratio") is not None]
+    inc_obs = [r["fv"]["log10_p_ratio"] for r in inc_inf if r["method"] == "fv_atlas_obs"]
+    opt = [r for r in inc_inf if r["fv"]["log10_p_ratio"] < 0]
+    cert_complete = all(complete(r) for r in pool if r["fv"]["certified"])
     rows.append(["E", "false-cert <= 10% pooled; median log10(p_claim/p_true) >= 0",
-                 f"{fc}/{len(pool)} false certs; {ncert} runs certified, all on {cert_lands}; median log10 ratio (p_true > 1e-9, n={len(unf)}) {np.median(unf):+.2f}; obs only (n={len(unf_obs)}) {np.median(unf_obs):+.2f}",
-                 "PASS formally; evidence weak (one landscape; obs variant not conservative)", "fv_full, wtmetad_fv"])
-    rows.insert(0, ["A1", "FV lambda within 15% of exact Dirichlet lambda1 (DW, two Omega); Del Moral vs kill estimators within 5%", "unit test (tests/atlas); no result JSON", "PASS (commit 99a8a99)", "git log 99a8a99"])
-    rows.insert(1, ["A2", "committed k on DW h=5 within 30% of exact basin_rates", "unit test; no result JSON", "PASS (commit e52ed76)", "git log e52ed76"])
-    rows.append(["D", "OpenMM FV rate within 2 sigma of toy, D within 5%", "parity tests in 8ae9af2 only; no FV-on-OpenMM benchmark in results/", "not benchmarked (tests only)", "git log 8ae9af2"])
+                 f"{fc}/{len(pool)} false certs over {len(pool)} DISTINCT runs (after removing byte-identical copies: {raw} raw rows in fv_full+wtmetad_fv, "
+                 f"{raw - len(pool)} duplicates dropped; the earlier 0/50 was already deduplicated). {ncert} runs certified, all on {cert_lands}; "
+                 f"ALL certified runs had complete atlases ({cert_complete}), so a false certificate was impossible by construction. "
+                 f"Informative subset (incomplete atlases with p_true > 1e-9): {len(inc_inf)} runs, {len(opt)} optimistic, median log10(p_claim/p_true) "
+                 f"{np.median([r['fv']['log10_p_ratio'] for r in inc_inf]):+.2f}; obs variant (n={len(inc_obs)}) {np.median(inc_obs):+.2f}. "
+                 f"Pooled (n={len(unf)}) {np.median(unf):+.2f}; obs only (n={len(unf_obs)}) {np.median(unf_obs):+.2f}",
+                 "formally passes, but fails on the informative subset (incomplete atlases: obs variant -0.97 dex, 10x optimistic in 5/5 on hidden_barrier_mb)",
+                 "fv_full, wtmetad_fv"])
+    rows.insert(0, ["A1", "FV lambda within 15% of exact Dirichlet lambda1 (DW, two Omega); Del Moral vs kill estimators within 5%", "unit tests only, no result JSON (numbers: table gates_unit below)", "unit tests pass (commit 99a8a99; 1 seed each)", "git log 99a8a99"])
+    rows.insert(1, ["A2", "committed k on DW h=5 within 30% of exact basin_rates", "unit test only, no result JSON (numbers: table gates_unit below)", "unit test passes (commit e52ed76; 1 seed)", "git log e52ed76"])
+    rows.append(["D", "OpenMM FV rate within 2 sigma of toy, D within 5%", "unit test only (slow-marked); no FV-on-OpenMM benchmark in results/", "FAILS when re-run on 2026-12-11 (lambda_OpenMM -22.6 % from exact vs 20 % tolerance; see gates_unit)", "git log 8ae9af2"])
     save_table("gates", md_table(["gate", "criterion (spec section 6)", "measured", "verdict", "evidence"], rows))
 
 
@@ -491,7 +575,7 @@ def combined():
             f = [r["fv"] for r in rs if "fv" in r]
             cert = f"{sum(x['certified'] for x in f)}/{len(f)}" if f else "n/a"
             err = [x["rate_log10_err"] for x in f if x.get("rate_log10_err") is not None]
-            rows.append([f"`{ln}`", f"`{m}`", len(rs), f"{rs[0]['budget']:.0e}", f"{np.mean([r['n_found'] for r in rs]):.2f} / {rs[0]['n_basins']}",
+            rows.append([f"`{ln}`", mname(m), len(rs), f"{rs[0]['budget']:.0e}", f"{np.mean([r['n_found'] for r in rs]):.2f} / {rs[0]['n_basins']}",
                          f"{min(r['n_found'] for r in rs)}", f"{np.median(err):.3f}" if err else "-", cert])
             if err:
                 axs[1].scatter(np.full(len(err), i + j * w), err, color=COL[m], s=10)
@@ -522,7 +606,7 @@ def phase0():
         for m in ("plain_md", "wtmetad_true_cvs", "fps", "least_counts", "pathgennie_escape"):
             rs = p0.get((ln, m))
             if rs:
-                rows.append([f"`{ln}`", f"`{m}`", len(rs), f"{rs[0]['budget']:.1e}", f"{np.median([r['n_found'] for r in rs]):.0f} / {rs[0]['n_basins']}",
+                rows.append([f"`{ln}`", mname(m), len(rs), f"{rs[0]['budget']:.1e}", f"{np.median([r['n_found'] for r in rs]):.0f} / {rs[0]['n_basins']}",
                              f"{np.mean([r['n_found'] for r in rs]):.2f}"])
         for m in ("trailsmd_density_obs", "trailsmd_density_true", "trailsmd_fps_true"):
             rs = tc.get((ln, m))
@@ -539,7 +623,19 @@ def phase0():
                 fv, B = fvmat(rs), rs[0]["budget"]
                 rows.append([f"`{ln}`", tag, len(rs), f"{B:.1e}", f"{rs[0]['params'].get('max_hills')}", fmt_steps(np.max(km_medians(fv, B))),
                              f"{np.mean([r['n_found'] for r in rs]):.2f} / {rs[0]['n_basins']}"])
-    save_table("wtmetad_budget", md_table(["landscape", "source", "seeds", "budget", "max_hills", "KM median first visit of last basin", "mean found"], rows))
+    save_table("wtmetad_budget", md_table(["landscape", "source", "seeds", "budget", "max_hills (budget-scaled pace = budget/max_hills)", "KM median first visit of last basin (INVALID as a time-to-find: scales with budget)", "mean found"], rows))
+    # fair (budget-independent pace) WTMetaD
+    rows = []
+    for ln in ("double_well_1d_h6", "muller_brown_hot", "hidden_barrier_mb_control", "hidden_barrier_mb"):
+        for m in ("wtmetad_true_cvs_fair", "wtmetad_true_cvs_fair_2seg"):
+            rs = load("density_check").get((ln, m))
+            if rs:
+                fv, B = fvmat(rs), rs[0]["budget"]
+                med = np.max(km_medians(fv, B))
+                rows.append([f"`{ln}`", f"`{m}`", len(rs), f"{B:.1e}", f"{rs[0]['params'].get('max_hills'):.0e}", fmt_steps(med).replace("never", "inf"),
+                             f"{np.mean([r['n_found'] for r in rs]):.2f} / {rs[0]['n_basins']}",
+                             f"budget / slowest-median = {B / med:.0f}x" if np.isfinite(med) else "-"])
+    save_table("wtmetad_fair", md_table(["landscape", "method", "seeds", "budget", "max_hills (lifted)", "KM median first visit of last basin", "mean found", "budget margin"], rows))
 
 
 def distinctness():

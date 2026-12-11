@@ -1,4 +1,4 @@
-| landscape | source | seeds | budget | max_hills | KM median first visit of last basin | mean found |
+| landscape | source | seeds | budget | max_hills (budget-scaled pace = budget/max_hills) | KM median first visit of last basin (INVALID as a time-to-find: scales with budget) | mean found |
 |---|---|---|---|---|---|---|
 | `hidden_barrier_mb_control` | phase0_baselines | 20 | 2.5e+06 | 300 | 5.14e+05 | 3.00 / 3 |
 | `hidden_barrier_mb_control` | density_check | 5 | 1.0e+07 | 300 | 1.31e+06 | 3.00 / 3 |

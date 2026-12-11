@@ -75,3 +75,15 @@ def test_md_rate_estimate_double_well():
     for a, b in ((0, 1), (1, 0)):
         assert k[a, b] == pytest.approx(rt.K[a, b], rel=0.3)
     assert est["rate_log10_err"] < 0.12 and est["rate_coverage95"] == 1.0
+
+
+def test_fv_scores_stores_edge_table_with_no_estimate():
+    land, rt, rec = _synthetic(True)
+    out = fv_scores(rec, land, rt)
+    tab = {(e["a"], e["b"]): e for e in out["fv_edge_table"]}
+    assert tab[(0, 1)]["status"] == "estimated" and tab[(0, 1)]["covered"] is True
+    assert out["no_rate_estimate"] is False
+    land, rt, rec = _synthetic(True, states_found=(0,))
+    out = fv_scores(rec, land, rt)
+    assert [e["status"] for e in out["fv_edge_table"]] == ["no_estimate"]
+    assert out["no_rate_estimate"] is True and out["rate_log10_err"] is None
