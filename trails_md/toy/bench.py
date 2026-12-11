@@ -283,7 +283,7 @@ def main(argv=None):
                 p = outdir / "runs" / f"{ln}__{m}__s{s}.json"
                 if a.force or not p.exists():
                     tasks.append((ln, m, s, budget, a.scheme, str(p), a.max_frames, a.reweight))
-    if not a.summary_only and tasks and any(m.startswith("fv_") or m == "plain_md" for m in methods):
+    if not a.summary_only and tasks and any(m.startswith(("fv_", "wtmetad_fv")) or m == "plain_md" for m in methods):
         # build (and cache) exact rate truths once in the parent so workers do not each recompute the 3-D grids
         from trails_md.toy.landscapes import LANDSCAPES
         from trails_md.toy.truth.rates import rate_truth
@@ -293,7 +293,7 @@ def main(argv=None):
             print(f"rate truth {ln}: {time.time() - t0:.1f}s", flush=True)
     if not a.summary_only and tasks:
         # slowest method first so the pool stays busy
-        order = {"fv_atlas_obs": -1, "fv_atlas_true": -1, "mechanism_switch": 0, "wtmetad_true_cvs": 0, "fps": 1, "least_counts": 2, "pathgennie_escape": 3, "plain_md": 4}
+        order = {"fv_atlas_obs": -1, "fv_atlas_true": -1, "wtmetad_fv": -1, "wtmetad_fv_obs": -1, "mechanism_switch": 0, "wtmetad_true_cvs": 0, "fps": 1, "least_counts": 2, "pathgennie_escape": 3, "plain_md": 4}
         tasks.sort(key=lambda t: (order.get(t[1], 9), -t[3]))
         print(f"{len(tasks)} runs -> {outdir}", flush=True)
         t0 = time.time()

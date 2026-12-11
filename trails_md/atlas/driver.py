@@ -97,10 +97,17 @@ class AtlasDriver:
         self.n_rounds = 0
 
     # ---- main loop ----------------------------------------------------------
-    def run(self, seed_latent) -> Atlas:
+    def run(self, seed_latent, extra_seeds=None) -> Atlas:
+        """``seed_latent``: the start state (atlas start). ``extra_seeds``: optional (n, d) latent
+        configurations (e.g. basin candidates found by another method) added as candidates up front;
+        the settle / merge logic dedupes those that fall into the same state."""
         r, atlas = self.runner, self.atlas
         h = r.new_walkers(np.asarray(seed_latent, dtype=float), 1)[0]
         atlas.add_candidate(r.features([h])[0], h, None)
+        if extra_seeds is not None:
+            for x in np.atleast_2d(np.asarray(extra_seeds, dtype=float)):
+                hx = r.new_walkers(x, 1)[0]
+                atlas.add_candidate(r.features([hx])[0], hx, None)
         try:
             while True:
                 target = atlas.next_target()

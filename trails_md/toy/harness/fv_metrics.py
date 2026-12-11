@@ -110,6 +110,8 @@ def fv_scores(rec, land, rt: RateTruth | None, T_h: float | None = None, eps: fl
     tot = max(int(rec.steps_used), 1)
     out["probe_frac"] = ks.get("fv_probe", 0) / tot
     out["settle_frac"] = ks.get("settle", 0) / tot
+    out["phase1_frac"] = ks.get("wtmetad", 0) / tot  # WTMetaD phase of the combined protocol (0 for FV alone)
+    out["n_seeds"] = ex.get("n_seeds")
     out["dephase_frac"] = ks.get("fv_dephase", 0) / tot
     out["qsd_frac"] = ks.get("fv_qsd", 0) / tot
     if rt is None:
