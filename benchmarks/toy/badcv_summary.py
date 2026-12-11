@@ -87,14 +87,26 @@ def _true_is_latent(ln):
     return bool(t.shape == x.shape and np.allclose(t, x))
 
 
+def _sweep_key(s):
+    fin = bool(np.isfinite(s["km_last"]))
+    return (fin, -s["km_last"] if fin else 0.0, s["found_mean"], s["score"][1])
+
+
 def best_of(groups, ln, kind):
     """(best-of-sweep stats + method, default stats + method, all) for a WTMetaD CV kind on a landscape."""
     cands = {m: stats(rs) for (l, m), rs in groups.items() if l == ln and (mm := WT_RE.fullmatch(m)) and mm.group(1) == kind}
     if not cands:
         return None
-    best = max(cands, key=lambda m: cands[m]["score"])
+    # chosen by the REPORTED metric: KM median time to all basins (finite beats inf); ties / all-inf -> more basins found,
+    # then smaller mean censored time-to-all (was: mean basins found first, which could pick a slower config)
+    best = max(cands, key=lambda m: _sweep_key(cands[m]))
     d = f"wtmetad_cv_{kind}_bf10_h1"
     return dict(best=(best, cands[best]), default=(d, cands[d]) if d in cands else None, all=cands)
+
+
+def fmt_k(x, k1=False):
+    """Time formatter that suppresses K=1 artefacts (every run starts in basin 1, so KM time to K=1 is 0 by construction)."""
+    return "n/a (K=1)" if k1 else fmt_t(x)
 
 
 def fmt_t(x):
@@ -143,7 +155,7 @@ def analyze(res: Path = RES):
                 cond1 = a["found_med"] >= bs["found_med"] and bool(faster)
                 half = np.isfinite(a["fv"]).mean(0) >= 0.5
                 extra = [int(i) for i in np.nonzero(half & ~all_bad_found)[0]]
-                wins.append(dict(arm=am, found_med=a["found_med"], km_arm=km_arm, km_bad=km_bad, km_arm_all=ta, km_bad_all=tb, faster_k=bool(faster_k), faster_all=bool(faster_all),
+                wins.append(dict(arm=am, k1=bool(Kb <= 1), found_med=a["found_med"], km_arm=km_arm, km_bad=km_bad, km_arm_all=ta, km_bad_all=tb, faster_k=bool(faster_k), faster_all=bool(faster_all),
                                  ratio=(km_bad / km_arm if np.isfinite(km_bad) and km_arm > 0 else None),
                                  p_arm_faster=p_faster(t_to_k(a["fv"], Kb), t_to_k(bs["fv"], Kb)), cond1=cond1,
                                  extra_basins=extra, win=bool(cond1 or extra)))
@@ -220,15 +232,17 @@ def write(res: Path = RES):
           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for v in out["verdicts"]:
         w = max(v["wins"], key=lambda w: (w["win"], w["found_med"], -(w["km_arm"] if np.isfinite(w["km_arm"]) else 1e30)))
-        ratio = "-" if w["ratio"] is None else f"{w['ratio']:.1f}x"
+        k1 = w["k1"]
+        ratio = "-" if (w["ratio"] is None or k1) else f"{w['ratio']:.1f}x"
+        pf = "n/a" if k1 else f"{w['p_arm_faster']:.2f}"
         L.append(f"| {v['landscape']} | {v['cv']} | {v['bad_found']:.0f} {v['bad_seeds']} / {v['default_found'] if v['default_found'] is None else format(v['default_found'], '.0f')} | {v['true_found']:.0f} {v['true_seeds']} | {v['K_true']} | "
                  f"{fmt_t(v['km_bad_K'])} vs {fmt_t(v['km_true_K'])} | {'-' if v['slowdown'] is None else format(v['slowdown'], '.1f') + 'x'} | {v['p_bad_faster_than_true']:.2f} | "
-                 f"{('YES (' + v['struggles_by'] + ')' + ('' if v['struggles_robust'] else ', marginal: seed ranges overlap')) if v['struggles'] else 'no'} | `{w['arm']}`: {w['found_med']:.0f}, {fmt_t(w['km_arm'])}, {ratio}, {w['p_arm_faster']:.2f}, extra {w['extra_basins'] or '-'} | "
+                 f"{('YES (' + v['struggles_by'] + ')' + ('' if v['struggles_robust'] else ', marginal: seed ranges overlap')) if v['struggles'] else 'no'} | `{w['arm']}`: {w['found_med']:.0f}, {fmt_k(w['km_arm'], k1)}, {ratio}, {pf}, extra {w['extra_basins'] or '-'} | "
                  f"{'YES' if v['any_win'] else 'no'} | {('**WIN**' if v['overall_robust'] else '**WIN (marginal)**') if v['overall'] else 'no'} | {'yes' if v['true_cv_is_all_latent'] else 'no (true CVs are a subset/function of the latent coordinates)'} |")
     L += ["", "All arms for every verdict row (found median, KM steps to K_bad, ratio bad/arm, P(arm faster), extra basins, win):", ""]
     for v in out["verdicts"]:
-        L.append(f"* {v['landscape']} / {v['cv']} (bad-CV KM to K={int(round(v['bad_found']))}: {fmt_t(v['wins'][0]['km_bad']) if v['wins'] else '-'}): " + "; ".join(
-            f"`{w['arm']}` {w['found_med']:.0f}, {fmt_t(w['km_arm'])}, {'-' if w['ratio'] is None else format(w['ratio'], '.1f') + 'x'}, {w['p_arm_faster']:.2f}, {w['extra_basins'] or '-'}, {'WIN' if w['win'] else 'no'}"
+        L.append(f"* {v['landscape']} / {v['cv']} (bad-CV KM to K={int(round(v['bad_found']))}: {fmt_k(v['wins'][0]['km_bad'], v['wins'][0]['k1']) if v['wins'] else '-'}): " + "; ".join(
+            f"`{w['arm']}` {w['found_med']:.0f}, {fmt_k(w['km_arm'], w['k1'])}, {'-' if (w['ratio'] is None or w['k1']) else format(w['ratio'], '.1f') + 'x'}, {'n/a' if w['k1'] else format(w['p_arm_faster'], '.2f')}, {w['extra_basins'] or '-'}, {'WIN' if w['win'] else 'no'}"
             for w in v["wins"]))
     (res / "summary.md").write_text("\n".join(L) + "\n")
     # json (floats/inf -> strings) for the figures / report
