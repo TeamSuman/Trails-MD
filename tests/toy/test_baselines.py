@@ -47,7 +47,11 @@ def test_baseline_reproducible(name):
 def test_baselines_on_high_dim_observed_features():
     land = EmbeddedSwitches()
     for name, f in BASELINES.items():
-        rec = f(land, 12_000, np.random.default_rng(0), keep_obs=False)
+        try:
+            rec = f(land, 12_000, np.random.default_rng(0), keep_obs=False)
+        except ValueError as e:  # arms defined only for landscapes with a hand-picked partial CV
+            assert "no 'partial' CV" in str(e), (name, e)
+            continue
         assert _spent_ok(name, rec, 12_000)
         assert rec.segments[0].obs is None
 

@@ -5,6 +5,7 @@ from .barrier_ladder import BarrierLadder
 from .base import Landscape, Minimum, Saddle, Truth, finite_difference_gradient
 from .curved_valley import CurvedValley
 from .decoy_trap import DecoyTrap
+from .devergne_2d import Devergne2D
 from .double_well_1d import DoubleWell1D
 from .embedded_switches import EmbeddedSwitches
 from .entropic_maze import EntropicMaze
@@ -38,10 +39,10 @@ LANDSCAPES = {
     "curved_valley": CurvedValley,
     "anisotropic_mb": AnisotropicMB,
     "embedded_switches": EmbeddedSwitches,
-    "double_well_1d": DoubleWell1D,
-    # ported from claude/project-thread-d9c8zr @ ec6dc89 (blind-exploration stress landscapes)
     "barrier_ladder": BarrierLadder,
     "decoy_trap": DecoyTrap,
+    "double_well_1d": DoubleWell1D,
+    "devergne_2d": Devergne2D,
     # FV/atlas benchmark landscapes (excluded from the default bench "all")
     "double_well_1d_h5": _dw(5),
     "double_well_1d_h6": _dw(6),
@@ -50,9 +51,27 @@ LANDSCAPES = {
 #: landscapes only used by the FV/atlas benchmark (and test fixtures): not part of bench "all"
 FV_ONLY = ("barrier_ladder", "decoy_trap", "double_well_1d", "double_well_1d_h5", "double_well_1d_h6", "muller_brown_hot")
 
-__all__ = [
+
+
+def make_landscape(name: str):
+    """Build a landscape by registry name. ``"<name>@deepest"`` starts walkers in the basin with the
+    lowest free energy (or energy, if free energies are not known) instead of the default start."""
+    base, _, start = name.partition("@")
+    land = LANDSCAPES[base]()
+    if start == "deepest":
+        mins = land.truth().minima
+        key = (lambda m: m.free_energy) if all(m.free_energy is not None for m in mins) else (lambda m: m.energy)
+        x0 = min(mins, key=key).x.copy()
+        land.start_state = lambda: x0.copy()  # instance attribute shadows the method
+        land.name = f"{land.name}@deepest"
+    elif start:
+        raise KeyError(f"unknown start option {start!r} in {name!r}")
+    return land
+
+
+__all__ = ["make_landscape", 
     "Landscape", "Minimum", "Saddle", "Truth", "finite_difference_gradient", "LANDSCAPES",
     "MullerBrown", "MullerBrownHot", "FV_ONLY", "WolfeQuapp", "HiddenBarrierMB", "HiddenBarrierMBControl", "MechanismSwitch",
     "GolfCourse", "EntropicMaze", "ManyBasin", "CurvedValley", "AnisotropicMB", "EmbeddedSwitches",
-    "DoubleWell1D",
+    "DoubleWell1D", "BarrierLadder", "DecoyTrap", "Devergne2D",
 ]
