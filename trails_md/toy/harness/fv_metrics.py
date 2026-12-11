@@ -152,11 +152,38 @@ def fv_scores(rec, land, rt: RateTruth | None, T_h: float | None = None, eps: fl
                rate_coverage95=float(np.mean(cov)) if cov else None,
                escape_log10_err=float(np.median(esc_err)) if esc_err else None,
                channel_recall=found / expected if expected else None, n_expected_channels=expected)
+    out["fv_edge_table"] = _edge_records(ex, rt, min_count)
+    out["no_rate_estimate"] = len(errs) == 0  # run has no edge with n >= min_count: count as a failure, not as missing data
     D = set(lab.values())
     p_true = p_escape_true(rt, D, T_h) if D else 1.0
     out["p_true"] = float(p_true)
     out["false_cert"] = bool(out["certified"] and p_true > eps)
     out["log10_p_ratio"] = float(np.log10(max(out["p_claim"], 1e-12) / max(p_true, 1e-12)))
+    return out
+
+
+def _edge_records(extra: dict, rt: RateTruth, min_count: int = 5) -> list[dict]:
+    """JSON-ready per-edge table for every exact edge (a, b) (K[a, b] > 0) whose source basin a holds a
+    modelled state: ``status`` is ``estimated`` (n >= min_count), ``low_count`` (0 < n < min_count; the
+    value is stored but is not scored) or ``no_estimate`` (the atlas holds no estimate of that edge)."""
+    tab = fv_edge_table(extra, rt, min_count=1)
+    states = {int(k): v for k, v in extra["states"].items()}
+    src = {int(rt.label_of(np.atleast_2d(s["rep_x"]))[0]) for s in states.values()
+           if s["status"] in MODELLED and s["rep_x"] is not None}
+    out = []
+    for a in sorted(src):
+        for b in range(rt.K.shape[0]):
+            if a == b or rt.K[a, b] <= 0:
+                continue
+            rec = dict(a=a, b=b, k_exact=float(rt.K[a, b]))
+            if (a, b) in tab:
+                m, lo, hi, n = tab[(a, b)]
+                rec.update(k_hat=float(m), lo=float(lo), hi=float(hi), n=float(n),
+                           status="estimated" if n >= min_count else "low_count",
+                           log10_err=float(np.log10(m / rt.K[a, b])), covered=bool(lo <= rt.K[a, b] <= hi))
+            else:
+                rec.update(k_hat=None, lo=None, hi=None, n=0.0, status="no_estimate", log10_err=None, covered=None)
+            out.append(rec)
     return out
 
 

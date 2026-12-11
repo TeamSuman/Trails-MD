@@ -9,7 +9,7 @@ from .least_counts import run_least_counts
 from .pathgennie_escape import run_pathgennie_escape
 from .plain_md import run_plain_md
 from .trailsmd import run_trailsmd_density, run_trailsmd_fps
-from .wtmetad import WTMetaDBias, run_wtmetad_true_cvs
+from .wtmetad import WTMetaDBias, run_wtmetad_true_cvs, run_wtmetad_true_cvs_fair
 from .wtmetad_fv import extract_seeds, run_wtmetad_fv
 
 BASELINES = {
@@ -18,6 +18,9 @@ BASELINES = {
     "fps": run_fps,
     "pathgennie_escape": run_pathgennie_escape,
     "wtmetad_true_cvs": run_wtmetad_true_cvs,
+    # budget-independent pace (= seg_steps); the `_2seg` variant deposits every 2 x seg_steps (hidden_barrier_mb)
+    "wtmetad_true_cvs_fair": run_wtmetad_true_cvs_fair,
+    "wtmetad_true_cvs_fair_2seg": partial(run_wtmetad_true_cvs_fair, pace_factor=2.0),
     "trailsmd_density_obs": partial(run_trailsmd_density, cv="observed"),
     "trailsmd_density_true": partial(run_trailsmd_density, cv="true"),
     "trailsmd_fps_true": partial(run_trailsmd_fps, cv="true"),
@@ -31,4 +34,4 @@ BASELINES = {
 }
 
 __all__ = ["BASELINES", "WTMetaDBias", "run_plain_md", "run_least_counts", "run_fps", "run_pathgennie_escape",
-           "run_wtmetad_true_cvs", "run_wtmetad_fv", "extract_seeds", "run_fv_atlas", "run_trailsmd_density", "run_trailsmd_fps"]
+           "run_wtmetad_true_cvs", "run_wtmetad_true_cvs_fair", "run_wtmetad_fv", "extract_seeds", "run_fv_atlas", "run_trailsmd_density", "run_trailsmd_fps"]
