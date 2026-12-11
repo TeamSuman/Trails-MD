@@ -683,9 +683,9 @@ def badcv():
     for v in out["verdicts"]:
         w = max(v["wins"], key=lambda w: (w["win"], w["found_med"], -(w["km_arm"] if np.isfinite(w["km_arm"]) else 1e30)))
         rows.append([f"`{v['landscape']}`", v["cv"], f"{v['bad_found']:.0f}", f"{v['true_found']:.0f}", v["K_true"],
-                     f"{bs.fmt_t(v['km_bad_K'])} / {bs.fmt_t(v['km_true_K'])}", "YES" if v["struggles"] else "no",
-                     f"`{w['arm']}` ({w['found_med']:.0f} found, KM {bs.fmt_t(w['km_arm'])}, P(faster) {w['p_arm_faster']:.2f}, extra basins {w['extra_basins'] or '-'})",
-                     "YES" if v["any_win"] else "no", "**WIN**" if v["overall"] else "no"])
+                     f"{bs.fmt_t(v['km_bad_K'])} / {bs.fmt_t(v['km_true_K'])}", ("YES" if v["struggles_robust"] else "YES (marginal)") if v["struggles"] else "no",
+                     f"`{w['arm']}` ({w['found_med']:.0f} found, KM {bs.fmt_k(w['km_arm'], w['k1'])}, P(faster) {'n/a' if w['k1'] else format(w['p_arm_faster'], '.2f')}, extra basins {w['extra_basins'] or '-'})",
+                     "YES" if v["any_win"] else "no", ("**WIN**" if v["overall_robust"] else "**WIN (marginal)**") if v["overall"] else "no"])
     save_table("badcv_verdicts", md_table(["landscape", "bad CV", "bad-CV WTMetaD found (best of sweep)", "true-CV WTMetaD found", "K", "KM steps to K: bad / true", "WTMetaD struggles?", "best low-knowledge arm", "arm wins?", "overall win"], rows))
     colk = {"true": "#000000", "partial": "#d95f02", "rotated": "#e6ab02", "pca_start": "#7570b3",
             "trailsmd_density_gen": "#e7298a", "trailsmd_fps_gen": "#1f78b4", "least_counts_gen": "#999999", "fps_gen": "#a6cee3",

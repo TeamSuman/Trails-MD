@@ -58,7 +58,7 @@ budget 5.00e+06 steps per run, 3 seeds (some arms fewer if noted), 6 true basins
 |---|---|---|---|---|---|---|---|
 | WTMetaD (best-of-sweep) `wtmetad_cv_true_bf30_h2` | true | 6 [6, 6] / 6 | 1.95e+05 | 0.56 | 0.02 | 5.00e+06 | 61 |
 | WTMetaD (default bf10 h1) `wtmetad_cv_true_bf10_h1` | true | 6 [6, 6] / 6 | 3.3e+05 | 0.50 | 0.05 | 5.00e+06 | 60 |
-| WTMetaD (best-of-sweep) `wtmetad_cv_partial_bf10_h2` | partial | 6 [6, 6] / 6 | 4.81e+06 | 0.33 | 0.12 | 5.00e+06 | 47 |
+| WTMetaD (best-of-sweep) `wtmetad_cv_partial_bf30_h1` | partial | 6 [6, 6] / 6 | 3.26e+06 | 0.39 | 0.06 | 5.00e+06 | 47 |
 | WTMetaD (default bf10 h1) `wtmetad_cv_partial_bf10_h1` | partial | 5 [5, 6] / 6 | inf | 0.28 | 0.12 | 5.00e+06 | 47 |
 | WTMetaD (best-of-sweep) `wtmetad_cv_pca_start_bf10_h2` | pca_start | 6 [6, 6] / 6 | 1.14e+06 | 0.39 | 0.15 | 5.00e+06 | 46 |
 | WTMetaD (default bf10 h1) `wtmetad_cv_pca_start_bf10_h1` | pca_start | 6 [6, 6] / 6 | 1.62e+06 | 0.44 | 0.15 | 5.00e+06 | 46 |
@@ -73,7 +73,7 @@ Time to each basin (KM median step to reach the k-th distinct basin; inf = not r
 
 * WTMetaD (best-of-sweep) `wtmetad_cv_true_bf30_h2`: 1:0, 2:2.86e+04, 3:1.09e+05, 4:1.26e+05, 5:1.75e+05, 6:1.95e+05
 * WTMetaD (default bf10 h1) `wtmetad_cv_true_bf10_h1`: 1:0, 2:4.58e+04, 3:1.49e+05, 4:1.78e+05, 5:3.22e+05, 6:3.3e+05
-* WTMetaD (best-of-sweep) `wtmetad_cv_partial_bf10_h2`: 1:0, 2:4.3e+04, 3:6.88e+04, 4:5.69e+05, 5:1.14e+06, 6:4.81e+06
+* WTMetaD (best-of-sweep) `wtmetad_cv_partial_bf30_h1`: 1:0, 2:8.03e+04, 3:9.18e+04, 4:2.5e+06, 5:2.62e+06, 6:3.26e+06
 * WTMetaD (default bf10 h1) `wtmetad_cv_partial_bf10_h1`: 1:0, 2:1.06e+05, 3:1.38e+05, 4:1.06e+06, 5:1.25e+06, 6:inf
 * WTMetaD (best-of-sweep) `wtmetad_cv_pca_start_bf10_h2`: 1:0, 2:4.88e+04, 3:1.61e+05, 4:1.98e+05, 5:2.87e+05, 6:1.14e+06
 * WTMetaD (default bf10 h1) `wtmetad_cv_pca_start_bf10_h1`: 1:0, 2:6.02e+04, 3:3.39e+05, 4:1.31e+06, 5:1.44e+06, 6:1.62e+06
@@ -221,10 +221,10 @@ Sweep (mean basins found over seeds; KM last basin): true: bf10_h1 found 4.0 (KM
 | muller_brown_hot | partial | 3 [3, 3, 3, 3, 3] / 3 | 3 [3, 3, 3, 3, 3] | 3 | 1.87e+04 vs 2.3e+04 | 0.8x | 0.68 | no | `trailsmd_density_gen`: 3, 5.46e+04, 0.3x, 0.00, extra - | no | no | yes |
 | muller_brown_hot | rotated | 3 [3, 3, 3, 3, 3] / 3 | 3 [3, 3, 3, 3, 3] | 3 | 1.65e+04 vs 2.3e+04 | 0.7x | 0.80 | no | `trailsmd_density_gen`: 3, 5.46e+04, 0.3x, 0.00, extra - | no | no | yes |
 | muller_brown_hot | pca_start | 3 [3, 3, 3, 3, 3] / 3 | 3 [3, 3, 3, 3, 3] | 3 | 3.38e+04 vs 2.3e+04 | 1.5x | 0.00 | no | `trailsmd_density_gen`: 3, 5.46e+04, 0.6x, 0.00, extra - | no | no | yes |
-| hidden_barrier_mb | partial | 6 [5, 6, 6] / 5 | 6 [6, 6, 6] | 6 | 4.81e+06 vs 1.95e+05 | 24.7x | 0.00 | YES (time >= 3x / never) | `trailsmd_density_gen`: 6, 5.11e+05, 9.4x, 1.00, extra - | YES | **WIN** | yes |
+| hidden_barrier_mb | partial | 6 [5, 6, 6] / 5 | 6 [6, 6, 6] | 6 | 3.26e+06 vs 1.95e+05 | 16.7x | 0.00 | YES (time >= 3x / never) | `trailsmd_density_gen`: 6, 5.11e+05, 6.4x, 1.00, extra - | YES | **WIN** | yes |
 | hidden_barrier_mb | pca_start | 6 [6, 6, 6] / 6 | 6 [6, 6, 6] | 6 | 1.14e+06 vs 1.95e+05 | 5.9x | 0.00 | YES (time >= 3x / never) | `trailsmd_density_gen`: 6, 5.11e+05, 2.2x, 0.67, extra - | YES | **WIN (marginal)** | yes |
 | mechanism_switch | partial | 3 [3, 3, 3] / 2 | 3 [3, 3, 3] | 3 | 1.79e+06 vs 3.9e+05 | 4.6x | 0.00 | YES (time >= 3x / never) | `trailsmd_density_gen`: 3, 2.26e+06, 0.8x, 0.33, extra - | no | no | yes |
-| mechanism_switch | pca_start | 1 [1, 1, 2] / 1 | 3 [3, 3, 3] | 3 | inf vs 3.9e+05 | - | 0.00 | YES (fewer basins) | `trailsmd_density_gen`: 3, 0, -, 0.50, extra [2] | YES | **WIN** | yes |
+| mechanism_switch | pca_start | 1 [1, 1, 2] / 1 | 3 [3, 3, 3] | 3 | inf vs 3.9e+05 | - | 0.00 | YES (fewer basins) | `trailsmd_density_gen`: 3, n/a (K=1), -, n/a, extra [2] | YES | **WIN** | yes |
 | many_basin | pca_start | 19 [18, 19, 20] / 19 | 20 [20, 20, 21] | 20 | inf vs 5.99e+05 | - | 0.11 | YES (fewer basins), marginal: seed ranges overlap | `trailsmd_density_gen`: 21, 3e+05, 2.2x, 1.00, extra - | YES | **WIN (marginal)** | yes |
 | embedded_switches | pca_start | 8 [8, 8, 8] / 7 | 31 [30, 31, 32] | 31 | inf vs 1.49e+06 | - | 0.00 | YES (fewer basins) | `fps_gen`: 8, 1.28e+06, 0.8x, 0.33, extra - | no | no | no (true CVs are a subset/function of the latent coordinates) |
 | decoy_trap | partial | 2 [2, 2, 4] / 2 | 4 [4, 4, 4] | 4 | inf vs 1.89e+04 | - | 0.00 | YES (fewer basins), marginal: seed ranges overlap | `least_counts_gen`: 4, 2.56e+04, 0.3x, 0.00, extra - | YES | **WIN (marginal)** | yes |
@@ -234,10 +234,10 @@ All arms for every verdict row (found median, KM steps to K_bad, ratio bad/arm, 
 * muller_brown_hot / partial (bad-CV KM to K=3: 1.87e+04): `trailsmd_density_gen` 3, 5.46e+04, 0.3x, 0.00, -, no; `trailsmd_fps_gen` 3, 6.46e+04, 0.3x, 0.00, -, no; `least_counts_gen` 3, 7.34e+04, 0.3x, 0.00, -, no; `fps_gen` 3, 7.76e+04, 0.2x, 0.00, -, no; `pathgennie_gen` 3, 1.41e+05, 0.1x, 0.00, -, no
 * muller_brown_hot / rotated (bad-CV KM to K=3: 1.65e+04): `trailsmd_density_gen` 3, 5.46e+04, 0.3x, 0.00, -, no; `trailsmd_fps_gen` 3, 6.46e+04, 0.3x, 0.00, -, no; `least_counts_gen` 3, 7.34e+04, 0.2x, 0.00, -, no; `fps_gen` 3, 7.76e+04, 0.2x, 0.00, -, no; `pathgennie_gen` 3, 1.41e+05, 0.1x, 0.00, -, no
 * muller_brown_hot / pca_start (bad-CV KM to K=3: 3.38e+04): `trailsmd_density_gen` 3, 5.46e+04, 0.6x, 0.00, -, no; `trailsmd_fps_gen` 3, 6.46e+04, 0.5x, 0.04, -, no; `least_counts_gen` 3, 7.34e+04, 0.5x, 0.00, -, no; `fps_gen` 3, 7.76e+04, 0.4x, 0.00, -, no; `pathgennie_gen` 3, 1.41e+05, 0.2x, 0.00, -, no
-* hidden_barrier_mb / partial (bad-CV KM to K=6: 4.81e+06): `trailsmd_density_gen` 6, 5.11e+05, 9.4x, 1.00, -, WIN; `trailsmd_fps_gen` 6, 5.23e+05, 9.2x, 0.89, -, WIN; `least_counts_gen` 6, 9.59e+05, 5.0x, 0.78, -, WIN; `fps_gen` 6, 8.79e+05, 5.5x, 0.67, -, WIN; `pathgennie_gen` 2, inf, 0.0x, 0.00, -, no; `trailsmd_density_obs` 3, inf, 0.0x, 0.00, -, no
+* hidden_barrier_mb / partial (bad-CV KM to K=6: 3.26e+06): `trailsmd_density_gen` 6, 5.11e+05, 6.4x, 1.00, -, WIN; `trailsmd_fps_gen` 6, 5.23e+05, 6.2x, 1.00, -, WIN; `least_counts_gen` 6, 9.59e+05, 3.4x, 1.00, -, WIN; `fps_gen` 6, 8.79e+05, 3.7x, 1.00, -, WIN; `pathgennie_gen` 2, inf, 0.0x, 0.00, -, no; `trailsmd_density_obs` 3, inf, 0.0x, 0.00, -, no
 * hidden_barrier_mb / pca_start (bad-CV KM to K=6: 1.14e+06): `trailsmd_density_gen` 6, 5.11e+05, 2.2x, 0.67, -, WIN; `trailsmd_fps_gen` 6, 5.23e+05, 2.2x, 0.67, -, WIN; `least_counts_gen` 6, 9.59e+05, 1.2x, 0.56, -, no; `fps_gen` 6, 8.79e+05, 1.3x, 0.56, -, no; `pathgennie_gen` 2, inf, 0.0x, 0.00, -, no; `trailsmd_density_obs` 3, inf, 0.0x, 0.00, -, no
 * mechanism_switch / partial (bad-CV KM to K=3: 1.79e+06): `trailsmd_density_gen` 3, 2.26e+06, 0.8x, 0.33, -, no; `trailsmd_fps_gen` 3, 2.67e+06, 0.7x, 0.33, -, no; `least_counts_gen` 2, inf, 0.0x, 0.00, -, no; `fps_gen` 3, 4.99e+06, 0.4x, 0.00, -, no; `pathgennie_gen` 1, inf, 0.0x, 0.00, -, no
-* mechanism_switch / pca_start (bad-CV KM to K=1: 0): `trailsmd_density_gen` 3, 0, -, 0.50, [2], WIN; `trailsmd_fps_gen` 3, 0, -, 0.50, [2], WIN; `least_counts_gen` 2, 0, -, 0.50, -, no; `fps_gen` 3, 0, -, 0.50, [2], WIN; `pathgennie_gen` 1, 0, -, 0.50, -, no
+* mechanism_switch / pca_start (bad-CV KM to K=1: n/a (K=1)): `trailsmd_density_gen` 3, n/a (K=1), -, n/a, [2], WIN; `trailsmd_fps_gen` 3, n/a (K=1), -, n/a, [2], WIN; `least_counts_gen` 2, n/a (K=1), -, n/a, -, no; `fps_gen` 3, n/a (K=1), -, n/a, [2], WIN; `pathgennie_gen` 1, n/a (K=1), -, n/a, -, no
 * many_basin / pca_start (bad-CV KM to K=19: 6.53e+05): `trailsmd_density_gen` 21, 3e+05, 2.2x, 1.00, -, WIN; `trailsmd_fps_gen` 21, 4.2e+05, 1.6x, 0.89, -, WIN; `least_counts_gen` 17, inf, 0.0x, 0.11, -, no; `fps_gen` 21, 3.08e+05, 2.1x, 1.00, -, WIN; `pathgennie_gen` 16, inf, 0.0x, 0.00, -, no
 * embedded_switches / pca_start (bad-CV KM to K=8: 9.92e+05): `trailsmd_density_gen` 7, inf, 0.0x, 0.11, -, no; `trailsmd_fps_gen` 6, inf, 0.0x, 0.33, -, no; `least_counts_gen` 6, inf, 0.0x, 0.00, -, no; `fps_gen` 8, 1.28e+06, 0.8x, 0.33, -, no; `pathgennie_gen` 6, inf, 0.0x, 0.00, -, no; `trailsmd_density_obs` 6, inf, 0.0x, 0.00, -, no
 * decoy_trap / partial (bad-CV KM to K=2: 7.36e+03): `trailsmd_density_gen` 4, 3.58e+04, 0.2x, 0.00, -, WIN; `trailsmd_fps_gen` 4, 3.14e+04, 0.2x, 0.00, -, WIN; `least_counts_gen` 4, 2.56e+04, 0.3x, 0.00, -, WIN; `fps_gen` 4, 4.86e+04, 0.2x, 0.00, -, WIN; `pathgennie_gen` 2, 1.81e+05, 0.0x, 0.00, -, no

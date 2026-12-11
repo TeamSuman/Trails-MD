@@ -32,6 +32,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 54624.0,
     "km_bad": 18704.0,
@@ -47,6 +48,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 64640.0,
     "km_bad": 18704.0,
@@ -62,6 +64,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 73408.0,
     "km_bad": 18704.0,
@@ -77,6 +80,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 77632.0,
     "km_bad": 18704.0,
@@ -92,6 +96,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 140516.0,
     "km_bad": 18704.0,
@@ -144,6 +149,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 54624.0,
     "km_bad": 16512.0,
@@ -159,6 +165,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 64640.0,
     "km_bad": 16512.0,
@@ -174,6 +181,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 73408.0,
     "km_bad": 16512.0,
@@ -189,6 +197,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 77632.0,
     "km_bad": 16512.0,
@@ -204,6 +213,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 140516.0,
     "km_bad": 16512.0,
@@ -256,6 +266,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 54624.0,
     "km_bad": 33808.0,
@@ -271,6 +282,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 64640.0,
     "km_bad": 33808.0,
@@ -286,6 +298,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 73408.0,
     "km_bad": 33808.0,
@@ -301,6 +314,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 77632.0,
     "km_bad": 33808.0,
@@ -316,6 +330,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 140516.0,
     "km_bad": 33808.0,
@@ -338,14 +353,14 @@
  {
   "landscape": "hidden_barrier_mb",
   "cv": "partial",
-  "bad_method": "wtmetad_cv_partial_bf10_h2",
+  "bad_method": "wtmetad_cv_partial_bf30_h1",
   "true_method": "wtmetad_cv_true_bf30_h2",
   "bad_found": 6.0,
   "true_found": 6.0,
   "K_true": 6,
-  "km_bad_K": 4813328.0,
+  "km_bad_K": 3262448.0,
   "km_true_K": 195152.0,
-  "slowdown": 24.664507665819464,
+  "slowdown": 16.717471509387554,
   "struggles": true,
   "struggles_robust": true,
   "bad_seeds": [
@@ -364,14 +379,15 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 511072.0,
-    "km_bad": 4813328.0,
+    "km_bad": 3262448.0,
     "km_arm_all": 511072.0,
-    "km_bad_all": 4813328.0,
+    "km_bad_all": 3262448.0,
     "faster_k": true,
     "faster_all": true,
-    "ratio": 9.418101559075826,
+    "ratio": 6.383538914282136,
     "p_arm_faster": 1.0,
     "cond1": true,
     "extra_basins": [],
@@ -379,56 +395,60 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 522560.0,
-    "km_bad": 4813328.0,
+    "km_bad": 3262448.0,
     "km_arm_all": 522560.0,
-    "km_bad_all": 4813328.0,
+    "km_bad_all": 3262448.0,
     "faster_k": true,
     "faster_all": true,
-    "ratio": 9.211053276178813,
-    "p_arm_faster": 0.8888888888888888,
+    "ratio": 6.243202694427434,
+    "p_arm_faster": 1.0,
     "cond1": true,
     "extra_basins": [],
     "win": true
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 959104.0,
-    "km_bad": 4813328.0,
+    "km_bad": 3262448.0,
     "km_arm_all": 959104.0,
-    "km_bad_all": 4813328.0,
+    "km_bad_all": 3262448.0,
     "faster_k": true,
     "faster_all": true,
-    "ratio": 5.01856732950754,
-    "p_arm_faster": 0.7777777777777778,
+    "ratio": 3.401558120912852,
+    "p_arm_faster": 1.0,
     "cond1": true,
     "extra_basins": [],
     "win": true
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 878688.0,
-    "km_bad": 4813328.0,
+    "km_bad": 3262448.0,
     "km_arm_all": 878688.0,
-    "km_bad_all": 4813328.0,
+    "km_bad_all": 3262448.0,
     "faster_k": true,
     "faster_all": true,
-    "ratio": 5.477857897228596,
-    "p_arm_faster": 0.6666666666666666,
+    "ratio": 3.712862813649441,
+    "p_arm_faster": 1.0,
     "cond1": true,
     "extra_basins": [],
     "win": true
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 2.0,
     "km_arm": null,
-    "km_bad": 4813328.0,
+    "km_bad": 3262448.0,
     "km_arm_all": null,
-    "km_bad_all": 4813328.0,
+    "km_bad_all": 3262448.0,
     "faster_k": false,
     "faster_all": false,
     "ratio": 0.0,
@@ -439,11 +459,12 @@
    },
    {
     "arm": "trailsmd_density_obs",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": null,
-    "km_bad": 4813328.0,
+    "km_bad": 3262448.0,
     "km_arm_all": null,
-    "km_bad_all": 4813328.0,
+    "km_bad_all": 3262448.0,
     "faster_k": false,
     "faster_all": false,
     "ratio": 0.0,
@@ -487,6 +508,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 511072.0,
     "km_bad": 1142912.0,
@@ -502,6 +524,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 522560.0,
     "km_bad": 1142912.0,
@@ -517,6 +540,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 959104.0,
     "km_bad": 1142912.0,
@@ -532,6 +556,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": 878688.0,
     "km_bad": 1142912.0,
@@ -547,6 +572,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 2.0,
     "km_arm": null,
     "km_bad": 1142912.0,
@@ -562,6 +588,7 @@
    },
    {
     "arm": "trailsmd_density_obs",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": null,
     "km_bad": 1142912.0,
@@ -610,6 +637,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 2259264.0,
     "km_bad": 1794400.0,
@@ -625,6 +653,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 2669120.0,
     "km_bad": 1794400.0,
@@ -640,6 +669,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 2.0,
     "km_arm": null,
     "km_bad": 1794400.0,
@@ -655,6 +685,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 3.0,
     "km_arm": 4988352.0,
     "km_bad": 1794400.0,
@@ -670,6 +701,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 1.0,
     "km_arm": null,
     "km_bad": 1794400.0,
@@ -718,6 +750,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": true,
     "found_med": 3.0,
     "km_arm": 0.0,
     "km_bad": 0.0,
@@ -735,6 +768,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": true,
     "found_med": 3.0,
     "km_arm": 0.0,
     "km_bad": 0.0,
@@ -752,6 +786,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": true,
     "found_med": 2.0,
     "km_arm": 0.0,
     "km_bad": 0.0,
@@ -767,6 +802,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": true,
     "found_med": 3.0,
     "km_arm": 0.0,
     "km_bad": 0.0,
@@ -784,6 +820,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": true,
     "found_med": 1.0,
     "km_arm": 0.0,
     "km_bad": 0.0,
@@ -832,6 +869,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 21.0,
     "km_arm": 300480.0,
     "km_bad": 653280.0,
@@ -847,6 +885,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 21.0,
     "km_arm": 419520.0,
     "km_bad": 653280.0,
@@ -862,6 +901,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 17.0,
     "km_arm": null,
     "km_bad": 653280.0,
@@ -877,6 +917,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 21.0,
     "km_arm": 308160.0,
     "km_bad": 653280.0,
@@ -892,6 +933,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 16.0,
     "km_arm": null,
     "km_bad": 653280.0,
@@ -940,6 +982,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 7.0,
     "km_arm": null,
     "km_bad": 992160.0,
@@ -955,6 +998,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": null,
     "km_bad": 992160.0,
@@ -970,6 +1014,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": null,
     "km_bad": 992160.0,
@@ -985,6 +1030,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 8.0,
     "km_arm": 1275840.0,
     "km_bad": 992160.0,
@@ -1000,6 +1046,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": null,
     "km_bad": 992160.0,
@@ -1015,6 +1062,7 @@
    },
    {
     "arm": "trailsmd_density_obs",
+    "k1": false,
     "found_med": 6.0,
     "km_arm": null,
     "km_bad": 992160.0,
@@ -1063,6 +1111,7 @@
   "wins": [
    {
     "arm": "trailsmd_density_gen",
+    "k1": false,
     "found_med": 4.0,
     "km_arm": 35840.0,
     "km_bad": 7360.0,
@@ -1078,6 +1127,7 @@
    },
    {
     "arm": "trailsmd_fps_gen",
+    "k1": false,
     "found_med": 4.0,
     "km_arm": 31360.0,
     "km_bad": 7360.0,
@@ -1093,6 +1143,7 @@
    },
    {
     "arm": "least_counts_gen",
+    "k1": false,
     "found_med": 4.0,
     "km_arm": 25600.0,
     "km_bad": 7360.0,
@@ -1108,6 +1159,7 @@
    },
    {
     "arm": "fps_gen",
+    "k1": false,
     "found_med": 4.0,
     "km_arm": 48640.0,
     "km_bad": 7360.0,
@@ -1123,6 +1175,7 @@
    },
    {
     "arm": "pathgennie_gen",
+    "k1": false,
     "found_med": 2.0,
     "km_arm": 180640.0,
     "km_bad": 7360.0,

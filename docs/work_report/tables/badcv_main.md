@@ -10,7 +10,7 @@
 | `muller_brown_hot` | `fps_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 7.76e+04 | 1.00 | 0.27 | 2 |
 | `muller_brown_hot` | `pathgennie_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 1.41e+05 | 1.00 | 0.65 | 1 |
 | `hidden_barrier_mb` | WTMetaD true (best of sweep: `true_bf30_h2`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 1.95e+05 | 0.56 | 0.02 | 61 |
-| `hidden_barrier_mb` | WTMetaD partial (best of sweep: `partial_bf10_h2`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 4.81e+06 | 0.33 | 0.12 | 47 |
+| `hidden_barrier_mb` | WTMetaD partial (best of sweep: `partial_bf30_h1`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 3.26e+06 | 0.39 | 0.06 | 47 |
 | `hidden_barrier_mb` | WTMetaD pca_start (best of sweep: `pca_start_bf10_h2`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 1.14e+06 | 0.39 | 0.15 | 46 |
 | `hidden_barrier_mb` | `trailsmd_density_gen` | 3 | 5.0e+06 | 6 [6, 6] / 6 | 5.11e+05 | 0.39 | 0.23 | 26 |
 | `hidden_barrier_mb` | `trailsmd_fps_gen` | 3 | 5.0e+06 | 6 [6, 6] / 6 | 5.23e+05 | 0.39 | 0.24 | 44 |
