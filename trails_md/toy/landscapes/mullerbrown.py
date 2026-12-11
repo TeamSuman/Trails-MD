@@ -75,3 +75,11 @@ class MullerBrown(DescentBasinMixin, Landscape):
 
     def start_state(self):
         return self.truth().minima[0].x.copy()
+
+
+class MullerBrownHot(MullerBrown):
+    """Muller-Brown at kT = 1.5: barriers drop to ~7 kT-equivalents, so the A <-> B exit is reachable by
+    plain MD within a few 1e6 steps (mean residence of A ~ 5.6e5 steps). C merges into B."""
+
+    name = "muller_brown_hot"
+    kT = 1.5

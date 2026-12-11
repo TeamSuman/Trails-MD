@@ -1,0 +1,1 @@
+{"landscape": "muller_brown_hot", "variant": "c1", "seed": 2, "budget": 20000000, "wall": 66.0981433391571, "edges": {}, "exact": {"0->1": 0.011823125245830702, "1->0": 0.09179305557834891}, "certified": false, "p_escape": 0.07793913360290738, "steps_used": 19999702}

@@ -1,0 +1,41 @@
+{
+ "landscape": "hidden_barrier_mb_control",
+ "method": "trailsmd_density_obs",
+ "seed": 0,
+ "budget": 10000000,
+ "basins": [
+  {
+   "label": 0,
+   "found": true,
+   "n_frames": 6953,
+   "n_segments": 6882,
+   "budget_share": 0.1971934,
+   "max_run_frames": 1,
+   "e_min_kT": 0.0,
+   "dist_to_min": 0.0,
+   "first_visit": 0.0
+  },
+  {
+   "label": 1,
+   "found": true,
+   "n_frames": 2294,
+   "n_segments": 2272,
+   "budget_share": 0.0649395,
+   "max_run_frames": 1,
+   "e_min_kT": 0.0013894294406373575,
+   "dist_to_min": 0.009776502996177265,
+   "first_visit": 101024.0
+  },
+  {
+   "label": 2,
+   "found": true,
+   "n_frames": 5832,
+   "n_segments": 5817,
+   "budget_share": 0.166836,
+   "max_run_frames": 1,
+   "e_min_kT": 0.005181212212708175,
+   "dist_to_min": 0.013603684008525957,
+   "first_visit": 119392.0
+  }
+ ]
+}

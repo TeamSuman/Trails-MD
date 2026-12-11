@@ -14,8 +14,16 @@ from .hidden_barrier_mb import HiddenBarrierMB
 from .hidden_barrier_mb_control import HiddenBarrierMBControl
 from .many_basin import ManyBasin
 from .mechanism_switch import MechanismSwitch
-from .mullerbrown import MullerBrown
+from .mullerbrown import MullerBrown, MullerBrownHot
 from .wolfequapp import WolfeQuapp
+
+def _dw(h):
+    def make():
+        land = DoubleWell1D(h=h)
+        land.name = f"double_well_1d_h{h}"
+        return land
+    return make
+
 
 #: name -> zero-argument factory
 LANDSCAPES = {
@@ -35,7 +43,13 @@ LANDSCAPES = {
     "decoy_trap": DecoyTrap,
     "double_well_1d": DoubleWell1D,
     "devergne_2d": Devergne2D,
+    # FV/atlas benchmark landscapes (excluded from the default bench "all")
+    "double_well_1d_h5": _dw(5),
+    "double_well_1d_h6": _dw(6),
+    "muller_brown_hot": MullerBrownHot,
 }
+#: landscapes only used by the FV/atlas benchmark (and test fixtures): not part of bench "all"
+FV_ONLY = ("double_well_1d", "double_well_1d_h5", "double_well_1d_h6", "muller_brown_hot")
 
 
 
@@ -57,7 +71,7 @@ def make_landscape(name: str):
 
 __all__ = ["make_landscape", 
     "Landscape", "Minimum", "Saddle", "Truth", "finite_difference_gradient", "LANDSCAPES",
-    "MullerBrown", "WolfeQuapp", "HiddenBarrierMB", "HiddenBarrierMBControl", "MechanismSwitch",
+    "MullerBrown", "MullerBrownHot", "FV_ONLY", "WolfeQuapp", "HiddenBarrierMB", "HiddenBarrierMBControl", "MechanismSwitch",
     "GolfCourse", "EntropicMaze", "ManyBasin", "CurvedValley", "AnisotropicMB", "EmbeddedSwitches",
     "DoubleWell1D", "BarrierLadder", "DecoyTrap", "Devergne2D",
 ]
