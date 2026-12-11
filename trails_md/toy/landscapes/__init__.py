@@ -12,7 +12,9 @@ from .entropic_maze import EntropicMaze
 from .golf_course import GolfCourse
 from .hidden_barrier_mb import HiddenBarrierMB
 from .hidden_barrier_mb_control import HiddenBarrierMBControl
+from .slowfast import SlowFast
 from .many_basin import ManyBasin
+from .slowfast import SlowFast
 from .mechanism_switch import MechanismSwitch
 from .mullerbrown import MullerBrown, MullerBrownHot
 from .wolfequapp import WolfeQuapp
@@ -48,6 +50,12 @@ LANDSCAPES = {
     "double_well_1d_h6": _dw(6),
     "muller_brown_hot": MullerBrownHot,
 }
+#: dimension-scan family ``slowfast_d{d_s}_D{D}_{mode}`` (kept out of LANDSCAPES so the per-landscape generic tests and bench "all" skip it)
+SLOWFAST_DIMS = (2, 3, 4, 5, 6, 8, 12, 20, 50)
+SLOWFAST_LANDSCAPES = {
+    f"slowfast_d{ds}_D{D}_{mode}": (lambda ds=ds, D=D, mode=mode: SlowFast(ds, D, mode, seed=0))
+    for ds in (2, 3) for D in SLOWFAST_DIMS if D >= ds for mode in "abc"
+}
 #: landscapes only used by the FV/atlas benchmark (and test fixtures): not part of bench "all"
 FV_ONLY = ("barrier_ladder", "decoy_trap", "double_well_1d", "double_well_1d_h5", "double_well_1d_h6", "muller_brown_hot")
 
@@ -57,7 +65,7 @@ def make_landscape(name: str):
     """Build a landscape by registry name. ``"<name>@deepest"`` starts walkers in the basin with the
     lowest free energy (or energy, if free energies are not known) instead of the default start."""
     base, _, start = name.partition("@")
-    land = LANDSCAPES[base]()
+    land = (LANDSCAPES.get(base) or SLOWFAST_LANDSCAPES[base])()
     if start == "deepest":
         mins = land.truth().minima
         key = (lambda m: m.free_energy) if all(m.free_energy is not None for m in mins) else (lambda m: m.energy)
@@ -69,7 +77,7 @@ def make_landscape(name: str):
     return land
 
 
-__all__ = ["make_landscape", 
+__all__ = ["make_landscape", "SlowFast", "SLOWFAST_LANDSCAPES", 
     "Landscape", "Minimum", "Saddle", "Truth", "finite_difference_gradient", "LANDSCAPES",
     "MullerBrown", "MullerBrownHot", "FV_ONLY", "WolfeQuapp", "HiddenBarrierMB", "HiddenBarrierMBControl", "MechanismSwitch",
     "GolfCourse", "EntropicMaze", "ManyBasin", "CurvedValley", "AnisotropicMB", "EmbeddedSwitches",

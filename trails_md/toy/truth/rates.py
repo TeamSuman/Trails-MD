@@ -121,6 +121,8 @@ def rate_truth(land, cache_dir: Path | None = None) -> RateTruth | None:
     if name == "mechanism_switch":
         red = _reduced_mechanism_switch(land)
         return _from_grid(land, 200, name, to_grid=_up_map, grid_land=red)
+    if name.startswith("slowfast"):  # exact on the d_s-dimensional slow free-energy grid (fast coordinates integrated out)
+        return _from_grid(land, 160 if land.ds == 2 else 24, name, to_grid=land.to_slow, grid_land=land.slow_landscape())
     if name == "embedded_switches":
         factors = _embedded_factors(land)
         pt = ProductTruth(factors, n_per_dim=400, coords=[(i,) for i in range(len(factors))])
