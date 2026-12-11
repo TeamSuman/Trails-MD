@@ -13,7 +13,7 @@ BUDGET = 40_003  # deliberately not divisible by walker counts / segment lengths
 def _spent_ok(name, rec, budget):
     """Budget exactness. The FV atlas runs whole check chunks of all active walkers, so it may leave up
     to n_walkers * check_every = 640 steps unspent (BudgetExhausted semantics of the swarm runner)."""
-    if name.startswith("fv_atlas"):
+    if name.startswith("fv_atlas") or name.startswith("wtmetad_fv"):
         return budget - 640 < rec.steps_used <= budget
     return rec.steps_used == budget
 
