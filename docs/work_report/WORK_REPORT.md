@@ -518,7 +518,7 @@ These gates have **no result JSON**: they rest on unit tests that print the numb
 | A1 | `...::test_lambda_second_omega` | lambda_FV = 0.4495 vs exact 0.4479 (omega x<-0.3) = +0.4 % | within 15 % | pass |
 | A1 | `...::test_del_moral_vs_kill_estimator` | lambda_DM / lambda_kill = 1.0049 | within 5 % | pass |
 | A2 | `tests/atlas/test_driver.py::test_double_well_h5_rates_and_certification` (1 seed, rng 0) | k_01 = 0.02834 [0.0221, 0.0353] vs exact 0.02801 (ratio 1.012); k_10 = 0.02407 [0.0175, 0.0316] vs 0.02801 (ratio 0.859); certified (p_claim 0.046) at 9.99e6 steps | within 30 % | pass (one seed only) |
-| D | `tests/toy/test_openmm_toys.py::test_gate_d_fv_rate_openmm_vs_toy_vs_exact` (`slow`, 1 seed) | lambda_OpenMM = 0.09156 (n=400 kills) vs toy 0.10248 vs exact 0.11822: OpenMM is -22.6 % from exact; 124 081 walker-steps/s | OpenMM within 20 % of exact, and within 2 sigma of toy | **FAILS on this run (-22.6 % > 20 %)**; earlier "tests pass" status of Gate D is not reproduced |
+| D | `tests/toy/test_openmm_toys.py::test_gate_d_fv_rate_openmm_vs_toy_vs_exact` (`slow`, 1 seed) | lambda_OpenMM = 0.09156 (n=400 kills) vs toy 0.10248 vs exact 0.11822: OpenMM is -22.6 % from exact; 124 081 walker-steps/s | OpenMM within 20 % of exact, and within 2 sigma of toy | **FAILS on this run (-22.6 % > 20 %)** |
 
 Note Gate D: the slow-marked OpenMM test **fails** when re-run (lambda_OpenMM is 22.6 % below exact, tolerance 20 %; one seed, so it may be seed-dependent), so "tests pass"
 cannot be assumed for D; it is open.
@@ -567,6 +567,78 @@ Discussion: the combination finds every basin that WTMetaD alone finds (its phas
 (i) it does not beat plain MD there (plain MD finds as many), (ii) rates are at FV-alone quality, not better, (iii) certification is worse than FV alone on
 `muller_brown_hot` (4/5 and 2/5 vs 5/5, later), and (iv) the obs-feature escape bound stays optimistic on `hidden_barrier_mb`. No clear dependence on f in 0.1-0.5 (3 seeds).
 
+### 4g. Sub-optimal CVs: WTMetaD vs low-knowledge exploration (toy, 3-5 seeds)
+
+Question (PI): where WTMetaD struggles with a sub-optimal CV, can Trails-MD spawners / PathGennie escape, given only generic features and no CV, still find the metastable states and transitions? Setup: `trails_md/toy/baselines/wtmetad_cv.py` (WTMetaD on any CV map, pace = `seg_steps`, 16 walkers, grid bias; sweep bias factor {10, 30} x height {1, 2} kT; best-of-sweep chosen on the reported seeds, which favours WTMetaD), CVs `partial` / `rotated` (45 deg off the A -> farthest-minimum direction) / `pca_start` (top-2 PCA of 5 unbiased rounds in the start basin, charged to the budget) / `true`; low-knowledge arms `*_gen` (`trailsmd_density`, `trailsmd_fps`, `least_counts`, `fps`, `pathgennie`) on all latent coordinates (observed 300 features on `embedded_switches`), with no access to `true_cvs`. Budgets 1e6-6e6 steps (>= 10x the known fair true-CV KM median where known: MB hot 40x, hidden_barrier_mb 10x; mechanism_switch ~9x of a 1-seed pilot; embedded/many_basin not saturated by anyone). Pre-registered criteria and full tables: `benchmarks/toy/results/badcv/summary.md`. Reduced local run (28 min on 4 cores); full config in `benchmarks/toy/badcv_run.py --full` (cluster).
+
+![badcv](figures/fig4g_badcv.png)
+
+| landscape | bad CV | bad-CV WTMetaD found (best of sweep) | true-CV WTMetaD found | K | KM steps to K: bad / true | WTMetaD struggles? | best low-knowledge arm | arm wins? | overall win |
+|---|---|---|---|---|---|---|---|---|---|
+| `muller_brown_hot` | partial | 3 | 3 | 3 | 1.87e+04 / 2.3e+04 | no | `trailsmd_density_gen` (3 found, KM 5.46e+04, P(faster) 0.00, extra basins -) | no | no |
+| `muller_brown_hot` | rotated | 3 | 3 | 3 | 1.65e+04 / 2.3e+04 | no | `trailsmd_density_gen` (3 found, KM 5.46e+04, P(faster) 0.00, extra basins -) | no | no |
+| `muller_brown_hot` | pca_start | 3 | 3 | 3 | 3.38e+04 / 2.3e+04 | no | `trailsmd_density_gen` (3 found, KM 5.46e+04, P(faster) 0.00, extra basins -) | no | no |
+| `hidden_barrier_mb` | partial | 6 | 6 | 6 | 4.81e+06 / 1.95e+05 | YES | `trailsmd_density_gen` (6 found, KM 5.11e+05, P(faster) 1.00, extra basins -) | YES | **WIN** |
+| `hidden_barrier_mb` | pca_start | 6 | 6 | 6 | 1.14e+06 / 1.95e+05 | YES | `trailsmd_density_gen` (6 found, KM 5.11e+05, P(faster) 0.67, extra basins -) | YES | **WIN** |
+| `mechanism_switch` | partial | 3 | 3 | 3 | 1.79e+06 / 3.9e+05 | YES | `trailsmd_density_gen` (3 found, KM 2.26e+06, P(faster) 0.33, extra basins -) | no | no |
+| `mechanism_switch` | pca_start | 1 | 3 | 3 | inf / 3.9e+05 | YES | `trailsmd_density_gen` (3 found, KM 0, P(faster) 0.50, extra basins [2]) | YES | **WIN** |
+| `many_basin` | pca_start | 19 | 20 | 20 | inf / 5.99e+05 | YES | `trailsmd_density_gen` (21 found, KM 3e+05, P(faster) 1.00, extra basins -) | YES | **WIN** |
+| `embedded_switches` | pca_start | 8 | 31 | 31 | inf / 1.49e+06 | YES | `fps_gen` (8 found, KM 1.28e+06, P(faster) 0.33, extra basins -) | no | no |
+| `decoy_trap` | partial | 2 | 4 | 4 | inf / 1.89e+04 | YES | `least_counts_gen` (4 found, KM 2.56e+04, P(faster) 0.00, extra basins -) | YES | **WIN** |
+
+| landscape | method / CV | seeds | budget | basins found median [Q1, Q3] | KM median step to last basin | edge recall (mean) | revisit | wall s / run |
+|---|---|---|---|---|---|---|---|---|
+| `muller_brown_hot` | WTMetaD true (best of sweep: `true_bf30_h2`) | 5 | 1.0e+06 | 3 [3, 3] / 3 | 2.3e+04 | 1.00 | 0.10 | 7 |
+| `muller_brown_hot` | WTMetaD partial (best of sweep: `partial_bf30_h2`) | 5 | 1.0e+06 | 3 [3, 3] / 3 | 1.87e+04 | 1.00 | 0.38 | 5 |
+| `muller_brown_hot` | WTMetaD rotated (best of sweep: `rotated_bf10_h2`) | 5 | 1.0e+06 | 3 [3, 3] / 3 | 1.65e+04 | 0.90 | 0.47 | 5 |
+| `muller_brown_hot` | WTMetaD pca_start (best of sweep: `pca_start_bf10_h2`) | 5 | 1.0e+06 | 3 [3, 3] / 3 | 3.38e+04 | 1.00 | 0.17 | 7 |
+| `muller_brown_hot` | `trailsmd_density_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 5.46e+04 | 1.00 | 0.17 | 2 |
+| `muller_brown_hot` | `trailsmd_fps_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 6.46e+04 | 1.00 | 0.26 | 4 |
+| `muller_brown_hot` | `least_counts_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 7.34e+04 | 1.00 | 0.21 | 1 |
+| `muller_brown_hot` | `fps_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 7.76e+04 | 1.00 | 0.27 | 2 |
+| `muller_brown_hot` | `pathgennie_gen` | 5 | 1.0e+06 | 3 [3, 3] / 3 | 1.41e+05 | 1.00 | 0.65 | 1 |
+| `hidden_barrier_mb` | WTMetaD true (best of sweep: `true_bf30_h2`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 1.95e+05 | 0.56 | 0.02 | 61 |
+| `hidden_barrier_mb` | WTMetaD partial (best of sweep: `partial_bf10_h2`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 4.81e+06 | 0.33 | 0.12 | 47 |
+| `hidden_barrier_mb` | WTMetaD pca_start (best of sweep: `pca_start_bf10_h2`) | 3 | 5.0e+06 | 6 [6, 6] / 6 | 1.14e+06 | 0.39 | 0.15 | 46 |
+| `hidden_barrier_mb` | `trailsmd_density_gen` | 3 | 5.0e+06 | 6 [6, 6] / 6 | 5.11e+05 | 0.39 | 0.23 | 26 |
+| `hidden_barrier_mb` | `trailsmd_fps_gen` | 3 | 5.0e+06 | 6 [6, 6] / 6 | 5.23e+05 | 0.39 | 0.24 | 44 |
+| `hidden_barrier_mb` | `least_counts_gen` | 3 | 5.0e+06 | 6 [6, 6] / 6 | 9.59e+05 | 0.44 | 0.28 | 13 |
+| `hidden_barrier_mb` | `fps_gen` | 3 | 5.0e+06 | 6 [6, 6] / 6 | 8.79e+05 | 0.44 | 0.20 | 14 |
+| `hidden_barrier_mb` | `pathgennie_gen` | 3 | 5.0e+06 | 2 [2, 2] / 6 | inf | 0.00 | 0.66 | 11 |
+| `hidden_barrier_mb` | `trailsmd_density_obs` | 3 | 5.0e+06 | 3 [3, 3] / 6 | inf | 0.17 | 0.29 | 18 |
+| `mechanism_switch` | WTMetaD true (best of sweep: `true_bf30_h2`) | 3 | 6.0e+06 | 3 [3, 3] / 3 | 3.9e+05 | 0.33 | 0.00 | 99 |
+| `mechanism_switch` | WTMetaD partial (best of sweep: `partial_bf10_h2`) | 3 | 6.0e+06 | 3 [3, 3] / 3 | 1.79e+06 | 0.50 | 0.12 | 42 |
+| `mechanism_switch` | WTMetaD pca_start (best of sweep: `pca_start_bf10_h1`) | 3 | 6.0e+06 | 1 [1, 2] / 3 | inf | 0.00 | 0.16 | 41 |
+| `mechanism_switch` | `trailsmd_density_gen` | 3 | 6.0e+06 | 3 [3, 3] / 3 | 2.26e+06 | 0.17 | 0.37 | 10 |
+| `mechanism_switch` | `trailsmd_fps_gen` | 3 | 6.0e+06 | 3 [3, 3] / 3 | 2.67e+06 | 0.00 | 0.40 | 9 |
+| `mechanism_switch` | `least_counts_gen` | 3 | 6.0e+06 | 2 [2, 2] / 3 | inf | 0.33 | 0.57 | 7 |
+| `mechanism_switch` | `fps_gen` | 3 | 6.0e+06 | 3 [2, 3] / 3 | 4.99e+06 | 0.33 | 0.41 | 7 |
+| `mechanism_switch` | `pathgennie_gen` | 3 | 6.0e+06 | 1 [1, 2] / 3 | inf | 0.17 | 0.62 | 6 |
+| `many_basin` | WTMetaD true (best of sweep: `true_bf10_h1`) | 3 | 1.0e+06 | 20 [20, 20] / 21 | inf | - | 0.05 | 56 |
+| `many_basin` | WTMetaD pca_start (best of sweep: `pca_start_bf10_h1`) | 3 | 1.0e+06 | 19 [18, 20] / 21 | inf | - | 0.11 | 8 |
+| `many_basin` | `trailsmd_density_gen` | 3 | 1.0e+06 | 21 [21, 21] / 21 | 4.92e+05 | - | 0.04 | 5 |
+| `many_basin` | `trailsmd_fps_gen` | 3 | 1.0e+06 | 21 [20, 21] / 21 | 7.97e+05 | - | 0.04 | 5 |
+| `many_basin` | `least_counts_gen` | 3 | 1.0e+06 | 17 [16, 18] / 21 | inf | - | 0.04 | 3 |
+| `many_basin` | `fps_gen` | 3 | 1.0e+06 | 21 [21, 21] / 21 | 4.49e+05 | - | 0.03 | 3 |
+| `many_basin` | `pathgennie_gen` | 3 | 1.0e+06 | 16 [14, 17] / 21 | inf | - | 0.30 | 3 |
+| `embedded_switches` | WTMetaD true (best of sweep: `true_bf30_h2`) | 3 | 1.5e+06 | 31 [30, 32] / 32 | inf | 0.67 | 0.52 | 46 |
+| `embedded_switches` | WTMetaD pca_start (best of sweep: `pca_start_bf30_h2`) | 3 | 1.5e+06 | 8 [8, 8] / 32 | inf | 0.11 | 0.74 | 89 |
+| `embedded_switches` | `trailsmd_density_gen` | 3 | 1.5e+06 | 7 [7, 8] / 32 | inf | 0.09 | 0.79 | 4 |
+| `embedded_switches` | `trailsmd_fps_gen` | 3 | 1.5e+06 | 6 [5, 7] / 32 | inf | 0.07 | 0.79 | 3 |
+| `embedded_switches` | `least_counts_gen` | 3 | 1.5e+06 | 6 [6, 6] / 32 | inf | 0.06 | 0.79 | 3 |
+| `embedded_switches` | `fps_gen` | 3 | 1.5e+06 | 8 [8, 8] / 32 | inf | 0.10 | 0.77 | 3 |
+| `embedded_switches` | `pathgennie_gen` | 3 | 1.5e+06 | 6 [6, 7] / 32 | inf | 0.07 | 0.71 | 2 |
+| `embedded_switches` | `trailsmd_density_obs` | 3 | 1.5e+06 | 6 [5, 6] / 32 | inf | 0.06 | 0.78 | 4 |
+| `decoy_trap` | WTMetaD true (best of sweep: `true_bf30_h2`) | 3 | 2.0e+06 | 4 [4, 4] / 4 | 1.89e+04 | 1.00 | 0.12 | 16 |
+| `decoy_trap` | WTMetaD partial (best of sweep: `partial_bf30_h2`) | 3 | 2.0e+06 | 2 [2, 3] / 4 | inf | 0.42 | 0.34 | 12 |
+| `decoy_trap` | `trailsmd_density_gen` | 3 | 2.0e+06 | 4 [4, 4] / 4 | 1.62e+05 | 0.25 | 0.51 | 6 |
+| `decoy_trap` | `trailsmd_fps_gen` | 3 | 2.0e+06 | 4 [4, 4] / 4 | 1.7e+05 | 0.50 | 0.53 | 17 |
+| `decoy_trap` | `least_counts_gen` | 3 | 2.0e+06 | 4 [4, 4] / 4 | 1.68e+05 | 0.17 | 0.45 | 4 |
+| `decoy_trap` | `fps_gen` | 3 | 2.0e+06 | 4 [4, 4] / 4 | 4.9e+05 | 0.50 | 0.42 | 4 |
+| `decoy_trap` | `pathgennie_gen` | 3 | 2.0e+06 | 2 [2, 2] / 4 | inf | 0.25 | 0.71 | 3 |
+
+Reading, strictly: (i) **cases where WTMetaD struggles exist** (hidden_barrier_mb partial/PCA, mechanism_switch partial/PCA, embedded_switches PCA, decoy_trap partial; many_basin PCA only marginally, 1 basin, seed ranges overlap), and in those the density spawner on generic features reached all basins where bad-CV WTMetaD was 5-25x slower or never got there (hidden partial 9x, mechanism PCA finds B, decoy partial 4/4 vs 2/4). (ii) **But** on the four landscapes where `true_cvs` is simply all latent coordinates (MB hot, hidden_barrier_mb, mechanism_switch, many_basin, decoy_trap) "WTMetaD on all coordinates" is itself a no-knowledge choice and it beats the spawners wherever it can run (hidden 1.9e5 vs 5.1e5, mechanism 3.9e5 vs 2.3e6, MB hot 2.3e4 vs 5.5e4); the spawner wins are against WTMetaD on a coordinate subset or a start-basin PCA, not against the best practitioner choice in low dimension. (iii) MB hot: no bad CV hurts WTMetaD; null. (iv) embedded_switches: PCA-of-observed WTMetaD (8/32) and all arms (6-8/32) are at plain-MD level; only the true 5-CV WTMetaD (31/32) discovers; no win. (v) 3 seeds: marginal rows flagged; edge (pathway) recall of the spawners is 0.4-0.45 vs 0.5-0.56 for true-CV WTMetaD on hidden_barrier_mb. Wall time: spawners 10-30 s vs WTMetaD 45-100 s per run here (grid bias).
+
 ## 5. Claims ledger
 
 Status: supported / not supported / untested. Revised 2026-12-11. Novelty column: **from the authors' knowledge, not a systematic literature search; verify before use**.
@@ -588,6 +660,9 @@ Status: supported / not supported / untested. Revised 2026-12-11. Novelty column
 | 13 | FV/atlas rates vs infrequent metadynamics / OPES flooding | **untested** (not benchmarked) | - | decisive comparison for any rate claim |
 | 14 | Harness defect: `wtmetad_true_cvs` pace = budget/300, so WTMetaD time-to-find scales with the budget | **observed; invalidates earlier WTMetaD time-to-find numbers** (control: 5.1e5 at 2.5e6 budget vs 3.9e6 at 4e7; 0 hills deposited on DW before the 2nd basin is found). All budget-scaled WTMetaD rows in this report are struck through and flagged; fair numbers in `wtmetad_fair` | `wtmetad_budget`, `wtmetad_fair` | methodological |
 | 15 | WTMetaD with a budget-independent pace (true CVs) finds all basins faster than the density spawner on the 1-3-CV toys | **supported on 4 landscapes (5 seeds; 3 on hidden_barrier_mb at pace 2 x seg)**, ratios in 4a; untuned in both directions; not a claim for Trails-MD | `density_check` | a baseline result, not a novelty claim |
+| 16 | Low-knowledge exploration (spawners on generic features) finds states that WTMetaD with a sub-optimal CV misses or finds >= 3x slower | **supported on toys, with caveats**: hidden_barrier_mb partial (6/6 at 5.1e5 vs 4.8e6) and PCA (marginal), mechanism_switch PCA (3/3 vs 1/3), decoy_trap partial (4/4 vs 2/4, marginal), many_basin PCA (marginal); **not** MB hot, mechanism_switch partial, embedded_switches (nobody discovers) | 4g, `badcv` | not a novelty claim; adaptive sampling on all coordinates is established |
+| 17 | The spawners beat WTMetaD in the low-knowledge setting generally | **not supported**: WTMetaD on all latent coordinates (= true CVs here) is faster than every spawner on MB hot, hidden_barrier_mb, mechanism_switch; spawner advantage exists only against coordinate-subset / start-PCA CVs | 4g | - |
+| 18 | Grid-bias WTMetaD on arbitrary CVs reproduces the exact-hill baseline | **supported** on MB hot (KM last basin 2.3e4 for both `wtmetad_cv_true_bf30_h2`... see 4g table: exact-hill `wtmetad_true_cvs_fair` 2.3e4 vs grid default 2.7e4, 5 seeds) | `badcv` | methodological |
 
 Engineering, not paper claims: Trails-MD bug fixes recorded in `CHANGELOG.md` ([Unreleased]): `history_window` now applies to every spawner's pool (FPS/LOF/Voronoi/MSM/WE
 indexed different frames); RiteWeight stationary distribution restricted to the largest strongly connected set of clusters with outgoing starts; WE no longer

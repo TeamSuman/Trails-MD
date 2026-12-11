@@ -652,6 +652,68 @@ def distinctness():
                                          "budget share", "lowest V - V_min in basin (kT)", "closest approach to true minimum (latent units)"], rows))
 
 
+# ---------------------------------------------------------------------------- bad-CV discovery (4g)
+def badcv():
+    """WTMetaD on sub-optimal CVs vs low-knowledge arms: tables from benchmarks/toy/badcv_summary.py and the discovery figure."""
+    import importlib.util
+
+    res = RES / "badcv"
+    if not (res / "runs").exists():
+        return
+    spec = importlib.util.spec_from_file_location("badcv_summary", ROOT / "benchmarks" / "toy" / "badcv_summary.py")
+    bs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bs)
+    out, groups = bs.analyze(res)
+    bs.write(res)
+    rows = []
+    for ln, d in out["lands"].items():
+        st = d["stats"]
+        sel = []
+        for kind in ("true",) + bs.BAD:
+            b = bs.best_of(groups, ln, kind)
+            if b:
+                sel.append((f"WTMetaD {kind} (best of sweep: `{b['best'][0].replace('wtmetad_cv_', '')}`)", b["best"][1]))
+        sel += [(f"`{m}`", st[m]) for m in bs.LOW if m in st]
+        for name, s in sel:
+            er = "-" if s["edge"] is None else f"{s['edge']:.2f}"
+            rows.append([f"`{ln}`", name, s["n"], f"{d['budget']:.1e}", f"{s['found_med']:.0f} [{s['found_q'][0]:.0f}, {s['found_q'][1]:.0f}] / {d['nb']}",
+                         bs.fmt_t(s["km_last"]), er, f"{s['revisit']:.2f}", f"{s['wall']:.0f}"])
+    save_table("badcv_main", md_table(["landscape", "method / CV", "seeds", "budget", "basins found median [Q1, Q3]", "KM median step to last basin", "edge recall (mean)", "revisit", "wall s / run"], rows))
+    rows = []
+    for v in out["verdicts"]:
+        w = max(v["wins"], key=lambda w: (w["win"], w["found_med"], -(w["km_arm"] if np.isfinite(w["km_arm"]) else 1e30)))
+        rows.append([f"`{v['landscape']}`", v["cv"], f"{v['bad_found']:.0f}", f"{v['true_found']:.0f}", v["K_true"],
+                     f"{bs.fmt_t(v['km_bad_K'])} / {bs.fmt_t(v['km_true_K'])}", "YES" if v["struggles"] else "no",
+                     f"`{w['arm']}` ({w['found_med']:.0f} found, KM {bs.fmt_t(w['km_arm'])}, P(faster) {w['p_arm_faster']:.2f}, extra basins {w['extra_basins'] or '-'})",
+                     "YES" if v["any_win"] else "no", "**WIN**" if v["overall"] else "no"])
+    save_table("badcv_verdicts", md_table(["landscape", "bad CV", "bad-CV WTMetaD found (best of sweep)", "true-CV WTMetaD found", "K", "KM steps to K: bad / true", "WTMetaD struggles?", "best low-knowledge arm", "arm wins?", "overall win"], rows))
+    colk = {"true": "#000000", "partial": "#d95f02", "rotated": "#e6ab02", "pca_start": "#7570b3",
+            "trailsmd_density_gen": "#e7298a", "trailsmd_fps_gen": "#1f78b4", "least_counts_gen": "#999999", "fps_gen": "#a6cee3",
+            "pathgennie_gen": "#33a02c", "trailsmd_density_obs": "#e7298a"}
+    lands = list(out["lands"])
+    fig, axes = plt.subplots(1, len(lands), figsize=(3.3 * len(lands), 3.2), squeeze=False)
+    for ax, ln in zip(axes[0], lands):
+        d = out["lands"][ln]
+        B, nb = d["budget"], d["nb"]
+        grid = np.unique(np.concatenate([np.geomspace(1e4, B, 200), [B]]))
+        for kind in ("true",) + bs.BAD:
+            b = bs.best_of(groups, ln, kind)
+            if b:
+                s = b["best"][1]
+                ax.plot(grid, nb * frac_found_curve(s["fv"], B, grid), color=colk[kind], lw=1.6 if kind == "true" else 1.3, ls="-" if kind == "true" else "--", label=f"WTMetaD {kind}")
+        for m in bs.LOW:
+            if m in d["stats"]:
+                ax.plot(grid, nb * frac_found_curve(d["stats"][m]["fv"], B, grid), color=colk[m], lw=1.1, ls=":" if m.endswith("obs") else "-", label=m.replace("_gen", ""))
+        ax.set_xscale("log")
+        ax.set_title(f"{ln} (n={next(iter(d['stats'].values()))['n']})", fontsize=8)
+        ax.set_xlabel("steps")
+    axes[0][0].set_ylabel("basins found (KM expected)")
+    axes[0][0].legend(fontsize=5.5, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(FIG / "fig4g_badcv.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 def render():
     t = (HERE / "WORK_REPORT.template.md").read_text()
     t = re.sub(r"\{\{table:(\w+)\}\}", lambda m: (TAB / f"{m.group(1)}.md").read_text().strip() if (TAB / f"{m.group(1)}.md").exists() else f"(missing table {m.group(1)})", t)
@@ -659,6 +721,6 @@ def render():
 
 
 if __name__ == "__main__":
-    for fn in (zoo, discovery, reweighting, rates, certification, gates, combined, phase0, distinctness, render):
+    for fn in (zoo, discovery, reweighting, rates, certification, gates, combined, phase0, distinctness, badcv, render):
         print(fn.__name__, flush=True)
         fn()
