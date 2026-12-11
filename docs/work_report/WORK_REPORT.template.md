@@ -302,6 +302,7 @@ are likewise engineering.
    - **Pre-registered FV win**: bad-CV iMetaD/OPES-flooding median bias >= 0.3 dex **or** coverage <= 0.7, with the KS test passing >= 30 % of the wrong replicates; **and** FV coverage >= 0.90 (CP lower bound >= 0.8) with bias <= 0.1 dex on both cells; **and** FV parallel efficiency >= 0.5 N.
    - **Kill criterion**: bad-CV iMetaD within 0.15 dex of truth, or KS/KTR/EATR flag or correct >= 80 % of the failures -> stop the rates line.
    - Cost about 1-2 core-weeks -> cluster (submissions only through `hpc/submit.py`).
+3b. **Dimension scan** (built 2026-12-11, not run): `slowfast_d2_D{2..50}_{a,b,c}` plus a Stage A re-run on hidden_barrier_mb / mechanism_switch / many_basin; no-knowledge arms WTMetaD-all, PBMetaD-all (PLUMED PBMETAD), OPES-explore on PCA and TICA vs the spawners, held-out sweep selection, ancestry-stitched pathway metrics. Pre-registered win / kill criteria, pilots and core-hour estimates (about 410 core-hours central) in `preregistration_dimscan.md`; Slurm template for Baryon in `benchmarks/toy/hpc/baryon_dimscan.sbatch`. PLUMED arms await their gated tests on skynet.
 4. **Tier-2 (molecules)** only if a claim survives items 1-3.
 
 **Dropped** (not worth the compute at this point): development of the WTMetaD+FV combination and its f sweep; hidden-coordinate detection; RiteWeight FES work; golf_course / mechanism_switch 4e8 runs;
