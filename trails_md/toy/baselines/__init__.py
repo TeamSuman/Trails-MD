@@ -49,8 +49,12 @@ SOTA_ARMS = {
     "devergne_vk": run_devergne_vk,
     "opes_explore_pca": run_opes_explore_pca,
 }
-ALL_METHODS = {**BASELINES, **SOTA_ARMS}
+from . import dimscan as _dimscan  # noqa: E402
 
-__all__ = ["BASELINES", "SOTA_ARMS", "ALL_METHODS", "WTMetaDBias", "run_plain_md", "run_least_counts", "run_fps", "run_pathgennie_escape",
+#: dimension-scan arms (PBMetaD PLUMED + numpy fallback, OPES-explore PCA/TICA wrappers, same-information spawners)
+DIMSCAN_ARMS = _dimscan.registry()
+ALL_METHODS = {**BASELINES, **SOTA_ARMS, **DIMSCAN_ARMS}
+
+__all__ = ["BASELINES", "SOTA_ARMS", "DIMSCAN_ARMS", "ALL_METHODS", "WTMetaDBias", "run_plain_md", "run_least_counts", "run_fps", "run_pathgennie_escape",
            "run_wtmetad_true_cvs", "run_wtmetad_true_cvs_fair", "run_wtmetad_fv", "extract_seeds", "run_fv_atlas",
            "run_trailsmd_density", "run_trailsmd_fps", "run_adaptive_bandit", "run_devergne_vk", "run_opes_explore_pca"]

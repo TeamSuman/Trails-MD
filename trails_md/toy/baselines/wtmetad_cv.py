@@ -16,7 +16,8 @@ Two bias representations (identical physics up to interpolation error):
   +-4 sigma at deposition. Cost per step is independent of the number of hills (as in PLUMED grids).
 
 CV constructors (``make_cv``): ``true`` (``land.true_cvs``), ``partial`` (coordinate subset a practitioner would
-pick), ``rotated`` (1-D projection 45 degrees off the A -> farthest-minimum displacement), ``pca_start`` (top-2 PCA of a
+pick), ``rotated`` (1-D projection 45 degrees off the A -> farthest-minimum displacement), ``all`` (identity on every latent coordinate: the no-knowledge choice; for k > 4 coordinates the exact-hill
+representation is used, whose cost per step grows with the number of hills x k, see the dimension-scan notes), ``pca_start`` (top-2 PCA of a
 short plain-MD run in the start basin; fitted online in the first ``pre_rounds`` rounds, which are charged to the
 budget and carry no bias).
 """
@@ -262,6 +263,8 @@ def make_cv(kind, land, X_pre=None):
         J = np.stack([(land.true_cvs((land.start_state() + e)[None]) - land.true_cvs((land.start_state() - e)[None]))[0]
                       / (2e-5) for e in np.eye(land.dim) * 1e-5], 1)
         return LinearCV(J, name="true")
+    if kind == "all":  # no-knowledge choice: every latent coordinate (identity map), for D > 4 exact hills (grid impossible)
+        return LinearCV(np.eye(land.dim), name="all")
     if kind == "partial":
         return partial_cv(land)
     if kind == "rotated":
@@ -327,7 +330,7 @@ def run_wtmetad_cv(land, budget_steps, rng, cv: str = "true", n_walkers: int = 1
     return sim.record
 
 
-KINDS = ("true", "partial", "rotated", "pca_start")
+KINDS = ("true", "partial", "rotated", "pca_start", "all")
 SWEEP = [(10.0, 1.0), (10.0, 2.0), (30.0, 1.0), (30.0, 2.0)]  # (bias_factor, height in kT)
 
 

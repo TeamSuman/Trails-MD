@@ -17,6 +17,8 @@ def default_dt(land) -> float:
 def default_seg_steps(land, dt: float | None = None) -> int:
     """Segment length (steps): free diffusion over ~10 % of the mean box width,
     sqrt(2 D0 t) = 0.1 W, clipped to [100, 5000]."""
+    if getattr(land, "seg_steps", None):  # landscape-specified segment length (slowfast family)
+        return int(land.seg_steps)
     dt = default_dt(land) if dt is None else dt
     W = float(np.mean(land.bounds[1] - land.bounds[0]))
     steps = int(round(0.5 * (0.1 * W) ** 2 / (land.D0 * dt)))
