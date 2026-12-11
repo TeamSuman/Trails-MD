@@ -47,3 +47,24 @@ BENCH_SEEDS_OVERRIDE = {"mechanism_switch": 10, "golf_course_10": 10, "curved_va
 QUICK_BUDGET = 60_000
 #: frames scored per record in benchmarks (coarsens time resolution of basin labelling; see metrics.Scored)
 BENCH_MAX_FRAMES = 6000
+
+#: FV/atlas benchmark budgets (walker-steps): unbiased rate methods need 10-50x the baseline budgets
+#: (docs/fv_atlas_spec.md section 4). ``bench --fv-budgets`` uses this table for every listed landscape.
+FV_BUDGET: dict[str, int] = {
+    "double_well_1d_h6": 10_000_000,
+    "muller_brown_hot": 60_000_000,  # certification needs ~4e7 (Gate B runs)
+    "hidden_barrier_mb": 100_000_000,
+    "hidden_barrier_mb_control": 40_000_000,
+    "mechanism_switch": 400_000_000,
+    "golf_course_6": 60_000_000,
+    "many_basin": 60_000_000,
+    "embedded_switches": 100_000_000,
+}
+FV_METHODS = ["fv_atlas_obs", "fv_atlas_true", "plain_md", "wtmetad_true_cvs", "trailsmd_density_obs", "trailsmd_fps_true"]
+#: ``bench --fv-quick`` (< 10 min on 4 cores): landscape -> budget, 3 seeds, 3 methods
+FV_QUICK_BUDGET: dict[str, int] = {
+    "double_well_1d_h5": 3_000_000,
+    "muller_brown_hot": 10_000_000,
+    "hidden_barrier_mb_control": 20_000_000,
+}
+FV_QUICK_METHODS = ["fv_atlas_obs", "plain_md", "wtmetad_true_cvs"]

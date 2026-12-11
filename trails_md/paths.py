@@ -24,6 +24,8 @@ class FrameRef:
     trajectory: str
     cv: tuple[float, ...]
     parent: str | None = None
+    weight: float | None = None
+    weight_kind: str | None = None  # "we","fv_qsd","fv_dephase","fv_probe","settle",None
 
     @property
     def key(self) -> str:
@@ -38,6 +40,8 @@ class FrameRef:
             "trajectory": self.trajectory,
             "cv": list(self.cv),
             "parent": self.parent,
+            "weight": self.weight,
+            "weight_kind": self.weight_kind,
         }
 
     @classmethod
@@ -49,6 +53,8 @@ class FrameRef:
             trajectory=str(data["trajectory"]),
             cv=tuple(float(value) for value in data["cv"]),
             parent=data.get("parent"),
+            weight=None if data.get("weight") is None else float(data["weight"]),
+            weight_kind=data.get("weight_kind"),
         )
 
 
@@ -88,7 +94,15 @@ def build_frame_records(
     points: np.ndarray,
     walker_parents: list[str | None],
     expected_frames: int | None = None,
+    walker_weights: Any = None,
+    weight_kind: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Frame lineage records. ``walker_weights`` (one per walker) is stamped on every
+    frame of that walker together with ``weight_kind``."""
+    if walker_weights is not None:
+        walker_weights = [float(w) for w in np.asarray(walker_weights, dtype=float).ravel()]
+        if len(walker_weights) < len(trajectories):
+            raise ValueError("walker_weights shorter than trajectories")
     counts = trajectory_frame_counts(trajectories, expected_frames=expected_frames)
     if sum(counts) != len(points):
         raise ValueError(
@@ -114,6 +128,8 @@ def build_frame_records(
                 trajectory=str(trajectory),
                 cv=tuple(float(value) for value in np.asarray(points[point_offset])),
                 parent=parent,
+                weight=None if walker_weights is None else walker_weights[walker],
+                weight_kind=weight_kind if walker_weights is not None else None,
             )
             records.append(record.to_dict())
             point_offset += 1

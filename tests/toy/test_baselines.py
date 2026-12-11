@@ -10,14 +10,22 @@ from trails_md.toy.landscapes import EmbeddedSwitches, HiddenBarrierMB, MullerBr
 BUDGET = 40_003  # deliberately not divisible by walker counts / segment lengths
 
 
+def _spent_ok(name, rec, budget):
+    """Budget exactness. The FV atlas runs whole check chunks of all active walkers, so it may leave up
+    to n_walkers * check_every = 640 steps unspent (BudgetExhausted semantics of the swarm runner)."""
+    if name.startswith("fv_atlas") or name.startswith("wtmetad_fv"):
+        return budget - 640 < rec.steps_used <= budget
+    return rec.steps_used == budget
+
+
 @pytest.mark.parametrize("name", list(BASELINES))
 @pytest.mark.parametrize("scheme", ["overdamped", "baoab"])
 def test_baseline_respects_budget(name, scheme):
     land = MullerBrown()
     rec = BASELINES[name](land, BUDGET, np.random.default_rng(3), scheme=scheme)
-    assert rec.steps_used == BUDGET
+    assert _spent_ok(name, rec, BUDGET)
     st = rec.stacked()
-    assert st["w"].sum() == BUDGET  # every integrated step is attributed to exactly one frame
+    assert st["w"].sum() == rec.steps_used  # every integrated step is attributed to exactly one frame
     assert max(s.budget_times.max() for s in rec.segments) <= BUDGET
     s = metrics.summarize(rec, land)
     assert s["n_found"] >= 1 and 0 <= s["revisit"] <= 1 and 0 <= s["above_cap"] <= 1
@@ -40,7 +48,7 @@ def test_baselines_on_high_dim_observed_features():
     land = EmbeddedSwitches()
     for name, f in BASELINES.items():
         rec = f(land, 12_000, np.random.default_rng(0), keep_obs=False)
-        assert rec.steps_used == 12_000
+        assert _spent_ok(name, rec, 12_000)
         assert rec.segments[0].obs is None
 
 
@@ -102,3 +110,18 @@ def test_bench_quick_cli(tmp_path):
     # second invocation reuses the JSONs
     assert bench.main(["--quick", "--landscapes", "muller_brown", "--methods", "plain_md", "fps",
                        "--out", str(tmp_path)]) == 0
+
+
+def test_wtmetad_fair_pace_is_budget_independent():
+    from trails_md.toy.harness import config
+    from trails_md.toy.landscapes import LANDSCAPES
+
+    land = LANDSCAPES["double_well_1d_h6"]()
+    seg = config.default_seg_steps(land)
+    n = {}
+    for B in (20 * seg * 16, 40 * seg * 16):
+        rec = BASELINES["wtmetad_true_cvs_fair"](land, B, np.random.default_rng(0), keep_obs=False, seed=0)
+        n[B] = len(rec.bias.heights)
+    b1, b2 = sorted(n)
+    assert n[b2] == 2 * n[b1] and n[b1] >= 10  # hills scale with budget (fixed pace), unlike budget/300
+    assert "wtmetad_true_cvs_fair_2seg" in BASELINES
