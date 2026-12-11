@@ -11,6 +11,7 @@ from .plain_md import run_plain_md
 from .trailsmd import run_trailsmd_density, run_trailsmd_fps
 from .wtmetad import WTMetaDBias, run_wtmetad_true_cvs, run_wtmetad_true_cvs_fair
 from .wtmetad_fv import extract_seeds, run_wtmetad_fv
+from . import generic as _generic, wtmetad_cv as _wtmetad_cv
 
 BASELINES = {
     "plain_md": run_plain_md,
@@ -32,6 +33,10 @@ BASELINES = {
     "wtmetad_fv_f10": partial(run_wtmetad_fv, feature="true", f=0.1, method="wtmetad_fv_f10"),
     "wtmetad_fv_f50": partial(run_wtmetad_fv, feature="true", f=0.5, method="wtmetad_fv_f50"),
 }
+
+# sub-optimal-CV WTMetaD (cv kind x bias factor x height) and low-knowledge arms on generic features
+BASELINES.update(_wtmetad_cv.registry())
+BASELINES.update(_generic.registry())
 
 __all__ = ["BASELINES", "WTMetaDBias", "run_plain_md", "run_least_counts", "run_fps", "run_pathgennie_escape",
            "run_wtmetad_true_cvs", "run_wtmetad_true_cvs_fair", "run_wtmetad_fv", "extract_seeds", "run_fv_atlas", "run_trailsmd_density", "run_trailsmd_fps"]
