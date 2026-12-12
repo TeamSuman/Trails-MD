@@ -44,6 +44,10 @@ SOTA_ARMS = {
     "devergne_vk": run_devergne_vk,
     "opes_explore_pca": run_opes_explore_pca,
 }
+#: BARRIER scan for H4 (fragility): same arms with OPES BARRIER = 5, 20, 30, 40 kT (default 10 kT)
+for _b in (5, 20, 30, 40):
+    SOTA_ARMS[f"devergne_vk_b{_b}"] = partial(run_devergne_vk, barrier_kT=float(_b))
+    SOTA_ARMS[f"opes_explore_pca_b{_b}"] = partial(run_opes_explore_pca, barrier_kT=float(_b))
 ALL_METHODS = {**BASELINES, **SOTA_ARMS}
 
 __all__ = ["BASELINES", "SOTA_ARMS", "ALL_METHODS", "WTMetaDBias", "run_plain_md", "run_least_counts", "run_fps", "run_pathgennie_escape",

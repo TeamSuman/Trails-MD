@@ -127,7 +127,7 @@ def main():
     cells = load(a.rdir)
     S = {k: cell_stats(v) for k, v in cells.items()}
     lands = sorted({k[0] for k in S})
-    methods = [m for m in SOTA + REFS if any((ln, m) in S for ln in lands)]
+    methods = [m for m in SOTA + REFS if any((ln, m) in S for ln in lands)]  # scan variants only in the H4 scan table
     out = a.rdir / "scores"
     out.mkdir(exist_ok=True)
 
@@ -211,6 +211,42 @@ def main():
     sec("H6", "barrier_ladder@deepest", [0, 1, 2, 3], {0: "b0", 1: "b1", 2: "b2", 3: "b3"},
         "Start in basin 4 (deepest, behind the 29.5 kT barrier from the left).")
     sec("H6", "decoy_trap@deepest", [0, 1, 3], {0: "start (0,0)", 1: "D", 2: "(1,1)"}, "Start in T (deepest).")
+    # H4 fragility: BARRIER scan (methods <arm>_b<kT>; the plain arm name is 10 kT)
+    scan = {}
+    for (ln, m), st in S.items():
+        for arm in ("devergne_vk", "opes_explore_pca"):
+            if m == arm:
+                scan[(arm, ln, 10.0)] = st
+            elif m.startswith(arm + "_b") and m[len(arm) + 2:].isdigit():
+                scan[(arm, ln, float(m[len(arm) + 2:]))] = st
+    if any(k[2] != 10.0 for k in scan):
+        L += ["## H4 fragility: BARRIER scan", "",
+              "Mean recall (fraction of basins found), mean above_cap and mean false edges per BARRIER. "
+              "Fragility width = BARRIER range with recall >= 80 % of the arm's best on that landscape.", "",
+              "| arm | landscape | BARRIER kT: recall / above_cap / edges_false | width (kT) |", "|---|---|---|---|"]
+        for arm in ("devergne_vk", "opes_explore_pca"):
+            for ln in sorted({k[1] for k in scan if k[0] == arm}):
+                bs = sorted(b for (a2, l2, b) in scan if a2 == arm and l2 == ln)
+                if len(bs) < 2:
+                    continue
+                rec = {b: scan[(arm, ln, b)]["recall_mean"] for b in bs}
+                best = max(rec.values())
+                ok = [b for b in bs if rec[b] >= 0.8 * best]
+                cells = "; ".join(f"{b:g}: {rec[b]:.2f} / {scan[(arm, ln, b)]['above_cap']:.3f} / "
+                                  f"{scan[(arm, ln, b)]['edges_false']:.2f}" for b in bs)
+                L.append(f"| {SHORT.get(arm, arm)} | {ln} | {cells} | {min(ok):g}-{max(ok):g} |")
+        L.append("")
+        if any(k[1].startswith("barrier_ladder") for k in scan):
+            L += ["Per-basin success on barrier_ladder by BARRIER:", "",
+                  "| arm | start | BARRIER | b0 | b1 | b2 | b3 | b4 |", "|---|---|---|---|---|---|---|---|"]
+            for arm in ("devergne_vk", "opes_explore_pca"):
+                for ln in ("barrier_ladder", "barrier_ladder@deepest"):
+                    for b in sorted(b for (a2, l2, b) in scan if a2 == arm and l2 == ln):
+                        st = scan[(arm, ln, b)]
+                        L.append(f"| {SHORT.get(arm, arm)} | {ln} | {b:g} | " +
+                                 " | ".join(f"{x['k']}/{x['n']}" for x in st["basin"]) + " |")
+            L.append("")
+
     L += ["H9 (AdK) and H10 (iMapD, no public code) are not testable in tier 1.", ""]
     (out / "hypotheses.md").write_text("\n".join(L) + "\n")
     print(f"wrote {out}/hypotheses.md, per_cell.csv, per_basin.csv ({len(S)} cells)")
