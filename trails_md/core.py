@@ -338,11 +338,11 @@ class TrailsMDCore:
             except Exception as e:
                 logging.warning(f"Failed to extract CVs from initial trajectory, falling back to random sampling: {e}")
 
-        # A spawner with uses_history = False (WE) resamples the LIVE walker ensemble
+        # A spawner with selects_initial_frames = False (WE) resamples the LIVE walker ensemble
         # and keeps state across calls (basis_cv, walker weights, flux). The initial
         # trajectory is one trajectory, not an ensemble, so sampling it would freeze
         # that state from bogus "endpoints"; use the uniform selection instead.
-        spawner_selects_frames = getattr(self.spawner, "uses_history", True)
+        spawner_selects_frames = getattr(self.spawner, "selects_initial_frames", True)
         if spawner_selects_frames and points is not None and len(points) > n_walkers:
             logging.info(f"Selecting {n_walkers} starting walkers from {n_frames} frames using spawning scheme...")
             try:

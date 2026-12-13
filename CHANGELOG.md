@@ -13,23 +13,22 @@ All notable changes to Trails-MD are documented here. The format is based on
   `history_window` set their spawn indices pointed at different frames (or beyond
   the pool) from the windowed pool `core.py` maps them through. They now use the
   same `pooled_history_iterations` window.
-- **RiteWeight no longer lets frontier-only clusters absorb the stationary
-  distribution.** The transition matrix is built on the largest strongly connected
-  set of clusters that have outgoing starts (`_largest_connected_set`). Transitions
-  leaving the set are dropped (as in deeptime/PyEMMA), which biases stationary weight
-  down for clusters that leak more out of the set; segments starting outside it keep
-  their previous weight. New `RiteWeightResult.in_core_fraction` reports how often
-  each segment's start was in the set, and `outside="zero"` optionally gives such
-  segments zero weight per iteration instead.
+- **RiteWeight no longer lets end-only clusters absorb the stationary
+  distribution.** Clusters reached only as segment ends (no starts) used to get a
+  self-loop, becoming absorbing and driving the stationary vector onto themselves so
+  no weight was updated. Transitions into clusters with no starts are now dropped and
+  rows renormalised (clusters left with no outgoing transition are pruned likewise).
+  Transient clusters that do have starts still go to ~0 as before. The estimate is
+  the chain conditioned on staying among clusters with starts, so it is biased down
+  for clusters that leak more probability to end-only clusters.
 - **WE no longer runs the spawner on the `initial_trajectory`.** That call froze
-  `basis_cv` from a bogus "endpoint", booked a flux for the initial frames and
-  overwrote the walker weights. WE now starts from evenly spaced frames.
-  Fixed-seed WE runs that use `initial_trajectory` therefore start from different
-  frames than before and the WE RNG stream shifts (the spawner RNG is no longer
-  consumed at start-up), so results are not reproducible against earlier versions.
-  **WE checkpoints written before this fix carry a corrupted `basis_cv`, `weights`
-  and `flux_history` and must be restarted, not resumed.** (The spawner state has no
-  version field, so a resume does not warn.)
+  `basis_cv` from initial-trajectory frame 0, booked a flux for the initial frames and
+  overwrote the walker weights. WE + `initial_trajectory` + recycling likely failed at
+  the first spawn with "Recycling basis is inconsistent"; non-recycling WE runs
+  differed only in their initial weights and start frames. WE now starts from evenly
+  spaced frames, so fixed-seed WE runs that use `initial_trajectory` start from
+  different frames than before and the WE RNG stream shifts (the spawner RNG is no
+  longer consumed at start-up).
 
 ## [1.1.0] — 2026-08-16
 

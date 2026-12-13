@@ -4,7 +4,7 @@
 the single initial trajectory. For the WE spawner that is not selection: sample()
 resamples the *live ensemble*, so it froze ``basis_cv`` from a bogus "endpoint" of the
 initial trajectory, recorded a flux for the initial frames and overwrote the walker
-weights. The initial trajectory is not a set of walkers; WE (uses_history = False)
+weights. The initial trajectory is not a set of walkers; WE (selects_initial_frames = False)
 must start from a plain uniform frame selection with pristine state.
 
 trails_md.core needs MDAnalysis & co. at import time, which this environment lacks,

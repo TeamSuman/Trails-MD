@@ -7,6 +7,11 @@ import numpy as np
 class Spawner(ABC):
     """Abstract Strategy interface for spawning outliers from explored space."""
 
+    # False for spawners that resample the LIVE walker ensemble and keep state across
+    # calls (weighted ensemble); core.py then does not use them to pick starting
+    # frames from an initial trajectory.
+    selects_initial_frames: bool = True
+
     def __init__(
         self,
         seed: int | None = None,

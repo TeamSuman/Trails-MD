@@ -43,6 +43,7 @@ class WESpawner(Spawner):
     # kinetics runs impossible. Exploration spawners (density/FPS/LOF) DO pick
     # historical frames and leave this True.
     uses_history = False
+    selects_initial_frames = False
 
     def __init__(
         self,
