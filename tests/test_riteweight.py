@@ -246,8 +246,9 @@ def _chain_with_end_only_state(n=6000, seed=0):
 def test_end_only_cluster_does_not_become_absorbing():
     """A cluster reached only as a segment end used to get a self-loop, making it
     absorbing: the dominant eigenvector sat on it, pi was 0 elsewhere and no weight
-    was ever updated. The stationary law must instead be taken on the largest connected set
-    (clusters with starts), here the chain conditioned on staying in {0, 1}."""
+    was ever updated. Transitions into the end-only cluster must instead be dropped and
+    rows renormalised over the clusters that have starts, here the chain conditioned on
+    staying in {0, 1}."""
     x0, x1, starts, P = _chain_with_end_only_state()
     core = P[:, :2] / P[:, :2].sum(axis=1, keepdims=True)
     target = exact_stationary(core)
@@ -277,3 +278,42 @@ def test_transient_cluster_with_starts_still_goes_to_zero():
     assert got["A"] < 0.01, got
     assert got["B"] == pytest.approx(0.5, abs=0.02), got
     assert got["C"] == pytest.approx(0.5, abs=0.02), got
+
+
+def _reference_riteweight_pre_fix(x0, x1, n_clusters, n_iterations, seed):
+    """The original update (self-loops on unoccupied clusters), inlined as a reference."""
+    from trails_md.analysis.riteweight import _random_clustering, _stationary_distribution
+
+    n = len(x0)
+    weights = np.full(n, 1.0 / n)
+    rng = np.random.default_rng(seed)
+    pooled = np.vstack([x0, x1])
+    for _ in range(n_iterations):
+        labels = _random_clustering(pooled, n_clusters, rng)
+        sl, el = labels[:n], labels[n:]
+        k = int(labels.max()) + 1
+        counts = np.zeros((k, k))
+        np.add.at(counts, (sl, el), weights)
+        row = counts.sum(axis=1)
+        occ = row > 0
+        T = np.zeros((k, k))
+        T[occ] = counts[occ] / row[occ, None]
+        T[~occ, ~occ] = 1.0
+        pi = _stationary_distribution(T)
+        wc = np.zeros(k)
+        np.add.at(wc, sl, weights)
+        ratio = np.ones(k)
+        good = (wc > 0) & (pi > 0)
+        ratio[good] = pi[good] / wc[good]
+        new = weights * ratio[sl]
+        weights = new / new.sum()
+    return weights
+
+
+def test_fully_covered_data_matches_pre_fix_algorithm():
+    """With no end-only clusters the fix must be a no-op: same weights as before."""
+    x0, x1, _ = make_segments(n=600)
+    n_it = 30
+    res = riteweight(x0, x1, n_clusters=3, n_iterations=n_it, average_last=1, seed=0)
+    ref = _reference_riteweight_pre_fix(x0, x1, 3, n_it, 0)
+    assert res.weights == pytest.approx(ref, rel=1e-9, abs=1e-12)

@@ -41,9 +41,13 @@ that are transient but have starts still get pi -> 0 as before. Clusters exclude
 from the chain keep their prior weight; weight inside the chain is rescaled to pi
 times the weight the chain already holds, so total weight is conserved.
 
-Dropping those transitions conditions the chain on staying among clusters with starts,
-which biases stationary weight down for clusters that leak more probability to
-end-only clusters. It says nothing about regions only ever reached as ends.
+Transitions into end-only clusters are dropped, so the estimate says nothing about
+regions only ever reached as ends. The weights of frontier-adjacent segments are not
+identifiable from the data: they are sensitive to ``n_clusters`` and can be biased in
+either direction (for example, when an outer cluster holds even one start, the ends
+that leaked towards it are lumped into that cluster). Relative weights in the interior
+are reliable. On frontier-heavy adaptive data, check that the result is stable across
+``n_clusters`` and seeds before trusting it.
 
 The key algorithmic device is that the clustering is *re-randomised every
 iteration*. Segments that shared a cluster (and so kept fixed relative
@@ -137,9 +141,11 @@ def _random_clustering(
 def _stationary_distribution(T: np.ndarray) -> np.ndarray:
     """Left eigenvector of T for eigenvalue 1, normalised to a probability vector.
 
-    Falls back to a uniform distribution if the spectrum is degenerate or the
-    dominant eigenvector is unusable (which happens when a random clustering
-    yields a disconnected transition graph).
+    Takes the eigenvector whose eigenvalue is closest to 1 and its absolute value, so a
+    degenerate unit eigenvalue (a disconnected transition graph) yields whichever
+    eigenvector ``numpy`` returns, not a unique law. Falls back to a uniform
+    distribution only if the eigendecomposition fails or the eigenvector sums to a
+    non-finite or non-positive value.
     """
     n = T.shape[0]
     try:

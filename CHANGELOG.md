@@ -12,15 +12,22 @@ All notable changes to Trails-MD are documented here. The format is based on
   and WE built their candidate pool from the full cumulative history, so with
   `history_window` set their spawn indices pointed at different frames (or beyond
   the pool) from the windowed pool `core.py` maps them through. They now use the
-  same `pooled_history_iterations` window.
+  same `pooled_history_iterations` window. **Runs with `history_window` set that used
+  FPS, LOF, Voronoi or MSM selected different frames before this fix; earlier results
+  with those configurations are suspect.**
 - **RiteWeight no longer lets end-only clusters absorb the stationary
   distribution.** Clusters reached only as segment ends (no starts) used to get a
   self-loop, becoming absorbing and driving the stationary vector onto themselves so
   no weight was updated. Transitions into clusters with no starts are now dropped and
   rows renormalised (clusters left with no outgoing transition are pruned likewise).
-  Transient clusters that do have starts still go to ~0 as before. The estimate is
-  the chain conditioned on staying among clusters with starts, so it is biased down
-  for clusters that leak more probability to end-only clusters.
+  Transient clusters that do have starts still go to ~0 as before. Transitions into
+  end-only clusters are dropped; the weights of frontier-adjacent segments are not
+  identifiable from the data, are sensitive to `n_clusters`, and can be biased in
+  either direction (when an outer cluster holds even one start, leaked ends are lumped
+  into it). Interior relative weights are reliable. On frontier-heavy adaptive data,
+  check stability across `n_clusters` and seeds. Side effect: the `converged`
+  heuristic can now report False on frontier-heavy data where it previously reported
+  True.
 - **WE no longer runs the spawner on the `initial_trajectory`.** That call froze
   `basis_cv` from initial-trajectory frame 0, booked a flux for the initial frames and
   overwrote the walker weights. WE + `initial_trajectory` + recycling likely failed at
@@ -28,7 +35,9 @@ All notable changes to Trails-MD are documented here. The format is based on
   differed only in their initial weights and start frames. WE now starts from evenly
   spaced frames, so fixed-seed WE runs that use `initial_trajectory` start from
   different frames than before and the WE RNG stream shifts (the spawner RNG is no
-  longer consumed at start-up).
+  longer consumed at start-up). **WE runs with `initial_trajectory` started on an
+  older version must be restarted, not resumed**: the checkpoint carries the frozen
+  `basis_cv` and walker weights from the buggy start-up.
 
 ## [1.1.0] — 2026-08-16
 
