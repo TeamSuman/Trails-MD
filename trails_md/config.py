@@ -123,6 +123,13 @@ class SpawningConfig(BaseModel):
     # "lag" (default): fixed-lag stopped transitions. "first_exit": one count
     # per frame to the first different cell / boundary entered (lag-free).
     committor_counting: str = "lag"
+    # Nearest centres sharing each frame (Shepard weights). null = dim + 1
+    # (soft, piecewise-linear Galerkin; removes most coarse-cell bias);
+    # 1 = classic hard nearest-centre cells. Ignored for first_exit counting.
+    committor_membership_k: int | None = None
+    # Optional decay of the transition term: its weight is multiplied by
+    # 0.5 ** (spawn_calls / halflife). null (default) = no decay.
+    committor_transition_halflife: float | None = None
     # Kinetics mode. When True, respawned walkers CONTINUE from their parent's
     # endpoint velocities instead of redrawing Maxwell-Boltzmann. This turns
     # weighted ensemble into an unbiased resampling of unperturbed dynamics, so a
@@ -573,6 +580,32 @@ class TrailsMDConfig(BaseModel):
                         f"spawning.{name}[{i}] must be [low, high] with "
                         f"low < high; got {box}."
                     )
+        if self.space_mode != "fixed":
+            raise ValueError(
+                "spawn_scheme: committor requires space_mode: fixed. The source "
+                "and target boxes live in one fixed CV space; with a learned "
+                f"space (space_mode={self.space_mode!r}) the CV changes under "
+                "retraining, so boxes and pooled transition counts from "
+                "different iterations would refer to different coordinates."
+            )
+        src, tgt = self.spawning.committor_source, self.spawning.committor_target
+        if all(
+            s[0] <= t[1] and t[0] <= s[1] for s, t in zip(src, tgt, strict=True)
+        ):
+            raise ValueError(
+                "spawning.committor_source and committor_target boxes overlap "
+                f"(source={src}, target={tgt}); a frame cannot be in both basins."
+            )
+        if (
+            self.spawning.committor_membership_k is not None
+            and self.spawning.committor_membership_k < 1
+        ):
+            raise ValueError("spawning.committor_membership_k must be >= 1 or null.")
+        if (
+            self.spawning.committor_transition_halflife is not None
+            and self.spawning.committor_transition_halflife <= 0
+        ):
+            raise ValueError("spawning.committor_transition_halflife must be > 0 or null.")
         if self.spawning.committor_counting not in ("lag", "first_exit"):
             raise ValueError(
                 "spawning.committor_counting must be 'lag' or 'first_exit'; "

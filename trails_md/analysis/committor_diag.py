@@ -33,6 +33,11 @@ def heldout_bellman_residual(
     Transitions into cells whose committor is undetermined (NaN) are dropped
     from the row before comparing -- they carry no usable target value.
     """
+    dim = np.asarray(result.centers).shape[1]
+    if estimator._is_soft(dim):
+        # Same (soft Galerkin) form the estimate solves; the hard-count form
+        # below would report the cell-lumping bias even for an exact q.
+        return estimator.galerkin_residual(trajs, source, target, result)
     counts, _ = estimator.count_transitions(trajs, source, target)
     n = len(result.centers)
     q_ext = np.concatenate([result.q, [0.0, 1.0]])  # source col -> 0, target -> 1

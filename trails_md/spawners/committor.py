@@ -11,6 +11,16 @@ whose committor is undetermined (unvisited, or unable to reach either boundary
 in the counted transitions) receive no transition term and the maximum
 uncertainty term, so unexplored territory competes on uncertainty + novelty.
 
+This is a transition-REFINEMENT spawner, not a discovery method: it
+concentrates sampling where the committor between two already-known basins is
+uncertain or steep. Until the target has been reached the transition term is
+zero and spawning is exploration (uncertainty + novelty) only; it will not
+find a basin it has no box for. Hidden slow coordinates orthogonal to the CVs
+make q non-Markovian in the CV space and poorly estimated -- check the held-out
+Bellman residual (``trails_md.analysis.committor_diag``). The transition term
+can be made to decay (``committor_transition_halflife``) so late-campaign
+spawning leans on uncertainty rather than on a front that is already sampled.
+
 The committor is re-estimated each iteration from the per-walker CV
 trajectories, which the core loop supplies via the ``cv_trajectories``
 attribute (the same wiring pattern as ``MSMSpawner.msm_result``): transition
@@ -52,6 +62,8 @@ class CommittorSpawner(Spawner):
         committor_refine_rounds: int = 0,
         committor_periodic: list[float | None] | None = None,
         committor_counting: str = "lag",
+        committor_membership_k: int | None = None,
+        committor_transition_halflife: float | None = None,
         probabilistic: bool = True,
         history_window: int | None = None,
         **kwargs: Any,
@@ -89,6 +101,11 @@ class CommittorSpawner(Spawner):
         self.refine_rounds = int(committor_refine_rounds)
         self.periodic = committor_periodic
         self.counting = committor_counting
+        self.membership_k = committor_membership_k
+        # Optional decay of the transition term (spawn calls; None = off).
+        self.transition_halflife = committor_transition_halflife
+        self._n_calls = 0
+        self._calls_at_fit = 0
         # Optional fixed discretization (mainly for tests); None = k-means.
         self.cluster_centers = None
         # K-means center cache: refitting the discretization every iteration
@@ -118,13 +135,26 @@ class CommittorSpawner(Spawner):
             )
         points = np.asarray(points, dtype=float)
         cumulative = _cumulative_points(points, history, self.history_window)
+        self._n_calls += 1
+        if len(self.cv_trajectories) == 0:
+            # No unbiased dynamics yet (e.g. the first spawn from a possibly
+            # steered initial trajectory): nothing to estimate, so explore.
+            return self._uniform_choice(cumulative, top_n)
 
         centers = self.cluster_centers  # an explicit user discretization wins
         n_frames_total = sum(len(t) for t in self.cv_trajectories)
+        # With a history window the pool stops growing once the window is full,
+        # so "data has doubled" never fires again and the centres would freeze
+        # on stale data: refit once the window has turned over instead.
+        stale = (
+            self.history_window is not None
+            and self._n_calls - self._calls_at_fit >= max(int(self.history_window), 1)
+        )
         if (
             centers is None
             and self._cached_centers is not None
             and n_frames_total < 2 * self._frames_at_fit
+            and not stale
         ):
             centers = self._cached_centers
         refit = centers is None
@@ -132,6 +162,7 @@ class CommittorSpawner(Spawner):
             n_cells=self.n_cells,
             lag=self.lag,
             counting=self.counting,
+            membership_k=self.membership_k,
             posterior_samples=self.posterior_samples,
             prior_counts=self.prior_counts,
             refine_rounds=self.refine_rounds,
@@ -143,6 +174,7 @@ class CommittorSpawner(Spawner):
         if refit:
             self._cached_centers = estimator.centers
             self._frames_at_fit = n_frames_total
+            self._calls_at_fit = self._n_calls
         self.last_result = result
 
         cells = estimator.assign(cumulative)
@@ -175,6 +207,24 @@ class CommittorSpawner(Spawner):
             for cell in chosen_cells
         ]
 
+    def _uniform_choice(self, cumulative: np.ndarray, top_n: int) -> list[int]:
+        selectable = np.flatnonzero(
+            ~(in_box(cumulative, self.source) | in_box(cumulative, self.target))
+        )
+        if selectable.size == 0:
+            selectable = np.arange(len(cumulative))
+        self.last_result = None
+        self.last_scores = None
+        return [int(i) for i in self.rng.choice(selectable, size=top_n)]
+
+    def _transition_weight(self) -> float:
+        """w_transition, optionally halved every ``transition_halflife`` calls."""
+        if not self.transition_halflife:
+            return self.w_transition
+        return self.w_transition * 0.5 ** (
+            (self._n_calls - 1) / self.transition_halflife
+        )
+
     def _cell_scores(
         self, result: CommittorResult, visits: np.ndarray
     ) -> np.ndarray:
@@ -185,7 +235,7 @@ class CommittorSpawner(Spawner):
         std = np.where(np.isfinite(std), std, _MAX_STD)
         novelty = 1.0 / np.maximum(visits, 1.0)
         score = (
-            self.w_transition * transition
+            self._transition_weight() * transition
             + self.w_uncertainty * std
             + self.w_novelty * novelty
         )

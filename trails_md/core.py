@@ -98,6 +98,8 @@ class TrailsMDCore:
             committor_refine_rounds=self.config.spawning.committor_refine_rounds,
             committor_periodic=self.config.spawning.committor_periodic,
             committor_counting=self.config.spawning.committor_counting,
+            committor_membership_k=self.config.spawning.committor_membership_k,
+            committor_transition_halflife=self.config.spawning.committor_transition_halflife,
             alpha=self.config.msm.spawn_alpha,
             leverage=self.config.msm.spawn_leverage,
             uncertainty=self.config.msm.spawn_uncertainty,
@@ -361,8 +363,10 @@ class TrailsMDCore:
                 # the spawner might require history for some things, but mostly just points.
                 # Since history is empty, pass it empty.
                 if hasattr(self.spawner, "cv_trajectories"):
-                    # The initial trajectory is one continuous segment.
-                    self.spawner.cv_trajectories = [np.asarray(points, dtype=float)]
+                    # The initial trajectory may be steered / biased (e.g.
+                    # targeted MD): it is a source of candidate frames, never
+                    # unbiased transition data, so the first spawn gets no counts.
+                    self.spawner.cv_trajectories = []
                 spawn_indices = self.spawner.sample(points, n_walkers, history={})
             except Exception as e:
                 logging.warning(f"Spawning scheme failed on initial trajectory: {e}. Falling back to uniform.")
@@ -1506,6 +1510,8 @@ class TrailsMDCore:
                 scores=self.spawner.last_scores,
                 n_transitions=result.n_transitions,
                 escape_fraction=result.escape_fraction,
+                leak_fraction=result.leak_fraction,
+                solved=result.solved,
             )
         except OSError as e:
             logging.warning(
@@ -1524,7 +1530,8 @@ class TrailsMDCore:
         walker boundaries via the stored frame records -- concatenated walkers
         would inject spurious inter-walker transitions, the same failure
         ``_collect_msm_trajectories`` guards against. Single-frame segments
-        carry no transitions and are dropped.
+        carry no transitions and are dropped. The injected initial trajectory
+        (``spawning_scheme == "initial"``) is excluded: it may be steered.
         """
         points = np.asarray(points, dtype=float)
         if points.ndim == 1:
@@ -1535,6 +1542,10 @@ class TrailsMDCore:
             self.history, target_dim, self._history_window()
         ):
             entry = self.history[iteration]
+            if entry.get("spawning_scheme") == "initial":
+                # Injected initial trajectory: possibly steered/biased, so its
+                # frames are spawn candidates but not unbiased dynamics.
+                continue
             projection = np.asarray(entry["projection"], dtype=float)
             if projection.ndim == 1:
                 projection = projection.reshape(-1, 1)

@@ -40,6 +40,7 @@ spawning:
   committor_target: [[-2.1, -0.7], [-1.4, 0.0]]                # basin B (q=1)
   committor_cells: 60               # coarse: the hello-world yields few frames
   committor_lag: 1
+  committor_periodic: [6.283185307179586, 6.283185307179586]  # phi, psi: wrap at +-pi
   committor_posterior_samples: 20
 
 space_mode: fixed

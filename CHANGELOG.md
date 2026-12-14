@@ -41,53 +41,40 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ### Added
 
-- **`spawn_scheme: committor` — committor-guided adaptive spawning.** Each
-  iteration a tabular estimate of the forward committor `q(x) = P_x(tau_B <
-  tau_A)` between two configured CV-space basins is re-computed from the
-  campaign's own walker segments, and restart frames are drawn from cells
-  scored by `w_t*4q(1-q) + w_u*std(q) + w_n/visits` (transition-region
-  proximity, posterior uncertainty, novelty).
+- **`spawn_scheme: committor` -- transition-refinement spawning between two known
+  basins** (experimental). Each iteration a tabular estimate of the forward
+  committor `q(x) = P_x(tau_B < tau_A)` between two configured CV-space boxes is
+  re-computed from the campaign's walker segments, and restart frames are drawn
+  from cells scored by `w_t*4q(1-q) + w_u*std(q) + w_n/visits`. It refines
+  sampling around a transition between basins you already have; it does not
+  discover basins, and before the target has been reached it only explores.
 
-  The estimator (`trails_md/msm/committor.py`, `TabularCommittor`) assigns
-  frames to k-means cells (periodic sin/cos embedding for dihedral CVs, one
-  period per dimension via `committor_periodic`), counts stopped-lag
-  transitions with mid-window absorption at either basin (a trajectory that
-  enters and leaves a basin within one lag still counts as absorbed;
-  vectorized to one O(T) pass per segment; a lag-free `first_exit` counting
-  mode is available but non-default — cell-boundary recrossings bias the jump
-  chain), and solves the discrete boundary-value problem `(I - K) q = p`
-  directly on the cells from which a basin is reachable in the count graph;
-  unreachable or uncounted cells are reported NaN rather than given a number.
-  Because every transition-matrix row is estimated conditionally on its start
-  cell, adaptive walker placement cannot bias the estimate. Per-cell
-  uncertainty comes from Dirichlet-posterior re-solves with a boundary
-  pseudocount (`committor_prior_counts`) so a single observation never reads
-  as certainty; a per-cell escape fraction is reported as a confinement
-  diagnostic; opt-in isocommittor refinement (`committor_refine_rounds`)
-  splits well-funded transition-band cells and re-solves, curing the
-  cell-constant bias of coarse discretizations.
+  Estimator (`trails_md/msm/committor.py`, `TabularCommittor`): k-means cells
+  (periodic CVs via `committor_periodic`), stopped-lag transition counts with
+  frame-level absorption at either box, and a direct linear solve of the
+  discrete boundary-value problem on the cells from which a basin is reachable.
+  Frames share their `dim+1` nearest cells (`committor_membership_k`), a
+  piecewise-linear Galerkin projection that removes most of the bias of hard
+  nearest-centre cells on coarse grids (`1` restores the hard estimator).
+  Windows crossing a segment end are dropped, not kept-if-absorbed (which biased
+  q towards absorption at lag > 1). Mass landing in cells whose committor is
+  undetermined is excluded from the solve (reported via `leak_fraction`), not
+  counted as reaching A. Uncertainty is a Dirichlet posterior (hard cells, counts
+  divided by the lag) or a block bootstrap (soft cells); at lag > 1 it is only
+  approximate. Isocommittor refinement (`committor_refine_rounds`, opt-in) targets
+  hard cells. `iter_N/committor.npz` and
+  `trails_md/analysis/committor_diag.py` (held-out Bellman residual, rollout
+  calibration) support inspection.
 
-  The spawner receives per-walker CV segments from the core loop (counts
-  never span a respawn), caches k-means centers until the pooled data has
-  doubled (O(log N) clusterings per campaign), never respawns inside a basin,
-  and self-gates: before the target has ever been reached the transition term
-  vanishes and spawning is pure exploration. Per-iteration diagnostics land
-  in `iter_N/committor.npz`; `trails_md/analysis/committor_diag.py` adds a
-  held-out Bellman residual and calibration against direct rollouts.
+  Assumes the CVs are Markovian enough for q; it requires `space_mode: fixed`,
+  non-overlapping boxes, and ignores `initial_trajectory` frames as transition
+  data (they may be steered). The solve is dense, O(cells^3). Settings are
+  listed in `docs/configuration.md`. Two CPU-only alanine-dipeptide examples are
+  included; the TS-recovery example has not been re-run with this version.
 
-  Settings: `committor_source`/`committor_target` (required basin boxes, one
-  `[lo, hi]` per CV dimension), `committor_cells`, `committor_lag`,
-  `committor_counting`, `committor_periodic`, `committor_posterior_samples`,
-  `committor_prior_counts`, `committor_refine_rounds`, and the three score
-  weights — see `docs/configuration.md`. Two CPU-only alanine-dipeptide
-  examples included, one of which recovers the known Ramachandran transition
-  state (q = 0.60 at phi ~ 0) from 960 ps of vacuum MD at 600 K.
-
-  Validated in this PR against analytically solvable cases: the symmetric
-  random walk (q(i) = i/N), an exact-committor Metropolis double-well for
-  refinement, and a ring random walk whose walkers cross the periodic cut.
-  Landscape-level validation against grid-exact 2-D references arrives with
-  the companion benchmarks PR.
+  Tested against analytic cases: symmetric random walk, a 1-D double-well
+  Langevin with exact committor on a 5-cell grid, a ring walk across the
+  periodic cut, and source/target swap complementarity.
 
 ## [1.1.0] — 2026-08-16
 

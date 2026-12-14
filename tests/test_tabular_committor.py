@@ -776,3 +776,103 @@ class TestUnresolvedLeakage:
         )
         rev = tc.fit(trajs, source=TARGET_BOX, target=SOURCE_BOX)
         assert np.allclose(rev.q[1:15], 1.0)
+
+
+class TestSpawnerSweepFixes:
+    def test_empty_trajectories_fall_back_to_exploration(self):
+        """The first spawn (from a possibly steered initial trajectory) has no
+        unbiased dynamics: it must not estimate from nothing, nor pick basin frames."""
+        spawner = _spawner()
+        spawner.cv_trajectories = []
+        points = np.arange(21, dtype=float).reshape(-1, 1)
+        picks = spawner.sample(points, top_n=30, history=None)
+        assert len(picks) == 30
+        assert all(1 <= points[i, 0] <= 19 for i in picks)
+        assert spawner.last_result is None
+
+    def test_transition_halflife_decays_the_front_term(self):
+        spawner = _spawner(committor_transition_halflife=2.0)
+        spawner._n_calls = 1
+        assert spawner._transition_weight() == pytest.approx(1.0)
+        spawner._n_calls = 3
+        assert spawner._transition_weight() == pytest.approx(0.5)
+        assert _spawner()._transition_weight() == 1.0  # default: no decay
+
+    def test_centres_refit_when_history_window_turns_over(self):
+        """With a history window the pooled frame count plateaus, so the
+        'data doubled' rule alone froze the centres on the first window."""
+        trajs = random_walk_trajectories(n_trajs=10, n_steps=30, seed=1)
+        points = np.vstack(trajs)
+
+        def run(window):
+            spawner = _spawner(committor_cells=6, history_window=window)
+            spawner.cv_trajectories = trajs
+            fits = []
+            for _ in range(6):
+                spawner.sample(points, top_n=2, history=None)
+                fits.append(spawner._calls_at_fit)
+            return fits
+
+        assert run(None) == [1, 1, 1, 1, 1, 1]  # unchanged: refit on doubling only
+        assert run(2) == [1, 1, 3, 3, 5, 5]
+
+    def test_initial_trajectory_is_not_counted_as_dynamics(self):
+        import types
+
+        core_mod = pytest.importorskip("trails_md.core")
+        steered = np.arange(8, dtype=float).reshape(-1, 1)
+        history = {
+            -1: {"projection": steered, "spawning_scheme": "initial",
+                 "frames": TestCoreCommittorWiring._records(-1, 1, 8)},
+        }
+        dummy = types.SimpleNamespace(history=history)
+        dummy._history_window = lambda: None
+        dummy._segment_projection_by_walker = types.MethodType(
+            core_mod.TrailsMDCore._segment_projection_by_walker, dummy
+        )
+        current = np.arange(100, 104, dtype=float).reshape(-1, 1)
+        trajs = core_mod.TrailsMDCore._committor_trajectories(
+            dummy, current, TestCoreCommittorWiring._records(0, 1, 4)
+        )
+        assert len(trajs) == 1 and trajs[0][0, 0] == 100.0
+
+
+class TestCommittorConfigSweep:
+    def test_overlapping_boxes_rejected(self):
+        with pytest.raises(Exception, match="overlap"):
+            _base_config(
+                committor_source=[[0.0, 2.0], [0.0, 2.0]],
+                committor_target=[[1.0, 3.0], [1.0, 3.0]],
+            )
+
+    def test_boxes_disjoint_in_one_dimension_are_accepted(self):
+        _base_config(
+            committor_source=[[0.0, 1.0], [0.0, 2.0]],
+            committor_target=[[2.0, 3.0], [0.0, 2.0]],
+        )
+
+    def test_learned_cv_space_rejected(self):
+        from trails_md.config import TrailsMDConfig
+
+        with pytest.raises(Exception, match="space_mode: fixed"):
+            TrailsMDConfig(
+                system={"conf_file": "s.pdb", "top_file": "s.pdb"},
+                engine={"md_engine": "openmm"},
+                spawning=dict(
+                    spawn_scheme="committor", walker=4, step=1000, stride=100,
+                    committor_source=[[-3.0, -2.0], [-3.0, -2.0]],
+                    committor_target=[[2.0, 3.0], [2.0, 3.0]],
+                ),
+                space_mode="tica",
+                n_bins=[30, 30],
+                min_values=[-3.14, -3.14],
+                max_values=[3.14, 3.14],
+            )
+
+    def test_new_knobs_default_to_unchanged_behaviour(self):
+        config = _base_config(
+            committor_source=[[-3.0, -2.0], [-3.0, -2.0]],
+            committor_target=[[2.0, 3.0], [2.0, 3.0]],
+        )
+        assert config.spawning.committor_membership_k is None
+        assert config.spawning.committor_transition_halflife is None

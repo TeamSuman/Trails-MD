@@ -56,9 +56,10 @@ spawning:
                                 # a small integer for PaCS-MD-style cycle-local
                                 # selection; 0 scores only the current iteration.
   # ---- Committor-guided spawning (spawn_scheme: committor) --------------------
-  # A tabular committor between two CV-space basins is re-estimated each
-  # iteration from the walker trajectories; restarts favour transition-region
-  # cells (4q(1-q)), uncertain cells, and novel cells. One [lo, hi] per CV dim:
+  # Transition refinement between two KNOWN basins (not a discovery method; needs
+  # space_mode: fixed): a tabular committor is re-estimated each iteration from the
+  # walker trajectories; restarts favour transition-region cells (4q(1-q)),
+  # uncertain cells, and novel cells. One [lo, hi] per CV dim:
   # committor_source: [[-2.5, -1.0], [2.0, 3.0]]   # basin A (q = 0)
   # committor_target: [[-2.5, -1.0], [-1.5, 0.0]]  # basin B (q = 1)
   # committor_cells: 100          # k-means cells of the discretization
@@ -72,6 +73,8 @@ spawning:
   # committor_periodic: [6.283185307179586, 6.283185307179586]  # period per CV dim (null = aperiodic);
   #                                 # REQUIRED for dihedral CVs, else cells split at the +-pi cut
   # committor_counting: lag         # lag | first_exit (lag-free jump-chain counting)
+  # committor_membership_k: null    # null = soft memberships (dim+1 nearest centres); 1 = hard cells
+  # committor_transition_halflife: null  # optional decay of the transition term (spawn calls)
   # ---- Kinetics mode (rate / MFPT): spawn_scheme: we + md_engine: openmm --------
   # inherit_velocities: true                   # continue parent velocities (required for a rate)
   # recycle_target: [[-2.5, -1.0], [2.0, 3.0]] # source->sink sink box, one [lo, hi] per CV dim
