@@ -224,3 +224,96 @@ def test_clustering_assigns_each_point_to_its_nearest_centre():
     )
     np.testing.assert_array_equal(labels, brute)
     assert centres.shape[0] <= 7
+
+
+# ---------------------------------------------------------------------------
+# Clusters reached only as segment ends (frontier-heavy adaptive sampling)
+# ---------------------------------------------------------------------------
+
+
+def _chain_with_end_only_state(n=6000, seed=0):
+    """States 0,1 have starts; state 2 is only ever an END (a frontier state)."""
+    rng = np.random.default_rng(seed)
+    P = np.array([[0.70, 0.20, 0.10], [0.25, 0.70, 0.05]])
+    starts = rng.choice(2, size=n, p=[0.85, 0.15])  # wrong start distribution
+    ends = np.array([rng.choice(3, p=P[s]) for s in starts])
+    coord = np.array([0.0, 10.0, 20.0])
+    x0 = coord[starts] + rng.normal(0, 0.05, n)
+    x1 = coord[ends] + rng.normal(0, 0.05, n)
+    return x0.reshape(-1, 1), x1.reshape(-1, 1), starts, P
+
+
+def test_end_only_cluster_does_not_become_absorbing():
+    """A cluster reached only as a segment end used to get a self-loop, making it
+    absorbing: the dominant eigenvector sat on it, pi was 0 elsewhere and no weight
+    was ever updated. Transitions into the end-only cluster must instead be dropped and
+    rows renormalised over the clusters that have starts, here the chain conditioned on
+    staying in {0, 1}."""
+    x0, x1, starts, P = _chain_with_end_only_state()
+    core = P[:, :2] / P[:, :2].sum(axis=1, keepdims=True)
+    target = exact_stationary(core)
+    res = riteweight(x0, x1, n_clusters=30, n_iterations=600, average_last=300, seed=0)
+    est = np.array([res.weights[starts == s].sum() for s in (0, 1)])
+    assert est == pytest.approx(target, abs=0.05)
+    assert res.weights.sum() == pytest.approx(1.0)
+
+
+def _transient_chain(n=50):
+    """A -> B x n, B -> C x n, C -> B x n (A is transient but has starts)."""
+    coord = {"A": 0.0, "B": 10.0, "C": 20.0}
+    pairs = [("A", "B")] * n + [("B", "C")] * n + [("C", "B")] * n
+    x0 = np.array([[coord[a]] for a, _ in pairs])
+    x1 = np.array([[coord[b]] for _, b in pairs])
+    starts = np.array([a for a, _ in pairs])
+    return x0, x1, starts
+
+
+def test_transient_cluster_with_starts_still_goes_to_zero():
+    """True stationary law is A=0, B=C=0.5. Only END-ONLY clusters may be excluded
+    from the chain; a transient cluster that has starts must still be driven to ~0
+    (not frozen at its prior 1/3)."""
+    x0, x1, starts = _transient_chain()
+    res = riteweight(x0, x1, n_clusters=3, n_iterations=1000, average_last=100, seed=0)
+    got = {c: res.weights[starts == c].sum() for c in "ABC"}
+    assert got["A"] < 0.01, got
+    assert got["B"] == pytest.approx(0.5, abs=0.02), got
+    assert got["C"] == pytest.approx(0.5, abs=0.02), got
+
+
+def _reference_riteweight_pre_fix(x0, x1, n_clusters, n_iterations, seed):
+    """The original update (self-loops on unoccupied clusters), inlined as a reference."""
+    from trails_md.analysis.riteweight import _random_clustering, _stationary_distribution
+
+    n = len(x0)
+    weights = np.full(n, 1.0 / n)
+    rng = np.random.default_rng(seed)
+    pooled = np.vstack([x0, x1])
+    for _ in range(n_iterations):
+        labels = _random_clustering(pooled, n_clusters, rng)
+        sl, el = labels[:n], labels[n:]
+        k = int(labels.max()) + 1
+        counts = np.zeros((k, k))
+        np.add.at(counts, (sl, el), weights)
+        row = counts.sum(axis=1)
+        occ = row > 0
+        T = np.zeros((k, k))
+        T[occ] = counts[occ] / row[occ, None]
+        T[~occ, ~occ] = 1.0
+        pi = _stationary_distribution(T)
+        wc = np.zeros(k)
+        np.add.at(wc, sl, weights)
+        ratio = np.ones(k)
+        good = (wc > 0) & (pi > 0)
+        ratio[good] = pi[good] / wc[good]
+        new = weights * ratio[sl]
+        weights = new / new.sum()
+    return weights
+
+
+def test_fully_covered_data_matches_pre_fix_algorithm():
+    """With no end-only clusters the fix must be a no-op: same weights as before."""
+    x0, x1, _ = make_segments(n=600)
+    n_it = 30
+    res = riteweight(x0, x1, n_clusters=3, n_iterations=n_it, average_last=1, seed=0)
+    ref = _reference_riteweight_pre_fix(x0, x1, 3, n_it, 0)
+    assert res.weights == pytest.approx(ref, rel=1e-9, abs=1e-12)

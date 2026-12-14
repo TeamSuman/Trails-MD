@@ -29,6 +29,26 @@ Two consequences follow, and both are limitations worth stating plainly:
   must never straddle a respawn boundary -- the same constraint that governs
   the time-lagged CV estimators.
 
+Frontier-heavy data (end-only clusters)
+---------------------------------------
+Adaptive sampling restarts from the frontier, so some clusters are reached only as
+segment *ends* and have no outgoing segments. Giving such a cluster a self-loop (so
+T stays stochastic) makes it absorbing: a degenerate unit eigenvalue and pi = 0 for
+every cluster that can actually be updated. Instead, transitions into clusters with no
+starts are dropped and each row is renormalised over the clusters that do have starts
+(clusters left with no such transition are pruned the same way, repeatedly). Clusters
+that are transient but have starts still get pi -> 0 as before. Clusters excluded
+from the chain keep their prior weight; weight inside the chain is rescaled to pi
+times the weight the chain already holds, so total weight is conserved.
+
+Transitions into end-only clusters are dropped, so the estimate says nothing about
+regions only ever reached as ends. The weights of frontier-adjacent segments are not
+identifiable from the data: they are sensitive to ``n_clusters`` and can be biased in
+either direction (for example, when an outer cluster holds even one start, the ends
+that leaked towards it are lumped into that cluster). Relative weights in the interior
+are reliable. On frontier-heavy adaptive data, check that the result is stable across
+``n_clusters`` and seeds before trusting it.
+
 The key algorithmic device is that the clustering is *re-randomised every
 iteration*. Segments that shared a cluster (and so kept fixed relative
 weights) in one iteration are separated in the next, so the fixed point is
@@ -121,9 +141,11 @@ def _random_clustering(
 def _stationary_distribution(T: np.ndarray) -> np.ndarray:
     """Left eigenvector of T for eigenvalue 1, normalised to a probability vector.
 
-    Falls back to a uniform distribution if the spectrum is degenerate or the
-    dominant eigenvector is unusable (which happens when a random clustering
-    yields a disconnected transition graph).
+    Takes the eigenvector whose eigenvalue is closest to 1 and its absolute value, so a
+    degenerate unit eigenvalue (a disconnected transition graph) yields whichever
+    eigenvector ``numpy`` returns, not a unique law. Falls back to a uniform
+    distribution only if the eigendecomposition fails or the eigenvector sums to a
+    non-finite or non-positive value.
     """
     n = T.shape[0]
     try:
@@ -136,6 +158,26 @@ def _stationary_distribution(T: np.ndarray) -> np.ndarray:
     if not np.isfinite(s) or s <= 0:
         return np.full(n, 1.0 / n)
     return v / s
+
+
+def _chain_clusters(
+    start_labels: np.ndarray, end_labels: np.ndarray, w_cluster: np.ndarray
+) -> np.ndarray:
+    """Boolean mask over clusters that form the chain the stationary law is taken on.
+
+    A cluster qualifies if it has starts and at least one transition to another
+    qualifying cluster (pruned repeatedly). Clusters reached only as segment ends are
+    excluded so they cannot become absorbing; transient clusters with starts stay in.
+    """
+    mask = w_cluster > 0
+    while True:
+        edge = mask[start_labels] & mask[end_labels]
+        has_out = np.zeros(len(mask), dtype=bool)
+        has_out[start_labels[edge]] = True
+        new = mask & has_out
+        if new.sum() == mask.sum():
+            return mask
+        mask = new
 
 
 def riteweight(
@@ -226,26 +268,36 @@ def riteweight(
         end_labels = labels[n_segments:]
         k = int(labels.max()) + 1
 
-        # Weighted transition counts between clusters, then row-normalise.
-        counts = np.zeros((k, k))
-        np.add.at(counts, (start_labels, end_labels), weights)
-        row = counts.sum(axis=1)
-        occupied = row > 0
-        T = np.zeros((k, k))
-        T[occupied] = counts[occupied] / row[occupied, None]
-        # Unvisited clusters get a self-transition so T stays a stochastic
-        # matrix; they carry no weight and cannot affect the update below.
-        T[~occupied, ~occupied] = 1.0
-
-        pi = _stationary_distribution(T)
-
-        # Rescale each cluster's total weight to pi_I, leaving the relative
-        # weights of segments inside a cluster untouched (Eq. 2 of the paper).
         w_cluster = np.zeros(k)
         np.add.at(w_cluster, start_labels, weights)
+        core = _chain_clusters(start_labels, end_labels, w_cluster)
+
         ratio = np.ones(k)
-        good = (w_cluster > 0) & (pi > 0)
-        ratio[good] = pi[good] / w_cluster[good]
+        if core.sum() >= 1:
+            # Transition matrix restricted to clusters with starts; transitions into
+            # end-only clusters are dropped and rows renormalised.
+            idx = -np.ones(k, dtype=np.int64)
+            idx[core] = np.arange(int(core.sum()))
+            inside = core[start_labels] & core[end_labels]
+            m = int(core.sum())
+            counts = np.zeros((m, m))
+            np.add.at(
+                counts, (idx[start_labels[inside]], idx[end_labels[inside]]),
+                weights[inside],
+            )
+            T = counts / counts.sum(axis=1, keepdims=True)
+            pi = _stationary_distribution(T)
+
+            # Rescale each core cluster's total weight to pi_I times the weight the
+            # core already holds, leaving relative weights inside a cluster (Eq. 2
+            # of the paper) and everything OUTSIDE the chain untouched, so total
+            # weight is conserved and clusters the chain cannot speak for keep
+            # their prior weight instead of being zeroed.
+            w_core = w_cluster[core]
+            good = (w_core > 1e-250) & (pi > 0)  # guard denormal underflow
+            r = np.ones(m)
+            r[good] = pi[good] * w_core.sum() / w_core[good]
+            ratio[core] = r
         if learning_rate != 1.0:
             ratio = ratio**learning_rate
 

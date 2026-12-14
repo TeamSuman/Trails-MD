@@ -7,8 +7,21 @@ import numpy as np
 class Spawner(ABC):
     """Abstract Strategy interface for spawning outliers from explored space."""
 
-    def __init__(self, seed: int | None = None, **kwargs: Any) -> None:
+    # False for spawners that resample the LIVE walker ensemble and keep state across
+    # calls (weighted ensemble); core.py then does not use them to pick starting
+    # frames from an initial trajectory.
+    selects_initial_frames: bool = True
+
+    def __init__(
+        self,
+        seed: int | None = None,
+        history_window: int | None = None,
+        **kwargs: Any,
+    ) -> None:
         self.seed = int(seed) if seed is not None else 42
+        # Same window core.py uses (pooled_history_iterations) so spawn indices map
+        # to the intended frames; None = full cumulative history.
+        self.history_window = history_window
         self.rng = np.random.default_rng(self.seed)
 
     @abstractmethod

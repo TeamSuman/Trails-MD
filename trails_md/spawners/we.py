@@ -43,6 +43,7 @@ class WESpawner(Spawner):
     # kinetics runs impossible. Exploration spawners (density/FPS/LOF) DO pick
     # historical frames and leave this True.
     uses_history = False
+    selects_initial_frames = False
 
     def __init__(
         self,
@@ -122,7 +123,7 @@ class WESpawner(Spawner):
         points = np.asarray(points, dtype=float)
         if len(points) == 0:
             raise ValueError("Cannot run WE on an empty point cloud.")
-        cumulative = _cumulative_points(points, history)
+        cumulative = _cumulative_points(points, history, self.history_window)
         offset = len(cumulative) - len(points)  # current frames start here
 
         # Endpoint frame of each live walker. Frames are laid out contiguously per
