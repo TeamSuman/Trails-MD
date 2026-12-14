@@ -374,7 +374,7 @@ class TabularCommittor:
         return idx, w
 
     @staticmethod
-    def _lag_windows(boundary, tgt, lag):
+    def _lag_windows(boundary, lag):
         """Start frames, absorption flag and outcome for stopped-lag windows.
 
         Only windows lying wholly inside the segment (``t + lag <= T - 1``) are
@@ -412,7 +412,7 @@ class TabularCommittor:
             offset += n_frames
             src = in_box(traj, source)
             tgt = in_box(traj, target)
-            t, _, hit_safe, absorbed = self._lag_windows(src | tgt, tgt, self.lag)
+            t, _, hit_safe, absorbed = self._lag_windows(src | tgt, self.lag)
             if t.size == 0:
                 continue
             outcome = np.where(
@@ -596,9 +596,7 @@ class TabularCommittor:
             # continues to cells[t + lag] when the full window fits, and is
             # dropped when the window is truncated with no boundary hit.
             n_frames = len(traj)
-            t, first_hit, hit_safe, absorbed = self._lag_windows(
-                src | tgt, tgt, self.lag
-            )
+            t, _, hit_safe, absorbed = self._lag_windows(src | tgt, self.lag)
             if t.size == 0:
                 continue
             stop = np.where(
