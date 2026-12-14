@@ -41,6 +41,29 @@ def _atomic_pickle(obj: Any, path: Path) -> None:
     os.replace(tmp, path)
 
 
+def _atomic_write_text(text: str, path: Path) -> None:
+    """Write ``text`` to ``<path>.tmp``, fsync it, then rename it onto ``path``
+    (the rename is made durable by the caller's directory fsync)."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def _fsync_dir(path: Path) -> None:
+    """Make renames inside ``path`` durable (best effort; not all filesystems)."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def _is_complete_checkpoint(iter_dir: Path) -> bool:
     """A checkpoint dir is resumable only once its completion marker exists."""
     return (iter_dir / _COMPLETION_MARKER).exists()
@@ -78,13 +101,29 @@ def reconstruct_history(
     # incomplete — surface that LOUDLY instead of silently dropping keys.
     chain_file = checkpoint_root / f"iter_{iteration}" / "history_chain.json"
     if chain_file.exists():
+        required: list[int] | None
         try:
-            required = [int(x) for x in json.loads(chain_file.read_text())]
-        except (json.JSONDecodeError, OSError, ValueError, TypeError):
-            required = []
+            listed = json.loads(chain_file.read_text())
+            if not isinstance(listed, list):
+                raise ValueError(f"not a list: {type(listed).__name__}")
+            required = [int(x) for x in listed]
+        except (json.JSONDecodeError, OSError, ValueError, TypeError) as exc:
+            # Never read an unreadable chain as an empty one: that skipped the
+            # integrity check below without a word.
+            msg = (
+                f"Delta-checkpoint history chain {chain_file} is unreadable ({exc}): "
+                f"which history deltas belong to checkpoint iter_{iteration} cannot be "
+                "verified. Resume from another complete checkpoint, or pass "
+                "ignore_missing=True (--ignore-missing-history) to merge every "
+                f"delta <= {iteration} unchecked."
+            )
+            if not ignore_missing:
+                raise RuntimeError(msg) from exc
+            logging.error("%s Merging every delta.", msg)
+            required = None
         missing = [
             r
-            for r in required
+            for r in (required or [])
             if not (checkpoint_root / f"iter_{r}" / "history.pkl").exists()
         ]
         if missing:
@@ -136,6 +175,14 @@ class CheckpointManager:
         """Save a complete state snapshot."""
         iter_dir = self.checkpoint_dir / f"iter_{iteration}"
         iter_dir.mkdir(exist_ok=True)
+        # Rewriting an existing directory (a resumed run reaching this iteration
+        # again, or a checkpoint torn by a kill): take its completion marker away
+        # first, durably, so a kill during the rewrite leaves an incomplete
+        # checkpoint, never a complete-looking mix of the old and new files.
+        marker = iter_dir / _COMPLETION_MARKER
+        if marker.exists():
+            marker.unlink()
+            _fsync_dir(iter_dir)
 
         # 1. Save Space Model (TVAE or TICA)
         if space_model is not None:
@@ -178,17 +225,17 @@ class CheckpointManager:
         # loudly report a broken chain (a delta pruned/lost after the fact) rather
         # than silently returning an incomplete history.
         chain = sorted(set(_complete_checkpoint_iters(self.checkpoint_dir)) | {iteration})
-        tmp = iter_dir / "history_chain.json.tmp"
-        tmp.write_text(json.dumps(chain))
-        os.replace(tmp, iter_dir / "history_chain.json")
+        _atomic_write_text(json.dumps(chain), iter_dir / "history_chain.json")
 
         if sampler_state is not None:
             _atomic_pickle(sampler_state, iter_dir / "sampler_state.pkl")
 
         # Write the format marker last: its presence signals a complete checkpoint.
-        tmp = iter_dir / "format_version.tmp"
-        tmp.write_text(str(CHECKPOINT_FORMAT_VERSION))
-        os.replace(tmp, iter_dir / "format_version")
+        # Every file above was fsynced before its rename; one directory fsync makes
+        # those renames durable before the marker can be, one more the marker.
+        _fsync_dir(iter_dir)
+        _atomic_write_text(str(CHECKPOINT_FORMAT_VERSION), iter_dir / _COMPLETION_MARKER)
+        _fsync_dir(iter_dir)
 
     def load(
         self,
