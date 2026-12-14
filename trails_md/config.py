@@ -607,8 +607,10 @@ class TrailsMDConfig(BaseModel):
             raise ValueError("spawning.committor_membership_k must be >= 1 or null.")
         if self.spawning.committor_min_effective_count < 0:
             raise ValueError("spawning.committor_min_effective_count must be >= 0.")
+        # Conservative frame count: OpenMM/Amber save step // stride frames per segment; GROMACS also
+        # writes the initial frame (step // stride + 1), so lag == step // stride is rejected there too.
         frames = self.spawning.step // max(self.spawning.stride, 1)
-        if self.spawning.committor_lag >= frames:
+        if self.spawning.committor_counting == "lag" and self.spawning.committor_lag >= frames:
             raise ValueError(
                 f"spawning.committor_lag ({self.spawning.committor_lag}) must be "
                 f"< frames per segment (step // stride = "

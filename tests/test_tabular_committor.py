@@ -853,6 +853,8 @@ class TestCommittorConfigSweep:
         _base_config(step=1000, stride=100, committor_lag=9, **kw)
         with pytest.raises(Exception, match="frames per segment"):
             _base_config(step=1000, stride=100, committor_lag=10, **kw)
+        # first_exit counting does not use the lag, so the check must not fire
+        _base_config(step=1000, stride=100, committor_lag=10, committor_counting="first_exit", **kw)
 
     def test_boxes_disjoint_in_one_dimension_are_accepted(self):
         _base_config(

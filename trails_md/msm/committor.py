@@ -372,8 +372,9 @@ class TabularCommittor:
     def _memberships(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Shepard weights on the ``k`` nearest centres, shape ``(T, k)`` each.
 
-        In 1-D with k=2 this is exactly linear interpolation between the two
-        neighbouring centres. Weights below 1e-3 are zeroed (and the rest
+        In 1-D with k=2 this is linear interpolation only when the two nearest
+        centres lie on opposite sides of the frame; otherwise (and in d > 1) it
+        is a first-order partition of unity, not an interpolant. Weights below 1e-3 are zeroed (and the rest
         renormalised) so a frame sitting on a centre is a hard member of it.
         """
         points = np.asarray(points, dtype=float)

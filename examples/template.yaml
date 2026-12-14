@@ -74,6 +74,7 @@ spawning:
   #                                 # REQUIRED for dihedral CVs, else cells split at the +-pi cut
   # committor_counting: lag         # lag | first_exit (lag-free jump-chain counting)
   # committor_membership_k: 1       # 1 = hard cells (default); >1 = opt-in soft memberships (coarse cells, plenty of data only)
+  # committor_min_effective_count: 5  # soft mode only: cells with fewer effective windows stay unsolved
   # committor_transition_halflife: null  # optional decay of the transition term (spawn calls)
   # ---- Kinetics mode (rate / MFPT): spawn_scheme: we + md_engine: openmm --------
   # inherit_velocities: true                   # continue parent velocities (required for a rate)
