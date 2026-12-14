@@ -38,6 +38,41 @@ All notable changes to Trails-MD are documented here. The format is based on
   longer consumed at start-up). **WE runs with `initial_trajectory` started on an
   older version must be restarted, not resumed**: the checkpoint carries the frozen
   `basis_cv` and walker weights from the buggy start-up.
+- **Backported from the 1.2.0 line** (`phase2-adk-benchmark`; hashes are the original
+  commits there, each ported with the hunks that touch code present here):
+  - **Unknown config keys and reuse of a run directory are rejected** (`d28f3dc`). All
+    config models forbid extra keys, so a misspelt option is an error instead of being
+    silently ignored; a fresh run refuses an outdir that already holds `iter_*`
+    directories (use a new outdir or `--resume`). Configs that carried unused keys now
+    fail validation.
+  - **Time-lagged pairs are built within walker segments only** (`58c622d`). TICA, TVAE,
+    deep-TICA, VAMPnet and SPIB used to cut the pooled features every `step//stride`
+    frames, so pairs straddled two walkers whenever the real frame count differed
+    (GROMACS writes `step//stride + 1`; failed walkers are dropped; memory pruning removes
+    whole iterations). Segment lengths are now recorded per walker and carried through
+    feature memory, pruning, restore and feature-type ranking. API change:
+    `AdaptiveSpaceModel.fit(features, segment_lengths)` replaces
+    `fit(features, walker_length, n_walkers)`. **Learned CVs from earlier runs used
+    cross-walker pairs and are not reproduced.**
+  - **`output.log` is consistent across resume** (`f3de7ab`, `ba24abd`). Restoring a
+    checkpoint drops log rows newer than it (and a row torn by a kill), the iteration's
+    row is written and fsynced before its checkpoint, and the last completed iteration is
+    checkpointed at the end of a run when `checkpoint_freq > 1`.
+  - **A restored history is re-projected into the current map** (`e92af4e`). Delta
+    checkpoints store each history entry with the projection of the map in force when it
+    was written; a resumed run binned and spawned from a history in mixed maps until its
+    next refit.
+  - **History entries without matching frame records are dropped, not sliced**
+    (`8d1df38`). For MSM trajectories and the feature memory rebuilt on restore, such an
+    entry (legacy checkpoints) was cut every `step//stride` frames, stitching walkers
+    together; it is now dropped with one WARNING per entry.
+  - **Clustering no longer leaves torch single-threaded** (`8b1046b`). deeptime's k-means
+    and regular-space kernels reset the OpenMP default to one thread; the thread counts
+    are restored after every clustering call (SPIB, MSM spawner, `MSMEstimator`).
+  - **Checkpoint hardening** (`9a892f2`). An unreadable `history_chain.json` raises
+    instead of being read as an empty chain; `history_chain.json` and the completion
+    marker are fsynced; an existing checkpoint's completion marker is removed before the
+    directory is rewritten, so a kill mid-rewrite cannot leave a complete-looking mix.
 
 ## [1.1.0] — 2026-08-16
 
