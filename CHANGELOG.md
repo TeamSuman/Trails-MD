@@ -74,7 +74,8 @@ All notable changes to Trails-MD are documented here. The format is based on
   non-overlapping boxes, and ignores `initial_trajectory` frames as transition
   data (they may be steered). The solve is dense, O(cells^3). Settings are
   listed in `docs/configuration.md`. Two CPU-only alanine-dipeptide examples are
-  included; the TS-recovery example has not been re-run with this version.
+  included as usage examples; neither has been run with this version, and no
+  result is claimed for them.
 
   Tested against analytic cases: symmetric random walk, a 1-D double-well
   Langevin with exact committor on a 5-cell grid, a ring walk across the
