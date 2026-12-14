@@ -32,7 +32,7 @@ def _split(features: np.ndarray, segment_lengths: Sequence[int]) -> list[np.ndar
     return [features[a:b] for a, b in zip(bounds[:-1], bounds[1:], strict=True)]
 
 
-def lagged_pairs(
+def _lagged_pairs(
     features: np.ndarray, segment_lengths: Sequence[int], lag: int
 ) -> np.ndarray:
     """All ``(x_t, x_{t+lag})`` pairs formed strictly within each segment.

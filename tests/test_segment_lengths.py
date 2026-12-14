@@ -19,8 +19,8 @@ pytest.importorskip("torch")
 
 from trails_md.spaces.model import (  # noqa: E402
     AdaptiveSpaceModel,
+    _lagged_pairs,
     _split,
-    lagged_pairs,
 )
 
 
@@ -36,7 +36,7 @@ def make_tagged_segments(lengths, n_features=3):
 def test_pairs_never_cross_segments():
     # three segments of lengths 11, 7, 11; feature = segment_id*1000 + frame
     X, lens = make_tagged_segments([11, 7, 11])
-    pairs = lagged_pairs(X, lens, lag=5)
+    pairs = _lagged_pairs(X, lens, lag=5)
     assert pairs.shape == (len(pairs), 2, X.shape[1])
     assert all(a // 1000 == b // 1000 for a, b in pairs[:, :, 0])
     assert len(pairs) == (11 - 5) + (7 - 5) + (11 - 5)
@@ -46,7 +46,7 @@ def test_pairs_never_cross_segments():
 
 def test_pairs_skip_segments_shorter_than_lag_plus_one():
     X, lens = make_tagged_segments([11, 5, 6])
-    pairs = lagged_pairs(X, lens, lag=5)
+    pairs = _lagged_pairs(X, lens, lag=5)
     # Segment 1 (5 frames) contributes nothing; segment 2 (6 frames) exactly one.
     assert len(pairs) == (11 - 5) + 0 + 1
     assert set((pairs[:, 0, 0] // 1000).astype(int)) == {0, 2}
@@ -293,3 +293,10 @@ def test_fit_deprecated_walker_length_kwargs_map_to_segment_lengths():
         AdaptiveSpaceModel("tica").fit(X)
     with pytest.raises(TypeError):
         AdaptiveSpaceModel("tica").fit(X, walker_length=20)
+
+
+def test_deprecated_fit_raises_when_rows_do_not_tile():
+    X = np.zeros((63, 4))
+    model = AdaptiveSpaceModel(space_mode="tica", lagtime=1)
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError):
+        model.fit(X, 20, 3)

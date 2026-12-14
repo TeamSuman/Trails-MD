@@ -49,7 +49,8 @@ class TrailsMDCore:
                 raise FileExistsError(
                     f"outdir {self.outdir} already contains {used[0]} "
                     f"({len(used)} iteration dir(s)); a fresh run would mix with or "
-                    "overwrite it. Use a new outdir, or --resume to continue the run."
+                    "overwrite it. Use a new outdir, --resume to continue the run, or remove the directory"
+                    " (e.g. after a crashed first run or checkpoint_freq=0)."
                 )
         self.outdir.mkdir(parents=True, exist_ok=True)
         self.output_log = self.outdir / "output.log"
@@ -275,6 +276,11 @@ class TrailsMDCore:
         self._refresh_restored_projections()
         self.iteration = iteration + 1
         self._last_checkpoint_iteration = iteration
+        # Newer checkpoints belong to the abandoned branch: move them aside
+        # (checkpoints/abandoned_<UTC>/) BEFORE truncating the log, so a kill between
+        # the two leaves the log rows intact and the move is simply redone on the
+        # next resume.
+        self.checkpoint_manager.move_newer_aside(iteration)
         # Iterations after the checkpoint are re-run: drop their log rows so the
         # log holds each iteration once (the re-run appends the row again).
         self._truncate_output_log(iteration)

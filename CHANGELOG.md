@@ -14,20 +14,25 @@ All notable changes to Trails-MD are documented here. The format is based on
 - `AdaptiveSpaceModel.fit(features, segment_lengths)` replaces
   `fit(features, walker_length, n_walkers)`. The old `walker_length=` / `n_walkers=`
   arguments still work but are deprecated (`DeprecationWarning`); they map to
-  `segment_lengths=[walker_length] * n_walkers`.
+  `segment_lengths=[walker_length] * n_walkers`. The deprecated form now raises
+  `ValueError` when the rows do not tile `walker_length * n_walkers` (e.g. 63 rows
+  for 20 x 3); it previously tolerated the mismatch.
 - Learned CVs (TVAE, VAMPnet, SPIB, Deep-TICA, TICA) are not bit-reproduced against
   older versions: time-lagged pairs are now formed within walker segments only.
 - `--resume N` truncates `output.log` to iteration N (dropping torn rows) and, when N
   is older than the newest checkpoint, moves the newer checkpoints to
   `checkpoints/abandoned_<UTC time>/` (nothing is deleted) so log and checkpoints agree.
 - An `output.log` row whose field count differs from the header's is treated as torn.
+  A torn row at the restored iteration N itself is dropped with a warning; N is not
+  re-run, so the log then has no row for N.
 
 ### Known issues
 
 - The last `output.log` row has `checkpoint_dir` = `NA` although the final checkpoint
   is written (the row is logged before the final checkpoint is saved).
-- Pairwise-distance features use the minimum-image convention; the fix (3921ac6) is
-  pending in a separate PR.
+- Pairwise-distance features are computed with the minimum-image convention applied
+  to the pairwise distance itself; the correction for this is pending in a separate
+  change.
 
 ### Fixed
 

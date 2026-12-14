@@ -129,9 +129,12 @@ def reconstruct_history(
                 raise RuntimeError(msg) from exc
             logging.error("%s Merging every delta.", msg)
             required = None
+        # Checkpoints written by 1.1.0 may list iterations newer than the one
+        # saved; those are not part of this checkpoint's history.
+        required = [r for r in (required or []) if r <= iteration]
         missing = [
             r
-            for r in (required or [])
+            for r in required
             if r not in complete_iters
             or not (checkpoint_root / f"iter_{r}" / "history.pkl").exists()
         ]
@@ -347,8 +350,7 @@ class CheckpointManager:
         Called by ``trails-md --resume N`` after restoring checkpoint N and before
         the resumed run saves anything. The newer checkpoints belong to the
         abandoned branch: left in place, a later ``--resume latest`` would load one
-        of them, pruning would count them among the newest kept, and a save
-        reaching one of their iterations would rewrite it. They are moved
+        of them, and a save reaching one of their iterations would rewrite it. They are moved
         unchanged (one rename each), never deleted.
         """
         complete = _complete_checkpoint_iters(self.checkpoint_dir)

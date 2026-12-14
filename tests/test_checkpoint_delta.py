@@ -264,8 +264,8 @@ def test_move_newer_aside(tmp_path):
     assert set(mgr.load(4)[3]) == set(range(5))
 
 
-def test_cli_resume_older_moves_newer_checkpoints_aside(tmp_path, monkeypatch):
-    """``--resume N`` older than the newest checkpoint: log and checkpoints agree."""
+def test_cli_resume_does_not_move_checkpoints_itself(tmp_path, monkeypatch):
+    """cli.run leaves moving newer checkpoints to ``restore_checkpoint``."""
     import types
 
     from trails_md import cli
@@ -302,7 +302,79 @@ def test_cli_resume_older_moves_newer_checkpoints_aside(tmp_path, monkeypatch):
     except Exception:  # post-run bookkeeping of the fake is irrelevant here
         pass
     assert calls == [2]
+    # The move lives in restore_checkpoint (the fake does not call it); cli.run
+    # must not move anything itself.
+    assert mgr.latest_iteration() == 4
+    assert not list((tmp_path / "checkpoints").glob("abandoned_*"))
+
+
+def test_legacy_chain_listing_newer_iterations_loads(tmp_path):
+    """1.1.0 checkpoints may list iterations newer than the one saved."""
+    mgr = CheckpointManager(str(tmp_path))
+    _save_chain(mgr, {0, 2, 4})
+    (tmp_path / "iter_2" / "history_chain.json").write_text(json.dumps([0, 2, 4]))
+    # iter_4 gone: the legacy chain of iter_2 still lists it.
+    import shutil
+
+    shutil.rmtree(tmp_path / "iter_4")
+    assert set(mgr.load(2)[3]) == {0, 1, 2}
+    # A genuinely missing older delta is still reported.
+    shutil.rmtree(tmp_path / "iter_0")
+    with pytest.raises(RuntimeError, match="missing"):
+        mgr.load(2)
+
+
+def test_real_restore_checkpoint_moves_aside_truncates_and_resumes_again(tmp_path):
+    """End to end with the real restore_checkpoint: save to 6, restore 2, continue,
+    resume again."""
+    import types
+
+    from trails_md.core import TrailsMDCore
+
+    core = TrailsMDCore.__new__(TrailsMDCore)
+    core.outdir = tmp_path
+    core.output_log = tmp_path / "output.log"
+    core.config = types.SimpleNamespace(space_mode="fixed")
+    core.space_model = None
+    core.spawner = None
+    core.history = {}
+    core.checkpoint_manager = CheckpointManager(str(tmp_path / "checkpoints"))
+    core._refresh_restored_projections = lambda: None
+    core.adaptive_space_version = 0
+    core.msm_monitor = None
+    core.retrain_controller = types.SimpleNamespace(load_state_dict=lambda state: None)
+
+    def log(rows):
+        core.output_log.write_text(
+            "\n".join(["# log", "iteration\tx", *(f"{i}\t1" for i in rows)]) + "\n"
+        )
+
+    def logged():
+        return [
+            int(ln.split("\t")[0])
+            for ln in core.output_log.read_text().splitlines()
+            if ln[:1].isdigit()
+        ]
+
+    mgr = core.checkpoint_manager
+    history = _save_chain(mgr, {0, 2, 4, 6})
+    log(range(7))
+
+    core.restore_checkpoint(2)
+    assert core.iteration == 3
     assert mgr.latest_iteration() == 2
-    assert [p.name for p in (tmp_path / "checkpoints").glob("abandoned_*/iter_*")] == [
-        "iter_4"
-    ]
+    moved = sorted(p.name for p in (tmp_path / "checkpoints").glob("abandoned_*/iter_*"))
+    assert moved == ["iter_4", "iter_6"]
+    assert logged() == [0, 1, 2]
+    assert set(core.history) == {0, 1, 2}
+
+    # Continue: re-run 3..4 and save at 4, then resume again from 4.
+    core.history.update({3: {"projection": "n3"}, 4: {"projection": "n4"}})
+    mgr.save(4, None, None, {}, dict(core.history))
+    log(range(5))
+    core.restore_checkpoint(4)
+    assert core.iteration == 5
+    assert logged() == [0, 1, 2, 3, 4]
+    assert core.history[4] == {"projection": "n4"}
+    # Nothing newer than 4: no second abandoned directory.
+    assert len(list((tmp_path / "checkpoints").glob("abandoned_*"))) == 1
