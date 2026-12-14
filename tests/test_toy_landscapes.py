@@ -9,14 +9,14 @@ import numpy as np
 
 class TestMullerBrown:
     def test_energy_at_global_minimum(self):
-        from trails_md.committor_toys.potentials import MullerBrown
+        from tests.committor_toys.potentials import MullerBrown
 
         e = MullerBrown().energy(np.array([[-0.558224, 1.441726]]))
         assert e.shape == (1,)
         assert abs(e[0] - (-14.66995)) < 1e-3  # raw -146.6995, scaled by 0.1
 
     def test_analytic_gradient_matches_numerical(self):
-        from trails_md.committor_toys.potentials import MullerBrown
+        from tests.committor_toys.potentials import MullerBrown
 
         pot = MullerBrown()
         pts = np.random.default_rng(0).uniform([-1.5, -0.5], [1.2, 2.0], size=(50, 2))
@@ -29,7 +29,7 @@ class TestMullerBrown:
             np.testing.assert_allclose(pot.gradient(pts)[:, d], numeric, atol=1e-4)
 
     def test_gradient_vanishes_at_minima(self):
-        from trails_md.committor_toys.potentials import MullerBrown
+        from tests.committor_toys.potentials import MullerBrown
 
         pot = MullerBrown()
         for name in ("A", "B"):
@@ -38,14 +38,14 @@ class TestMullerBrown:
 
 class TestWolfeQuapp:
     def test_energy_matches_standard_form(self):
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.potentials import WolfeQuapp
 
         x, y = 0.7, -1.1
         expected = x**4 + y**4 - 2 * x**2 - 4 * y**2 + x * y + 0.3 * x + 0.1 * y
         assert abs(WolfeQuapp().energy(np.array([[x, y]]))[0] - expected) < 1e-12
 
     def test_analytic_gradient_matches_numerical(self):
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.potentials import WolfeQuapp
 
         pot = WolfeQuapp()
         pts = np.random.default_rng(1).uniform(-2.0, 2.0, size=(50, 2))
@@ -58,7 +58,7 @@ class TestWolfeQuapp:
             np.testing.assert_allclose(pot.gradient(pts)[:, d], numeric, atol=1e-4)
 
     def test_two_minima_on_opposite_sides(self):
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.potentials import WolfeQuapp
 
         pot = WolfeQuapp()
         a, b = pot.minima["A"], pot.minima["B"]
@@ -69,8 +69,8 @@ class TestWolfeQuapp:
 
 class TestLangevin:
     def test_deterministic_drift_descends_gradient(self):
-        from trails_md.committor_toys.langevin import OverdampedLangevin
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.langevin import OverdampedLangevin
+        from tests.committor_toys.potentials import WolfeQuapp
 
         dyn = OverdampedLangevin(WolfeQuapp(), dt=0.002, kT=0.0)  # noise off
         traj = dyn.run(np.array([-1.0, 1.0]), n_steps=2000, seed=0)
@@ -79,7 +79,7 @@ class TestLangevin:
 
     def test_boltzmann_sampling_in_harmonic_well(self):
         """Stationary variance kT/k per coordinate: noise and drift must agree."""
-        from trails_md.committor_toys.langevin import OverdampedLangevin
+        from tests.committor_toys.langevin import OverdampedLangevin
 
         class Harmonic:
             def gradient(self, xy):
@@ -90,8 +90,8 @@ class TestLangevin:
         np.testing.assert_allclose(traj[1000:].var(axis=0), 0.7 / 4.0, rtol=0.08)
 
     def test_batch_is_reproducible_and_matches_serial_without_noise(self):
-        from trails_md.committor_toys.langevin import OverdampedLangevin
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.langevin import OverdampedLangevin
+        from tests.committor_toys.potentials import WolfeQuapp
 
         starts = np.array([[-1.0, 1.0], [0.8, -0.2]])
         noisy = OverdampedLangevin(WolfeQuapp(), dt=0.002, kT=1.0)
@@ -107,7 +107,7 @@ class TestLangevin:
 
 class TestReferenceCommittor:
     def test_flat_potential_committor_is_linear(self):
-        from trails_md.committor_toys.reference import grid_committor
+        from tests.committor_toys.reference import grid_committor
 
         class Flat:
             def energy(self, xy):
@@ -121,8 +121,8 @@ class TestReferenceCommittor:
         np.testing.assert_allclose(q[:, 20], expected, atol=0.02)
 
     def test_boundary_conditions_on_wolfe_quapp(self):
-        from trails_md.committor_toys.potentials import WolfeQuapp
-        from trails_md.committor_toys.reference import grid_committor
+        from tests.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.reference import grid_committor
 
         pot = WolfeQuapp()
         a, b = pot.minima["A"], pot.minima["B"]
@@ -140,8 +140,8 @@ class TestReferenceCommittor:
     def test_survives_extreme_potential_walls(self):
         import warnings
 
-        from trails_md.committor_toys.potentials import MullerBrown
-        from trails_md.committor_toys.reference import grid_committor
+        from tests.committor_toys.potentials import MullerBrown
+        from tests.committor_toys.reference import grid_committor
 
         A, B = MullerBrown.minima["A"], MullerBrown.minima["B"]
         with warnings.catch_warnings():
@@ -158,8 +158,8 @@ class TestReferenceCommittor:
         grid shares every second-row node with the square 161 x 161 grid, so
         both discretize the same PDE and must agree (without the 1/h^2 factor
         they differ by up to ~0.06)."""
-        from trails_md.committor_toys.potentials import WolfeQuapp
-        from trails_md.committor_toys.reference import grid_committor
+        from tests.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.reference import grid_committor
 
         pot = WolfeQuapp()
         kw = dict(
@@ -178,8 +178,8 @@ WQ_TARGET = [[0.75, 1.5], [-1.86, -1.1]]   # box around well B (1.12, -1.49)
 
 class TestCommittorCampaign:
     def test_campaign_contract_and_reproducibility(self):
-        from trails_md.committor_toys.campaign import run_committor_campaign
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.campaign import run_committor_campaign
+        from tests.committor_toys.potentials import WolfeQuapp
 
         kwargs = dict(
             potential=WolfeQuapp(), source=WQ_SOURCE, target=WQ_TARGET,
@@ -214,8 +214,8 @@ class TestAccuracyGates:
     def _gate(self, potential, source, target, campaign_kwargs, ref_bounds, kT, min_front):
         from scipy.interpolate import RegularGridInterpolator
 
-        from trails_md.committor_toys.campaign import run_committor_campaign
-        from trails_md.committor_toys.reference import grid_committor
+        from tests.committor_toys.campaign import run_committor_campaign
+        from tests.committor_toys.reference import grid_committor
         from trails_md.msm.committor import TabularCommittor
 
         result = run_committor_campaign(
@@ -242,7 +242,7 @@ class TestAccuracyGates:
         assert np.median(np.abs(dq[front])) < 0.07
 
     def test_wolfe_quapp_gate(self):
-        from trails_md.committor_toys.potentials import WolfeQuapp
+        from tests.committor_toys.potentials import WolfeQuapp
 
         self._gate(
             WolfeQuapp(), WQ_SOURCE, WQ_TARGET,
@@ -252,7 +252,7 @@ class TestAccuracyGates:
         )
 
     def test_muller_brown_gate(self):
-        from trails_md.committor_toys.potentials import MullerBrown
+        from tests.committor_toys.potentials import MullerBrown
 
         A, B = MullerBrown.minima["A"], MullerBrown.minima["B"]
         self._gate(
