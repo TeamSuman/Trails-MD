@@ -115,3 +115,17 @@ def test_final_checkpoint_skipped_when_already_saved_disabled_or_empty(tmp_path)
     core.iteration = 8
     assert core.save_final_checkpoint() is False  # checkpointing disabled
     assert saved == []
+
+
+def test_truncate_drops_torn_rows(tmp_path, caplog):
+    """A row cut short by a kill (fewer fields / no newline) must not survive a resume."""
+    core = _bare_core(tmp_path)
+    core.output_log.write_text(
+        "\n".join([*HEADER, "0\t1.0\t2.0", "1\t1.0\t2.0", "2\t1.0"]),  # no final newline
+        encoding="utf-8",
+    )
+    with caplog.at_level("WARNING"):
+        core._truncate_output_log(1)
+    assert _logged(core) == [0, 1]
+    assert "torn row" in caplog.text
+    assert core.output_log.read_text().endswith("\n")

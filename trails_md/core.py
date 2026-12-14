@@ -2100,16 +2100,35 @@ class TrailsMDCore:
         """
         if not self.output_log.exists():
             return
+        text = self.output_log.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        n_columns = next(
+            (len(ln.split("\t")) for ln in lines if ln.startswith("iteration\t")), None
+        )
         kept: list[str] = []
         dropped: list[int] = []
+        torn: list[str] = []
         logged: set[int] = set()
-        for line in self.output_log.read_text(encoding="utf-8").splitlines():
-            field = line.split("\t", 1)[0]
-            if field.isdigit():
-                if int(field) > iteration:
-                    dropped.append(int(field))
-                    continue
-                logged.add(int(field))
+        for index, line in enumerate(lines):
+            if line.startswith("#") or line.startswith("iteration\t"):
+                kept.append(line)
+                continue
+            # A row cut short by a kill while being written: unterminated last
+            # line, or fewer fields than the header has columns.
+            last_unterminated = index == len(lines) - 1 and not text.endswith("\n")
+            fields = line.split("\t")
+            if (
+                last_unterminated
+                or not fields[0].isdigit()
+                or (n_columns is not None and len(fields) < n_columns)
+            ):
+                if line.strip():
+                    torn.append(line)
+                continue
+            if int(fields[0]) > iteration:
+                dropped.append(int(fields[0]))
+                continue
+            logged.add(int(fields[0]))
             kept.append(line)
         if iteration not in logged:
             logging.warning(
@@ -2117,14 +2136,22 @@ class TrailsMDCore:
                 "(log written by an older version, or edited).",
                 iteration,
             )
-        if not dropped:
+        if not dropped and not torn:
             return
-        logging.warning(
-            "output.log: dropped rows for iteration(s) %s, newer than restored "
-            "checkpoint iter_%d; they are re-run.",
-            dropped,
-            iteration,
-        )
+        if torn:
+            logging.warning(
+                "output.log: dropped %d torn row(s) (cut short by a kill while being "
+                "written): %s",
+                len(torn),
+                "; ".join(repr(t[:60]) for t in torn[:3]),
+            )
+        if dropped:
+            logging.warning(
+                "output.log: dropped rows for iteration(s) %s, newer than restored "
+                "checkpoint iter_%d; they are re-run.",
+                dropped,
+                iteration,
+            )
         tmp = self.output_log.with_name(self.output_log.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as handle:
             handle.write("\n".join(kept) + "\n")
