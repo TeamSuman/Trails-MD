@@ -73,7 +73,14 @@ def _populate_history(sampler, n_iters, frames_per_walker, walkers, seed=0):
         ]
         projection = np.vstack(chunks)
         (sampler.outdir / f"iter_{it}").mkdir(parents=True, exist_ok=True)
-        sampler.history[it] = {"projection": projection}
+        # Per-frame records as every run since frame-record storage writes them
+        # (an entry without them is dropped instead of sliced by step//stride).
+        frames = [
+            {"iteration": it, "walker": w, "frame": f}
+            for w in range(walkers)
+            for f in range(frames_per_walker)
+        ]
+        sampler.history[it] = {"projection": projection, "frames": frames}
     sampler.iteration = n_iters
 
 
