@@ -267,11 +267,39 @@ class TrailsMDCore:
         self._restore_feature_memory_from_history()
         self._restore_walker_parents_from_history()
         self._restore_sampler_state(sampler_state)
+        # After the sampler state, so _fs_apply uses the restored feature-selection
+        # columns. Delta checkpoints store each history entry once, with the
+        # projection of the map in force when that delta was written; a later refit
+        # re-projected it in memory only. Bring every entry into the restored map,
+        # as the uninterrupted run holds it, before anything bins or spawns from it.
+        self._refresh_restored_projections()
         self.iteration = iteration + 1
         self._last_checkpoint_iteration = iteration
         # Iterations after the checkpoint are re-run: drop their log rows so the
         # log holds each iteration once (the re-run appends the row again).
         self._truncate_output_log(iteration)
+
+    def _refresh_restored_projections(self) -> None:
+        if self.space_model is None or not is_adaptive_space(self.config.space_mode):
+            return
+        stale = sorted(
+            it
+            for it, entry in self.history.items()
+            if isinstance(entry, dict)
+            and (entry.get("features") is not None or "space_version" in entry)
+            and entry.get("space_version") != self.adaptive_space_version
+        )
+        if not stale:
+            return
+        self._refresh_adaptive_history_projections(only=set(stale))
+        logging.info(
+            "Restore: re-projected history into the current map (space_version %d); "
+            "%d of %d entries were in an older map (iterations %s).",
+            self.adaptive_space_version,
+            len(stale),
+            len(self.history),
+            stale if len(stale) <= 10 else f"{stale[:5]}...{stale[-5:]}",
+        )
 
     def latest_checkpoint_iteration(self) -> int:
         return self.checkpoint_manager.latest_iteration()
@@ -1142,12 +1170,20 @@ class TrailsMDCore:
             for idx in range(n_walkers)
         ]
 
-    def _refresh_adaptive_history_projections(self) -> None:
-        """Keep cumulative adaptive sampling history in the current latent space."""
+    def _refresh_adaptive_history_projections(
+        self, only: set[int] | None = None
+    ) -> None:
+        """Keep cumulative adaptive sampling history in the current latent space.
+
+        ``only`` restricts the re-projection to those iterations (restore: the
+        entries saved in an older map; the others are left bit-identical).
+        """
         if self.space_model is None:
             return
 
         for iteration in sorted(self.history):
+            if only is not None and iteration not in only:
+                continue
             entry = self.history[iteration]
             if not isinstance(entry, dict):
                 continue
