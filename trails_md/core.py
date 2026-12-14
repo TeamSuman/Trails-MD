@@ -1254,18 +1254,20 @@ class TrailsMDCore:
             if not isinstance(entry, dict):
                 continue
             features = entry.get("features")
-            if features is not None:
-                features = np.asarray(features, dtype=float)
-                self.feature_memory.append(features)
-                # The stored frame records carry each walker's real frame count.
-                self.feature_segment_lengths.append(
-                    [
-                        len(segment)
-                        for segment in self._segment_projection_by_walker(
-                            features, entry.get("frames")
-                        )
-                    ]
-                )
+            if features is None:
+                continue
+            features = np.asarray(features, dtype=float)
+            # The stored frame records carry each walker's real frame count.
+            segments = self._segment_projection_by_walker(
+                features,
+                entry.get("frames"),
+                iteration=iteration,
+                purpose="feature memory",
+            )
+            if segments is None:
+                continue
+            self.feature_memory.append(features)
+            self.feature_segment_lengths.append([len(segment) for segment in segments])
         self._prune_feature_memory()
 
         versions = [
@@ -1615,9 +1617,10 @@ class TrailsMDCore:
                 projection = projection.reshape(-1, 1)
             if target_dim is not None and projection.shape[1] != target_dim:
                 continue
-            for segment in self._segment_projection_by_walker(
-                projection, entry.get("frames")
-            ):
+            segments = self._segment_projection_by_walker(
+                projection, entry.get("frames"), iteration=iteration, purpose="MSM"
+            )
+            for segment in segments or []:
                 if len(segment) > 1:
                     trajs.append(segment)
         return trajs
@@ -1632,15 +1635,20 @@ class TrailsMDCore:
         return None
 
     def _segment_projection_by_walker(
-        self, projection: np.ndarray, frames: list[dict[str, Any]] | None
-    ):
-        """Yield one contiguous projection segment per walker.
+        self,
+        projection: np.ndarray,
+        frames: list[dict[str, Any]] | None,
+        iteration: Any = None,
+        purpose: str = "history",
+    ) -> list[np.ndarray] | None:
+        """One contiguous segment per walker, or None (entry dropped).
 
         Uses the stored frame records (row-aligned 1:1 with ``projection``) to
-        find exact per-walker boundaries. Falls back to a constant
-        ``step//stride`` slice only for legacy history entries written before
-        frame-record storage (or when the record count does not match the
-        projection length).
+        find exact per-walker boundaries. A legacy entry without frame records,
+        or one whose record count does not match its rows, is dropped with a
+        WARNING: slicing it by a constant ``step//stride`` would stitch walkers
+        together wherever the real frame count differs (GROMACS writes
+        ``step//stride + 1``; failed or truncated walkers differ again).
         """
         n = len(projection)
         if frames and len(frames) == n:
@@ -1652,25 +1660,20 @@ class TrailsMDCore:
                     groups[walker] = []
                     order.append(walker)
                 groups[walker].append(row)
-            for walker in order:
-                yield projection[groups[walker]]
-            return
+            return [projection[groups[walker]] for walker in order]
 
-        if not getattr(self, "_warned_msm_frame_fallback", False):
-            logging.debug(
-                "MSM trajectory segmentation: a history entry has no per-walker "
-                "frame records; falling back to constant step//stride slicing."
+        warned = self.__dict__.setdefault("_warned_frame_records", set())
+        if (purpose, iteration) not in warned:  # once per entry and use, not per call
+            warned.add((purpose, iteration))
+            logging.warning(
+                "History iteration %s dropped from the %s: %s frame records for %d "
+                "rows; per-walker boundaries unknown (not sliced by step//stride).",
+                iteration,
+                purpose,
+                "no" if not frames else len(frames),
+                n,
             )
-            self._warned_msm_frame_fallback = True
-        frames_per_walker = self.config.spawning.step // self.config.spawning.stride
-        if frames_per_walker <= 0:
-            yield projection
-            return
-        n_walkers = int(np.ceil(n / frames_per_walker))
-        for walker in range(n_walkers):
-            yield projection[
-                walker * frames_per_walker : (walker + 1) * frames_per_walker
-            ]
+        return None
 
     def _maybe_build_msm(self) -> None:
         """Estimate the MSM for the just-completed iteration and update convergence."""
