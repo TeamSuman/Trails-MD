@@ -20,8 +20,32 @@ on its start cell, adaptive placement of new trajectories changes only the
 per-row sample counts, never a row's expectation, so adaptively collected
 data yields an unbiased estimate.
 
-Per-cell uncertainty comes from re-solving under Dirichlet posterior samples of
-each count row, mirroring the Bayesian MSM estimator in this package.
+Per-cell uncertainty comes from re-solving under resampled data (see
+:class:`TabularCommittor`).
+
+Assumptions and limits (read before trusting a number)
+------------------------------------------------------
+* **Markovian in the CV space.** The estimator treats the CV (plus the cell
+  discretization) as a sufficient description of the dynamics. A hidden slow
+  coordinate orthogonal to the CVs makes q a poor reaction coordinate and the
+  stopped counts non-Markovian; no amount of sampling cures that. Check the
+  held-out Bellman residual (``trails_md.analysis.committor_diag``) and, when
+  possible, calibrate q against direct rollouts.
+* **Cell discretization error.** With hard (nearest-centre) cells the committor
+  is treated as constant inside a cell, which biases coarse discretizations
+  (q is squashed towards 0.5 and the bias worsens at lag 1 where only edge
+  frames cross). The default therefore uses *soft* memberships (Shepard
+  inverse-distance weights on the ``membership_k`` nearest centres, i.e. a
+  piecewise-linear Galerkin projection of the Bellman equation), which is
+  exact for linear q and removes most of that bias. ``membership_k=1``
+  recovers the classic hard-cell estimator.
+* **Segments, not trajectories.** Windows that would cross the end of a
+  segment are dropped unless fully contained, so segments must be
+  fixed-length continuations, not segments stopped at a basin hit (a stopped
+  segment would lose exactly its absorbing windows).
+* **Cost.** The solve is dense, O(n_cells^3); keep ``n_cells`` in the low
+  hundreds (a few thousand at most). The posterior costs ``posterior_samples``
+  further solves.
 """
 
 from __future__ import annotations
@@ -76,6 +100,12 @@ class CommittorResult:
     #: regions read ~0.5+ -- unlike displacement statistics, it is not
     #: inflated by drift variation across a cell.
     escape_fraction: np.ndarray = field(default=None)
+    #: Per-cell fraction of counted transition mass that landed in a cell whose
+    #: committor is undetermined (``solved`` False). That mass is excluded from
+    #: the solve (rows are renormalised over resolved outcomes), NOT treated as
+    #: reaching either basin. A large value flags a frontier cell whose q is
+    #: conditional on the resolved part of its neighbourhood.
+    leak_fraction: np.ndarray = field(default=None)
 
     @property
     def transition_region(self) -> np.ndarray:
@@ -92,16 +122,25 @@ class TabularCommittor:
         Number of k-means cells when ``cluster_centers`` is not given.
     lag:
         Lag in frames for the stopped transition counts (``counting="lag"``).
+    membership_k:
+        Number of nearest centres sharing each frame (Shepard inverse-distance
+        weights). ``None`` (default) uses ``dim + 1``; ``1`` is the classic
+        hard nearest-centre estimator. Only ``counting="lag"`` supports soft
+        memberships; ``"first_exit"`` is always hard.
     counting:
         ``"lag"`` (default): stopped fixed-lag transitions with mid-burst
-        absorption. ``"first_exit"``: each non-boundary frame contributes one
+        absorption; windows crossing a segment end are dropped. ``"first_exit"``: each non-boundary frame contributes one
         transition to the first different cell (or boundary box) its
         trajectory subsequently enters -- the embedded-jump-chain estimator.
         Lag-free, so nothing to tune, at the price of the jump chain's own
         coarse-cell bias; a censored trajectory tail contributes no count.
     posterior_samples:
-        Dirichlet posterior re-solves used for the per-cell variance
-        (0 disables the variance estimate).
+        Re-solves used for the per-cell variance (0 disables it). Hard cells:
+        Dirichlet posterior with counts divided by ``lag`` (overlapping
+        windows are correlated; this is an effective-sample-size inflation,
+        approximate). Soft cells: block bootstrap (blocks of ``lag``
+        consecutive windows), a partial correction for within-segment
+        correlation.
     prior_counts:
         Pseudocount added to BOTH boundary outcomes (source and target) of every
         row during posterior sampling only. Without it a row observed going one
@@ -137,6 +176,7 @@ class TabularCommittor:
         n_cells: int = 100,
         lag: int = 1,
         counting: str = "lag",
+        membership_k: int | None = None,
         posterior_samples: int = 20,
         prior_counts: float = 0.0,
         refine_rounds: int = 0,
@@ -157,6 +197,9 @@ class TabularCommittor:
         self.n_cells = int(n_cells)
         self.lag = int(lag)
         self.counting = counting
+        if membership_k is not None and membership_k < 1:
+            raise ValueError(f"membership_k must be >= 1; got {membership_k}")
+        self.membership_k = membership_k
         self.posterior_samples = int(posterior_samples)
         self.prior_counts = float(prior_counts)
         if refine_rounds < 0:
@@ -275,12 +318,18 @@ class TabularCommittor:
         # fit after fit.
         max_cells = 4 * max(self.n_cells, 1)
         for _ in range(self.refine_rounds):
-            if not self._refine_once(pooled, counts, max_cells):
+            q_now = self._point_estimate(trajs, source, target, counts)
+            if not self._refine_once(pooled, counts, q_now, max_cells):
                 break
             counts, visits = self.count_transitions(trajs, source, target)
 
-        q, q_var, solved = self._solve_with_uncertainty(counts)
         n = len(self.centers)
+        if self._is_soft(pooled.shape[1]):
+            trans = self._soft_transitions(trajs, source, target)
+            q, q_var, solved, leak = self._solve_soft(trans)
+        else:
+            q, q_var, solved = self._solve_with_uncertainty(counts)
+            leak = self._hard_leak(counts, solved)
         rowsum = counts.sum(axis=1)
         diagonal = counts[np.arange(n), np.arange(n)]
         escape = np.where(rowsum > 0, 1.0 - diagonal / np.maximum(rowsum, 1.0), np.nan)
@@ -292,7 +341,222 @@ class TabularCommittor:
             n_transitions=int(counts.sum()),
             solved=solved,
             escape_fraction=escape,
+            leak_fraction=leak,
         )
+
+    # ------------------------------------------------------- soft memberships
+    def _k(self, dim: int) -> int:
+        k = self.membership_k if self.membership_k is not None else dim + 1
+        return int(max(1, min(k, len(self.centers))))
+
+    def _is_soft(self, dim: int) -> bool:
+        return self.counting == "lag" and self._k(dim) > 1
+
+    def _memberships(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Shepard weights on the ``k`` nearest centres, shape ``(T, k)`` each.
+
+        In 1-D with k=2 this is exactly linear interpolation between the two
+        neighbouring centres. Weights below 1e-3 are zeroed (and the rest
+        renormalised) so a frame sitting on a centre is a hard member of it.
+        """
+        points = np.asarray(points, dtype=float)
+        if points.ndim == 1:
+            points = points.reshape(-1, 1)
+        k = self._k(points.shape[1])
+        self.assign(points[:1])  # builds the tree
+        dist, idx = self._tree.query(self._embed(points), k=k)
+        dist = dist.reshape(len(points), k)
+        idx = idx.reshape(len(points), k)
+        w = 1.0 / np.maximum(dist, 1e-12)
+        w /= w.sum(axis=1, keepdims=True)
+        w = np.where(w < 1e-3, 0.0, w)
+        w /= w.sum(axis=1, keepdims=True)
+        return idx, w
+
+    @staticmethod
+    def _lag_windows(boundary, tgt, lag):
+        """Start frames, absorption flag and outcome for stopped-lag windows.
+
+        Only windows lying wholly inside the segment (``t + lag <= T - 1``) are
+        kept, whether or not they absorb. Keeping truncated windows only when
+        they absorbed would select on the outcome (survivorship bias towards
+        absorption); dropping all of them selects on ``t`` alone, which is
+        independent of what the window does.
+        """
+        n_frames = len(boundary)
+        if n_frames < 2:
+            return (np.empty(0, dtype=int),) * 3 + (np.empty(0, dtype=bool),)
+        idx = np.where(boundary, np.arange(n_frames), n_frames)
+        nxt = np.minimum.accumulate(idx[::-1])[::-1]  # first boundary frame >= t
+        t = np.flatnonzero(~boundary[: n_frames - 1])
+        t = t[t + lag <= n_frames - 1]
+        first_hit = nxt[t + 1]
+        absorbed = first_hit <= t + lag
+        hit_safe = np.minimum(first_hit, n_frames - 1)
+        return t, first_hit, hit_safe, absorbed
+
+    def _soft_transitions(self, trajs, source, target) -> dict[str, np.ndarray]:
+        """Per-window soft memberships (start / landing) and outcomes."""
+        trajs = [
+            t.reshape(-1, 1) if t.ndim == 1 else t
+            for t in (np.asarray(t, dtype=float) for t in trajs)
+        ]
+        pooled = np.vstack(trajs)
+        idx_all, w_all = self._memberships(pooled)
+        si, sw, li, lw, out, seg = [], [], [], [], [], []
+        offset = 0
+        n_blocks = 0
+        for s_id, traj in enumerate(trajs):
+            n_frames = len(traj)
+            sl = slice(offset, offset + n_frames)
+            offset += n_frames
+            src = in_box(traj, source)
+            tgt = in_box(traj, target)
+            t, _, hit_safe, absorbed = self._lag_windows(src | tgt, tgt, self.lag)
+            if t.size == 0:
+                continue
+            outcome = np.where(
+                absorbed, np.where(tgt[hit_safe], 1, 0), -1
+            )  # 0: source, 1: target, -1: lands in a cell
+            land = np.minimum(t + self.lag, n_frames - 1)
+            si.append(idx_all[sl][t]); sw.append(w_all[sl][t])
+            li.append(idx_all[sl][land]); lw.append(w_all[sl][land])
+            out.append(outcome)
+            # Bootstrap unit: blocks of ``lag`` consecutive start frames, so
+            # the heavily overlapping windows of one block resample together.
+            seg.append(n_blocks + t // self.lag)
+            n_blocks += -(-n_frames // self.lag)
+        k = idx_all.shape[1]
+        cat = lambda a, shape, dt: np.concatenate(a) if a else np.empty(shape, dtype=dt)
+        return {
+            "si": cat(si, (0, k), int), "sw": cat(sw, (0, k), float),
+            "li": cat(li, (0, k), int), "lw": cat(lw, (0, k), float),
+            "out": cat(out, (0,), int), "seg": cat(seg, (0,), int),
+            "n_seg": n_blocks,
+        }
+
+    def _assemble(self, trans, keep, weight, prior=0.0):
+        """Galerkin matrices: mass M0, landing M1, boundary masses bA, bB."""
+        n = len(self.centers)
+        k = trans["si"].shape[1]
+        w = weight * keep
+        M0 = np.zeros(n * n)
+        M1 = np.zeros(n * n)
+        landing = trans["out"] < 0
+        for a in range(k):
+            for b in range(k):
+                M0 += np.bincount(
+                    trans["si"][:, a] * n + trans["si"][:, b],
+                    weights=w * trans["sw"][:, a] * trans["sw"][:, b],
+                    minlength=n * n,
+                )
+                M1 += np.bincount(
+                    trans["si"][:, a] * n + trans["li"][:, b],
+                    weights=w * landing * trans["sw"][:, a] * trans["lw"][:, b],
+                    minlength=n * n,
+                )
+        bA = np.zeros(n)
+        bB = np.zeros(n)
+        for a in range(k):
+            bA += np.bincount(trans["si"][:, a], weights=w * (trans["out"] == 0) * trans["sw"][:, a], minlength=n)
+            bB += np.bincount(trans["si"][:, a], weights=w * (trans["out"] == 1) * trans["sw"][:, a], minlength=n)
+        M0 = M0.reshape(n, n)
+        M1 = M1.reshape(n, n)
+        if prior > 0:
+            M0 = M0 + np.diag(np.full(n, 2.0 * prior))
+            bA = bA + prior
+            bB = bB + prior
+        return M0, M1, bA, bB
+
+    def _soft_resolved(self, trans):
+        """Window mask and solvable-cell set after iteratively dropping windows
+        whose start or landing memberships touch an undetermined cell."""
+        n = len(self.centers)
+        keep = np.ones(len(trans["out"]), dtype=bool)
+        for _ in range(20):
+            M0, M1, bA, bB = self._assemble(trans, keep, 1.0)
+            solvable = self._solvable_cells(np.hstack([M1, bA[:, None], bB[:, None]]))
+            solvable &= M0.diagonal() > 0
+            bad_start = ((~solvable[trans["si"]]) & (trans["sw"] > 0)).any(axis=1)
+            bad_land = (trans["out"] < 0) & (
+                ((~solvable[trans["li"]]) & (trans["lw"] > 0)).any(axis=1)
+            )
+            new_keep = keep & ~bad_start & ~bad_land
+            if new_keep.sum() == keep.sum():
+                break
+            keep = new_keep
+        return keep, solvable
+
+    @staticmethod
+    def _galerkin_solve(M0, M1, bB, solvable):
+        n = len(bB)
+        q = np.full(n, np.nan)
+        idx = np.flatnonzero(solvable)
+        if idx.size == 0:
+            return q
+        A = (M0 - M1)[np.ix_(idx, idx)]
+        b = bB[idx]
+        try:
+            q[idx] = np.linalg.solve(A, b)
+        except np.linalg.LinAlgError:
+            q[idx] = np.linalg.lstsq(A, b, rcond=None)[0]
+        return np.clip(q, 0.0, 1.0, out=q)
+
+    def _solve_soft(self, trans):
+        n = len(self.centers)
+        keep, solvable = self._soft_resolved(trans)
+        M0, M1, bA, bB = self._assemble(trans, keep, 1.0)
+        q = self._galerkin_solve(M0, M1, bB, solvable)
+        q_var = np.full(n, np.nan)
+        if self.posterior_samples > 0 and solvable.any():
+            samples = []
+            for _ in range(self.posterior_samples):
+                # Poisson(1) multiplicity per block of ``lag`` consecutive
+                # windows: a block bootstrap, so the correlation between
+                # overlapping windows is respected (at lag 1 it reduces to a
+                # window bootstrap, the analogue of the Dirichlet posterior).
+                mult = self.rng.poisson(1.0, size=trans["n_seg"])[trans["seg"]]
+                m0, m1, _, b = self._assemble(trans, keep, mult.astype(float), self.prior_counts)
+                samples.append(self._galerkin_solve(m0, m1, b, solvable))
+            q_var[solvable] = np.var(np.asarray(samples), axis=0)[solvable]
+        # Leakage: window mass dropped because it touched an undetermined cell.
+        full = self._assemble(trans, np.ones_like(keep), 1.0)[0].sum(axis=1)
+        kept = M0.sum(axis=1)
+        leak = np.where(full > 0, 1.0 - kept / np.maximum(full, 1e-300), np.nan)
+        return q, q_var, solvable, np.clip(leak, 0.0, 1.0)
+
+    def _hard_leak(self, counts, solvable):
+        n = counts.shape[0]
+        total = counts.sum(axis=1)
+        lost = counts[:, :n][:, ~solvable].sum(axis=1)
+        return np.where(total > 0, lost / np.maximum(total, 1.0), np.nan)
+
+    def _point_estimate(self, trajs, source, target, counts):
+        if self._is_soft(self.centers.shape[1]):
+            trans = self._soft_transitions(trajs, source, target)
+            keep, solvable = self._soft_resolved(trans)
+            M0, M1, _, bB = self._assemble(trans, keep, 1.0)
+            return self._galerkin_solve(M0, M1, bB, solvable)
+        return self._solve(counts, self._solvable_cells(counts))
+
+    def galerkin_residual(self, trajs, source, target, result) -> float:
+        """Mass-weighted RMS Bellman residual of ``result.q`` on held-out
+        ``trajs``, in the same (soft) Galerkin form the estimate solves."""
+        trans = self._soft_transitions(trajs, source, target)
+        ok = np.isfinite(result.q)
+        n = len(result.q)
+        keep = np.ones(len(trans["out"]), dtype=bool)
+        keep &= ~((~ok[trans["si"]]) & (trans["sw"] > 0)).any(axis=1)
+        keep &= ~((trans["out"] < 0) & ((~ok[trans["li"]]) & (trans["lw"] > 0)).any(axis=1))
+        M0, M1, _, bB = self._assemble(trans, keep, 1.0)
+        qz = np.where(ok, result.q, 0.0)
+        resid = (M0 - M1) @ qz - bB
+        mass = M0.sum(axis=1)
+        use = ok & (mass > 0)
+        if not use.any():
+            return float("nan")
+        r = resid[use] / mass[use]
+        return float(np.sqrt(np.sum(mass[use] * r**2) / mass[use].sum()))
 
     def count_transitions(
         self,
@@ -332,24 +596,14 @@ class TabularCommittor:
             # continues to cells[t + lag] when the full window fits, and is
             # dropped when the window is truncated with no boundary hit.
             n_frames = len(traj)
-            if n_frames < 2:
+            t, first_hit, hit_safe, absorbed = self._lag_windows(
+                src | tgt, tgt, self.lag
+            )
+            if t.size == 0:
                 continue
-            boundary = src | tgt
-            idx = np.where(boundary, np.arange(n_frames), n_frames)
-            nxt = np.minimum.accumulate(idx[::-1])[::-1]
-            t = np.flatnonzero(~boundary[: n_frames - 1])
-            first_hit = np.concatenate([nxt[1:], [n_frames]])[t]
-            # A sentinel value of n_frames means "no boundary frame after t";
-            # it must not read as absorption when t + lag runs past the end.
-            absorbed = (first_hit <= t + self.lag) & (first_hit < n_frames)
-            complete = t + self.lag <= n_frames - 1
-            keep = absorbed | complete
-            t = t[keep]
-            first_hit = first_hit[keep]
-            absorbed = absorbed[keep]
             stop = np.where(
                 absorbed,
-                np.where(src[np.minimum(first_hit, n_frames - 1)], col_source, col_target),
+                np.where(src[hit_safe], col_source, col_target),
                 cells[np.minimum(t + self.lag, n_frames - 1)],
             )
             np.add.at(counts, (cells[t], stop), 1.0)
@@ -380,7 +634,9 @@ class TabularCommittor:
                 counts[cells[t], exit_col] += 1.0
         return
 
-    def _refine_once(self, pooled: np.ndarray, counts: np.ndarray, max_cells: int) -> bool:
+    def _refine_once(
+        self, pooled: np.ndarray, counts: np.ndarray, q: np.ndarray, max_cells: int
+    ) -> bool:
         """One isocommittor refinement pass; returns True if any cell split.
 
         Candidates are cells whose point-estimate committor lies inside
@@ -389,8 +645,6 @@ class TabularCommittor:
         replaced by the 2-means centroids of its member frames (in the
         periodic embedding, so a split near a branch cut stays wrapped).
         """
-        solvable = self._solvable_cells(counts)
-        q = self._solve(counts, solvable)
         rowsum = counts.sum(axis=1)
         lo, hi = self.refine_band
         candidates = np.flatnonzero(
@@ -453,7 +707,13 @@ class TabularCommittor:
         idx = np.flatnonzero(solvable)
         if len(idx) == 0:
             return q
-        rows = counts[idx]
+        # Mass that landed in a cell with undetermined q is UNRESOLVED, not
+        # "reached A": restrict each row to resolved outcomes (solvable cells
+        # and the two boundaries) and renormalise. Dropping it from the
+        # numerator only (the old behaviour) silently counted every leak as an
+        # arrival in A, biasing q low and breaking q + q_swapped = 1.
+        resolved = np.concatenate([solvable, [True, True]])
+        rows = counts[idx] * resolved
         totals = rows.sum(axis=1, keepdims=True)
         P = rows / totals
         P_interior = P[:, idx]  # restrict to solvable interior cells
@@ -475,12 +735,14 @@ class TabularCommittor:
                 perturbed = np.zeros_like(counts)
                 for i in np.flatnonzero(solvable):
                     support = np.flatnonzero(counts[i])
-                    alpha = counts[i, support].astype(float)
+                    # Overlapping lag windows are correlated: deflate the
+                    # counts by the lag as a crude effective-sample-size.
+                    alpha = counts[i, support].astype(float) / self.lag
                     if self.prior_counts > 0:
                         # Spread prior mass over both boundary outcomes so a
                         # single-outcome row cannot sample as certainty.
                         support = np.union1d(support, boundary_cols)
-                        alpha = counts[i, support] + np.where(
+                        alpha = counts[i, support] / self.lag + np.where(
                             np.isin(support, boundary_cols), self.prior_counts, 0.0
                         )
                     perturbed[i, support] = self.rng.dirichlet(alpha)

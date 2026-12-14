@@ -556,11 +556,11 @@ class TestIsocommittorRefinement:
 
         coarse = TabularCommittor(
             lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
-            seed=0,
+            seed=0, membership_k=1,  # refinement cures HARD-cell bias
         ).fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
         tc = TabularCommittor(
             lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
-            seed=0, refine_rounds=3,
+            seed=0, refine_rounds=3, membership_k=1,
         )
         refined = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
 
@@ -611,3 +611,168 @@ class TestIsocommittorRefinement:
         )
         refined = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
         assert len(refined.q) <= 4 * len(COARSE_CENTERS)
+
+
+def _double_well_segments(n_walkers=800, n_frames=101, beta=3.0, dt=0.01, seed=2):
+    """Fixed-length overdamped Langevin segments in V = (x^2 - 1)^2 (1-D).
+
+    Segments are NOT stopped at the basins: the estimator does the absorbing.
+    """
+    rng = np.random.default_rng(seed)
+    x = rng.uniform(-1.3, 1.3, n_walkers)
+    out = [x.copy()]
+    for _ in range(n_frames - 1):
+        x = x - 4.0 * x * (x**2 - 1.0) * dt + np.sqrt(2.0 * dt / beta) * rng.normal(size=n_walkers)
+        out.append(x.copy())
+    return [col.reshape(-1, 1) for col in np.array(out).T]
+
+
+def _double_well_exact(x, a=-1.0, b=1.0, beta=3.0):
+    """Exact committor q(x) = int_a^x e^{beta V} / int_a^b e^{beta V}."""
+    g = np.linspace(a, b, 20001)
+    w = np.exp(beta * (g**2 - 1.0) ** 2)
+    c = np.concatenate([[0.0], np.cumsum((w[1:] + w[:-1]) / 2)])
+    return np.interp(x, g, c / c[-1])
+
+
+def _stopped_at_first_hit(segments, source, target):
+    """Cut each segment at its first frame inside either basin (lag-1 data)."""
+    from trails_md.msm.committor import in_box
+
+    out = []
+    for seg in segments:
+        hit = np.flatnonzero(in_box(seg, source) | in_box(seg, target))
+        out.append(seg[: hit[0] + 1] if hit.size else seg)
+    return out
+
+
+class TestCoarseCellBias:
+    """Hard nearest-centre cells treat q as constant inside a cell. On a
+    5-cell double well, with the usual adaptive-sampling data (segments that
+    end when a basin is reached), that squashes q towards 0.5:
+    0.16 / 0.28 / 0.50 / 0.74 / 0.85 against exact 0.01 / 0.10 / 0.50 / 0.90 /
+    0.99. Soft memberships (a piecewise-linear Galerkin projection of the same
+    Bellman equation) recover the exact committor with the same cells."""
+
+    CENTERS = np.array([-0.8, -0.4, 0.0, 0.4, 0.8]).reshape(-1, 1)
+    A, B = [[-1.6, -1.0]], [[1.0, 1.6]]
+
+    def _fit(self, **kw):
+        from trails_md.msm.committor import TabularCommittor
+
+        data = _stopped_at_first_hit(
+            _double_well_segments(n_walkers=3000), self.A, self.B
+        )
+        tc = TabularCommittor(
+            lag=1, cluster_centers=self.CENTERS.copy(), posterior_samples=0, **kw
+        )
+        r = tc.fit(data, source=self.A, target=self.B)
+        return r, _double_well_exact(self.CENTERS[:, 0])
+
+    def test_five_cell_double_well_matches_exact_committor(self):
+        r, exact = self._fit()
+        assert np.abs(r.q - exact).max() < 0.06, (np.round(r.q, 3), np.round(exact, 3))
+
+    def test_hard_cells_are_measurably_biased(self):
+        """Documents WHY soft is the default: membership_k=1 is the old estimator."""
+        r, exact = self._fit(membership_k=1)
+        assert np.abs(r.q - exact).max() > 0.12
+
+    def test_fine_hard_cells_converge(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        centers = np.linspace(-0.95, 0.95, 20).reshape(-1, 1)
+        data = _stopped_at_first_hit(_double_well_segments(n_walkers=3000), self.A, self.B)
+        r = TabularCommittor(
+            lag=1, cluster_centers=centers, posterior_samples=0, membership_k=1
+        ).fit(data, source=self.A, target=self.B)
+        ok = np.isfinite(r.q)
+        assert np.abs(r.q[ok] - _double_well_exact(centers[ok, 0])).max() < 0.06
+
+
+class TestTruncatedWindowsAreUnbiased:
+    """With lag > 1, a window running past the end of a segment used to be
+    kept only if it had absorbed: survivorship bias towards absorption. All
+    such windows are now dropped, which selects on the start frame alone."""
+
+    @pytest.mark.parametrize("membership_k", [1, None])
+    def test_short_segments_long_lag_random_walk(self, membership_k):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = random_walk_trajectories(n_trajs=8000, n_steps=16, seed=11)
+        tc = TabularCommittor(
+            lag=12, cluster_centers=LATTICE_CENTERS, posterior_samples=0,
+            membership_k=membership_k,
+        )
+        r = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
+        expected = np.arange(21) / 20.0
+        ok = np.isfinite(r.q)
+        err = np.abs(r.q[ok] - expected[ok])[1:-1]
+        assert err.max() < 0.04, np.round(r.q, 3)  # old: 0.071
+
+    def test_a_window_crossing_the_segment_end_is_dropped_even_if_absorbing(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        traj = np.asarray([10.0, 10.0, 20.0]).reshape(-1, 1)  # lag 3 > 2 steps
+        tc = TabularCommittor(
+            lag=3, cluster_centers=LATTICE_CENTERS, posterior_samples=0, membership_k=1
+        )
+        counts, _ = tc.count_transitions([traj], SOURCE_BOX, TARGET_BOX)
+        assert counts.sum() == 0
+
+
+class TestUnresolvedLeakage:
+    """Mass landing in a cell whose q is undetermined is unresolved, not
+    'reached A'. The old solve dropped it from the numerator only, so every
+    leak silently counted as an arrival in A."""
+
+    @staticmethod
+    def _walks_stopped_at_15(n=1500, seed=5):
+        rng = np.random.default_rng(seed)
+        trajs = []
+        for _ in range(n):
+            x = int(rng.integers(1, 15))
+            xs = [x]
+            for _ in range(60):
+                x = max(0, x + int(rng.choice([-1, 1])))
+                xs.append(x)
+                if x >= 15 or x == 0:
+                    break
+            trajs.append(np.asarray(xs, dtype=float).reshape(-1, 1))
+        return trajs
+
+    @pytest.mark.parametrize("membership_k", [1, None])
+    def test_swapping_source_and_target_gives_complementary_committors(self, membership_k):
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = self._walks_stopped_at_15()
+
+        def fit(src, tgt):
+            tc = TabularCommittor(
+                lag=1, cluster_centers=LATTICE_CENTERS, posterior_samples=0,
+                membership_k=membership_k,
+            )
+            return tc.fit(trajs, source=src, target=tgt)
+
+        fwd = fit(SOURCE_BOX, TARGET_BOX)
+        rev = fit(TARGET_BOX, SOURCE_BOX)
+        # Site 15 is only ever a landing frame (segments stop there): undetermined.
+        assert not fwd.solved[15] and np.isnan(fwd.q[15])
+        both = fwd.solved & rev.solved
+        assert both[1:15].all()
+        np.testing.assert_allclose(fwd.q[both] + rev.q[both], 1.0, atol=1e-9)
+        # The cells next to the unresolved one report their leakage.
+        assert fwd.leak_fraction[14] > 0.1
+        assert fwd.leak_fraction[5] == 0.0
+
+    def test_unresolved_cells_do_not_pull_q_towards_the_source(self):
+        """Only A is ever reached, through resolved cells; q(target) must be
+        0 for the right reason and q' must be exactly 1, not diluted by leaks."""
+        from trails_md.msm.committor import TabularCommittor
+
+        trajs = self._walks_stopped_at_15()
+        tc = TabularCommittor(
+            lag=1, cluster_centers=LATTICE_CENTERS, posterior_samples=0, membership_k=1
+        )
+        rev = tc.fit(trajs, source=TARGET_BOX, target=SOURCE_BOX)
+        assert np.allclose(rev.q[1:15], 1.0)
