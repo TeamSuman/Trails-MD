@@ -114,8 +114,9 @@ class CommittorSpawner(Spawner):
         # made the spawner O(n^2) over a campaign, and k-means dominated the
         # cost. Centers are reused until the pooled data has doubled since the
         # last fit, so a campaign performs O(log N) k-means runs while cell
-        # ASSIGNMENT (cheap) still sees every new frame. Not persisted in
-        # checkpoints: a resumed campaign simply refits once.
+        # ASSIGNMENT (cheap) still sees every new frame. The centres are not
+        # persisted in checkpoints (a resumed campaign simply refits once); the
+        # call counters are (see state_dict).
         self._cached_centers = None
         self._frames_at_fit = 0
         self.probabilistic = bool(probabilistic)
@@ -209,6 +210,22 @@ class CommittorSpawner(Spawner):
             int(self.rng.choice(frame_indices[frame_cells == cell]))
             for cell in chosen_cells
         ]
+
+    def state_dict(self) -> dict[str, Any]:
+        # _n_calls drives the transition-term half-life decay and the
+        # history-window refit schedule; without it a resumed run would restart
+        # the decay at full weight. The k-means cache is deliberately not
+        # saved: a resumed campaign refits once.
+        state = super().state_dict()
+        state["n_calls"] = int(self._n_calls)
+        state["calls_at_fit"] = int(self._calls_at_fit)
+        return state
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        super().load_state_dict(state)
+        if state:
+            self._n_calls = int(state.get("n_calls", self._n_calls))
+            self._calls_at_fit = int(state.get("calls_at_fit", self._calls_at_fit))
 
     def _uniform_choice(self, cumulative: np.ndarray, top_n: int) -> list[int]:
         selectable = np.flatnonzero(

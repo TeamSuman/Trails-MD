@@ -951,3 +951,18 @@ class TestSoftSparseGuards:
         i = int(np.argmax(with_prior.centers[:, 0]))
         assert with_prior.q_var[i] > 0
         assert with_prior.q_var[i] > no_prior.q_var[i]
+
+
+class TestCommittorSpawnerState:
+    def test_call_counter_survives_state_round_trip(self):
+        from trails_md.spawners.committor import CommittorSpawner
+
+        kw = dict(committor_source=[[-2.0, -1.0]], committor_target=[[1.0, 2.0]],
+                  committor_transition_halflife=4.0, seed=0)
+        sp = CommittorSpawner(**kw)
+        sp._n_calls, sp._calls_at_fit = 7, 5
+        other = CommittorSpawner(**kw)
+        other.load_state_dict(sp.state_dict())
+        assert (other._n_calls, other._calls_at_fit) == (7, 5)
+        assert other._transition_weight() == pytest.approx(sp._transition_weight())
+        other.load_state_dict({})  # old checkpoint without the keys: no crash
