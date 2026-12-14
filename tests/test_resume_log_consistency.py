@@ -129,3 +129,16 @@ def test_truncate_drops_torn_rows(tmp_path, caplog):
     assert _logged(core) == [0, 1]
     assert "torn row" in caplog.text
     assert core.output_log.read_text().endswith("\n")
+
+
+def test_truncate_drops_rows_with_extra_fields(tmp_path, caplog):
+    """A row with MORE fields than the header (two writes glued together) is torn too."""
+    core = _bare_core(tmp_path)
+    core.output_log.write_text(
+        "\n".join([*HEADER, "0\t1.0\t2.0", "1\t1.0\t2.0", "2\t1.0\t2.0\t3\t4"]) + "\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level("WARNING"):
+        core._truncate_output_log(2)
+    assert _logged(core) == [0, 1]
+    assert "torn row" in caplog.text

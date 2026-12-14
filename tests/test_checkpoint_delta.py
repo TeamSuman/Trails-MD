@@ -8,6 +8,7 @@ round-trip, checkpoint-frequency gaps, corruption tolerance, and atomicity.
 
 from __future__ import annotations
 
+import json
 import pickle
 
 import pytest
@@ -193,3 +194,115 @@ def test_save_into_complete_dir_clears_marker_first(tmp_path, monkeypatch):
     _, scaler, bins, hist, state = other.load(2)
     assert (scaler, bins, state) == ({"s": "new"}, {"b": "new"}, {"v": "new"})
     assert hist == {0: "a", 1: "B", 2: "C"}
+
+
+def _save_chain(mgr, iters):
+    history: dict = {}
+    for it in range(max(iters) + 1):
+        history[it] = {"projection": it}
+        if it in iters:
+            mgr.save(it, None, {}, {}, dict(history))
+    return history
+
+
+def test_kill_during_rewrite_never_returns_holey_history(tmp_path, monkeypatch):
+    """Checkpoints 0,2,4,6; resume from 2 and re-run to 4; killed while rewriting
+    iter_4 after its marker was removed. iter_6 (still listing iter_4 in its chain)
+    must not load a silently holey history; iter_4 is incomplete, not resumable."""
+    from trails_md.checkpoints import manager as M
+
+    mgr = CheckpointManager(str(tmp_path))
+    _save_chain(mgr, {0, 2, 4, 6})
+    assert set(mgr.load(6)[3]) == set(range(7))
+
+    hist2 = dict(mgr.load(2)[3])
+    hist2[3] = {"projection": "new3"}
+    hist2[4] = {"projection": "new4"}
+    orig = M._atomic_pickle
+
+    def boom(obj, path):
+        if path.name == "bin_state.pkl":
+            raise KeyboardInterrupt
+        orig(obj, path)
+
+    monkeypatch.setattr(M, "_atomic_pickle", boom)
+    with pytest.raises(KeyboardInterrupt):
+        mgr.save(4, None, None, {}, hist2)
+    monkeypatch.setattr(M, "_atomic_pickle", orig)
+
+    assert not (tmp_path / "iter_4" / "format_version").exists()
+    assert mgr.latest_iteration() == 6
+    with pytest.raises(RuntimeError, match="missing"):
+        mgr.load(6)
+    # Explicit opt-in still works, and says what is missing.
+    assert set(mgr.load(6, ignore_missing_history=True)[3]) <= set(range(7))
+    # The last intact checkpoint before the torn one still loads.
+    assert set(mgr.load(2)[3]) == {0, 1, 2}
+
+
+def test_chain_lists_only_earlier_iterations(tmp_path):
+    mgr = CheckpointManager(str(tmp_path))
+    _save_chain(mgr, {0, 2, 4, 6})
+    mgr.save(2, None, {}, {}, {0: "a", 1: "b", 2: "c"})  # rewrite older checkpoint
+    chain = json.loads((tmp_path / "iter_2" / "history_chain.json").read_text())
+    assert chain == [0, 2]
+
+
+def test_move_newer_aside(tmp_path):
+    mgr = CheckpointManager(str(tmp_path))
+    _save_chain(mgr, {0, 2, 4, 6})
+    (tmp_path / "iter_8").mkdir()  # torn directory of the abandoned branch
+    backup = mgr.move_newer_aside(2)
+    assert backup is not None and backup.parent == tmp_path
+    assert backup.name.startswith("abandoned_")
+    assert sorted(p.name for p in backup.iterdir()) == ["iter_4", "iter_6", "iter_8"]
+    assert mgr.latest_iteration() == 2
+    # Resuming from the newest checkpoint moves nothing.
+    assert mgr.move_newer_aside(2) is None
+    # Saving again at iteration 4 starts from a clean slate.
+    mgr.save(4, None, None, {}, {k: 1 for k in range(5)})
+    assert set(mgr.load(4)[3]) == set(range(5))
+
+
+def test_cli_resume_older_moves_newer_checkpoints_aside(tmp_path, monkeypatch):
+    """``--resume N`` older than the newest checkpoint: log and checkpoints agree."""
+    import types
+
+    from trails_md import cli
+
+    mgr = CheckpointManager(str(tmp_path / "checkpoints"))
+    _save_chain(mgr, {0, 2, 4})
+    calls = []
+
+    class FakeSampler:
+        checkpoint_manager = mgr
+        iteration = 3
+
+        def __init__(self, config, resume=False):
+            pass
+
+        def validate_preflight(self):
+            pass
+
+        def prepare(self):
+            pass
+
+        def restore_checkpoint(self, it, ignore_missing_history=False):
+            calls.append(it)
+
+        def resume_walkers(self):
+            return []
+
+        def finalize(self, *a, **k):
+            pass
+
+    monkeypatch.setattr("trails_md.core.TrailsMDCore", FakeSampler)
+    try:
+        cli.run({}, 0, resume=2)
+    except Exception:  # post-run bookkeeping of the fake is irrelevant here
+        pass
+    assert calls == [2]
+    assert mgr.latest_iteration() == 2
+    assert [p.name for p in (tmp_path / "checkpoints").glob("abandoned_*/iter_*")] == [
+        "iter_4"
+    ]

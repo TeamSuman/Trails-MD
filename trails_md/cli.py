@@ -77,6 +77,10 @@ def run(
             checkpoint_iteration,
             ignore_missing_history=ignore_missing_history,
         )
+        # --resume N with N older than the newest complete checkpoint: the newer
+        # checkpoints belong to the abandoned run. Move them to
+        # checkpoints/abandoned_<UTC>/ before anything is saved.
+        sampler.checkpoint_manager.move_newer_aside(checkpoint_iteration)
         walkers = sampler.resume_walkers()
         print(
             "Resumed from checkpoint "
@@ -151,7 +155,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Resume from a checkpoint. Use --resume for the latest checkpoint "
-            "or --resume N for checkpoints/iter_N."
+            "or --resume N for checkpoints/iter_N (newer checkpoints are then "
+            "moved to checkpoints/abandoned_<UTC time>/)."
         ),
     )
     parser.add_argument(

@@ -271,3 +271,25 @@ def test_core_records_real_frame_counts(tmp_path, monkeypatch):
     for restored, original in zip(core.feature_memory, memory, strict=True):
         np.testing.assert_allclose(restored, original)
 
+
+
+def test_fit_deprecated_walker_length_kwargs_map_to_segment_lengths():
+    """Old ``fit(features, walker_length=, n_walkers=)`` callers keep working."""
+    X, lens = make_tagged_segments([20, 20, 20])
+    X = X + np.random.default_rng(0).normal(size=X.shape)
+    new = AdaptiveSpaceModel("tica", lagtime=2, latent_dim=2)
+    new.fit(X, segment_lengths=[20, 20, 20])
+    for call in (
+        lambda m: m.fit(X, walker_length=20, n_walkers=3),
+        lambda m: m.fit(X, 20, 3),
+    ):
+        old = AdaptiveSpaceModel("tica", lagtime=2, latent_dim=2)
+        with pytest.warns(DeprecationWarning, match="segment_lengths"):
+            call(old)
+        np.testing.assert_allclose(
+            old.model.transform(X), new.model.transform(X), rtol=1e-6
+        )
+    with pytest.raises(TypeError):
+        AdaptiveSpaceModel("tica").fit(X)
+    with pytest.raises(TypeError):
+        AdaptiveSpaceModel("tica").fit(X, walker_length=20)

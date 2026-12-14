@@ -6,6 +6,29 @@ All notable changes to Trails-MD are documented here. The format is based on
 
 ## [Unreleased]
 
+### Behaviour changes
+
+- Unknown keys in the configuration are rejected (previously ignored).
+- A fresh run refuses an output directory that already holds a run, including the
+  Python API `TrailsMDCore(cfg)` without `resume=True`; use a new `outdir` or resume.
+- `AdaptiveSpaceModel.fit(features, segment_lengths)` replaces
+  `fit(features, walker_length, n_walkers)`. The old `walker_length=` / `n_walkers=`
+  arguments still work but are deprecated (`DeprecationWarning`); they map to
+  `segment_lengths=[walker_length] * n_walkers`.
+- Learned CVs (TVAE, VAMPnet, SPIB, Deep-TICA, TICA) are not bit-reproduced against
+  older versions: time-lagged pairs are now formed within walker segments only.
+- `--resume N` truncates `output.log` to iteration N (dropping torn rows) and, when N
+  is older than the newest checkpoint, moves the newer checkpoints to
+  `checkpoints/abandoned_<UTC time>/` (nothing is deleted) so log and checkpoints agree.
+- An `output.log` row whose field count differs from the header's is treated as torn.
+
+### Known issues
+
+- The last `output.log` row has `checkpoint_dir` = `NA` although the final checkpoint
+  is written (the row is logged before the final checkpoint is saved).
+- Pairwise-distance features use the minimum-image convention; the fix (3921ac6) is
+  pending in a separate PR.
+
 ### Fixed
 
 - **`history_window` now applies to every spawner's pool.** FPS, LOF, Voronoi, MSM

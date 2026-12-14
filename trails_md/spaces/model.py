@@ -1,4 +1,5 @@
 import logging
+import warnings
 from collections.abc import Sequence
 from typing import Any
 
@@ -182,7 +183,14 @@ class AdaptiveSpaceModel:
     def _torch_features(array: np.ndarray) -> np.ndarray:
         return np.ascontiguousarray(array, dtype=np.float32)
 
-    def fit(self, features: np.ndarray, segment_lengths: Sequence[int]):
+    def fit(
+        self,
+        features: np.ndarray,
+        segment_lengths: Sequence[int] | int | None = None,
+        n_walkers: int | None = None,
+        *,
+        walker_length: int | None = None,
+    ):
         """Fit the ML model on new trajectory features.
 
         features: shape (total_frames, n_features), ordered by walker then time.
@@ -190,7 +198,37 @@ class AdaptiveSpaceModel:
             must sum to ``len(features)``. Time-lagged pairs are formed within
             segments only; segments shorter than ``lagtime + 1`` frames are
             dropped from lagged fits with one warning.
+
+        ``walker_length=`` / ``n_walkers=`` (or the old positional
+        ``fit(features, walker_length, n_walkers)``) are deprecated: they are
+        mapped to ``segment_lengths=[walker_length] * n_walkers``.
         """
+        if walker_length is not None or n_walkers is not None or isinstance(
+            segment_lengths, (int, np.integer)
+        ):
+            if isinstance(segment_lengths, (int, np.integer)):
+                if walker_length is not None:
+                    raise TypeError("fit() got walker_length twice")
+                walker_length = int(segment_lengths)
+                segment_lengths = None
+            if segment_lengths is not None:
+                raise TypeError(
+                    "fit(): pass either segment_lengths or the deprecated "
+                    "walker_length/n_walkers, not both"
+                )
+            if walker_length is None or n_walkers is None:
+                raise TypeError(
+                    "fit(): the deprecated form needs both walker_length and n_walkers"
+                )
+            warnings.warn(
+                "fit(features, walker_length, n_walkers) is deprecated; pass "
+                "segment_lengths=[walker_length] * n_walkers",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            segment_lengths = [int(walker_length)] * int(n_walkers)
+        elif segment_lengths is None:
+            raise TypeError("fit() missing required argument: 'segment_lengths'")
         self.ensure_config_defaults()
         input_size = features.shape[-1]
         segment_lengths = [int(n) for n in segment_lengths]
@@ -309,8 +347,6 @@ class AdaptiveSpaceModel:
             self.model = DeepTICA(
                 layers=[input_size, *self.deep_tica_hidden_dims, self.latent_dim]
             )
-
-            import warnings
 
             logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
 

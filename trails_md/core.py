@@ -2114,13 +2114,13 @@ class TrailsMDCore:
                 kept.append(line)
                 continue
             # A row cut short by a kill while being written: unterminated last
-            # line, or fewer fields than the header has columns.
+            # line, or a field count that differs from the header's.
             last_unterminated = index == len(lines) - 1 and not text.endswith("\n")
             fields = line.split("\t")
             if (
                 last_unterminated
                 or not fields[0].isdigit()
-                or (n_columns is not None and len(fields) < n_columns)
+                or (n_columns is not None and len(fields) != n_columns)
             ):
                 if line.strip():
                     torn.append(line)

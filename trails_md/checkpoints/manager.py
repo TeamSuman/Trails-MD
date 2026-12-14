@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import pickle
+import time
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,12 @@ def _atomic_write_text(text: str, path: Path) -> None:
     os.replace(tmp, path)
 
 
+# ``checkpoints/abandoned_<UTC time>/``: where ``move_newer_aside`` puts the
+# checkpoints newer than the one a run resumed from (never read as checkpoints:
+# resume and history reconstruction only look at ``checkpoints/iter_*``).
+ABANDONED_PREFIX = "abandoned_"
+
+
 def _fsync_dir(path: Path) -> None:
     """Make renames inside ``path`` durable (best effort; not all filesystems)."""
     try:
@@ -95,6 +102,7 @@ def reconstruct_history(
     unless ``ignore_missing=True`` is passed.
     """
     iters = [it for it in _complete_checkpoint_iters(checkpoint_root) if it <= iteration]
+    complete_iters = set(iters)
 
     # Integrity check: each checkpoint records the delta chain it depends on. If a
     # required delta was pruned/lost after the fact, the reconstructed history is
@@ -124,7 +132,8 @@ def reconstruct_history(
         missing = [
             r
             for r in (required or [])
-            if not (checkpoint_root / f"iter_{r}" / "history.pkl").exists()
+            if r not in complete_iters
+            or not (checkpoint_root / f"iter_{r}" / "history.pkl").exists()
         ]
         if missing:
             msg = (
@@ -224,7 +233,12 @@ class CheckpointManager:
         # checkpoints plus this one). reconstruct_history() uses it to detect and
         # loudly report a broken chain (a delta pruned/lost after the fact) rather
         # than silently returning an incomplete history.
-        chain = sorted(set(_complete_checkpoint_iters(self.checkpoint_dir)) | {iteration})
+        # Only iterations before this one: a newer complete checkpoint (left from an
+        # abandoned branch) is not part of this checkpoint's history.
+        chain = sorted(
+            {it for it in _complete_checkpoint_iters(self.checkpoint_dir) if it < iteration}
+            | {iteration}
+        )
         _atomic_write_text(json.dumps(chain), iter_dir / "history_chain.json")
 
         if sampler_state is not None:
@@ -323,6 +337,55 @@ class CheckpointManager:
                 version,
                 CHECKPOINT_FORMAT_VERSION,
             )
+
+    def move_newer_aside(self, iteration: int) -> Path | None:
+        """Move every checkpoint directory newer than ``iteration`` (complete or
+        not) into ``checkpoints/abandoned_<UTC time>/``, when ``iteration`` is older
+        than the newest complete checkpoint; return that directory (None: nothing
+        to move).
+
+        Called by ``trails-md --resume N`` after restoring checkpoint N and before
+        the resumed run saves anything. The newer checkpoints belong to the
+        abandoned branch: left in place, a later ``--resume latest`` would load one
+        of them, pruning would count them among the newest kept, and a save
+        reaching one of their iterations would rewrite it. They are moved
+        unchanged (one rename each), never deleted.
+        """
+        complete = _complete_checkpoint_iters(self.checkpoint_dir)
+        if not complete or iteration >= complete[-1]:
+            return None
+        newer = sorted(
+            (
+                path
+                for path in self.checkpoint_dir.glob("iter_*")
+                if path.is_dir()
+                and path.name.removeprefix("iter_").isdigit()
+                and _iter_number(path) > iteration
+            ),
+            key=_iter_number,
+        )
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        backup = self.checkpoint_dir / f"{ABANDONED_PREFIX}{stamp}"
+        suffix = 1
+        while backup.exists():
+            backup = self.checkpoint_dir / f"{ABANDONED_PREFIX}{stamp}_{suffix}"
+            suffix += 1
+        backup.mkdir()
+        for path in newer:
+            os.replace(path, backup / path.name)
+        _fsync_dir(backup)
+        _fsync_dir(self.checkpoint_dir)
+        logging.warning(
+            "Resumed from checkpoint iter_%d, older than the newest complete checkpoint "
+            "iter_%d: moved the %d newer checkpoint(s) of the abandoned run (%s) to %s "
+            "(nothing deleted).",
+            iteration,
+            complete[-1],
+            len(newer),
+            ", ".join(p.name for p in newer),
+            backup,
+        )
+        return backup
 
     def latest_iteration(self) -> int:
         # Only *complete* checkpoints are resumable: an incomplete ``iter_N``
