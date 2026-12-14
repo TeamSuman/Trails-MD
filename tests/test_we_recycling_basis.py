@@ -24,6 +24,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+pytest.importorskip("openmm")  # kinetics recycling is OpenMM-only (enforced by config validation)
+
 from trails_md.core import TrailsMDCore
 
 

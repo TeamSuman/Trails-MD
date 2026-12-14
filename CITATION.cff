@@ -39,9 +39,6 @@ identifiers:
 repository-code: "https://github.com/TeamSuman/Trails-MD"
 url: "https://teamsuman.github.io/Trails-MD/"
 license: "PolyForm-Noncommercial-1.0.0"
-license: PolyForm-Noncommercial-1.0.0
-repository-code: "https://github.com/TeamSuman/Trails-MD"
-url: "https://github.com/TeamSuman/Trails-MD"
 keywords:
   - molecular dynamics
   - adaptive sampling
