@@ -102,7 +102,7 @@ class SpawningConfig(BaseModel):
     committor_source: list[list[float]] | None = None
     committor_target: list[list[float]] | None = None
     committor_cells: int = 100  # k-means cells for the tabular discretization
-    committor_lag: int = 1  # transition-count lag, in saved frames
+    committor_lag: int = 1  # transition-count lag, in saved frames; must be < step // stride
     committor_w_transition: float = 1.0  # weight of the 4q(1-q) term
     committor_w_uncertainty: float = 1.0  # weight of the posterior-std term
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
@@ -607,6 +607,15 @@ class TrailsMDConfig(BaseModel):
             raise ValueError("spawning.committor_membership_k must be >= 1 or null.")
         if self.spawning.committor_min_effective_count < 0:
             raise ValueError("spawning.committor_min_effective_count must be >= 0.")
+        frames = self.spawning.step // max(self.spawning.stride, 1)
+        if self.spawning.committor_lag >= frames:
+            raise ValueError(
+                f"spawning.committor_lag ({self.spawning.committor_lag}) must be "
+                f"< frames per segment (step // stride = "
+                f"{self.spawning.step} // {self.spawning.stride} = {frames}); "
+                f"otherwise no lag window fits inside a segment and nothing is "
+                f"counted."
+            )
         if (
             self.spawning.committor_transition_halflife is not None
             and self.spawning.committor_transition_halflife <= 0

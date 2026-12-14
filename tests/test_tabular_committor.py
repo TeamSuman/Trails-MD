@@ -845,6 +845,15 @@ class TestCommittorConfigSweep:
                 committor_target=[[1.0, 3.0], [1.0, 3.0]],
             )
 
+    def test_lag_must_fit_in_a_segment(self):
+        kw = dict(
+            committor_source=[[-3.0, -2.0], [-3.0, -2.0]],
+            committor_target=[[2.0, 3.0], [2.0, 3.0]],
+        )
+        _base_config(step=1000, stride=100, committor_lag=9, **kw)
+        with pytest.raises(Exception, match="frames per segment"):
+            _base_config(step=1000, stride=100, committor_lag=10, **kw)
+
     def test_boxes_disjoint_in_one_dimension_are_accepted(self):
         _base_config(
             committor_source=[[0.0, 1.0], [0.0, 2.0]],
