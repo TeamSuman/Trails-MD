@@ -556,11 +556,11 @@ class TestIsocommittorRefinement:
 
         coarse = TabularCommittor(
             lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
-            seed=0, membership_k=1,  # refinement cures HARD-cell bias
+            seed=0,  # refinement cures HARD-cell bias (the default)
         ).fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
         tc = TabularCommittor(
             lag=1, cluster_centers=COARSE_CENTERS.copy(), posterior_samples=0,
-            seed=0, refine_rounds=3, membership_k=1,
+            seed=0, refine_rounds=3,
         )
         refined = tc.fit(trajs, source=SOURCE_BOX, target=TARGET_BOX)
 
@@ -651,7 +651,7 @@ class TestCoarseCellBias:
     5-cell double well, with the usual adaptive-sampling data (segments that
     end when a basin is reached), that squashes q towards 0.5:
     0.16 / 0.28 / 0.50 / 0.74 / 0.85 against exact 0.01 / 0.10 / 0.50 / 0.90 /
-    0.99. Soft memberships (a piecewise-linear Galerkin projection of the same
+    0.99. Soft memberships (a partition-of-unity Galerkin projection of the same
     Bellman equation) recover the exact committor with the same cells."""
 
     CENTERS = np.array([-0.8, -0.4, 0.0, 0.4, 0.8]).reshape(-1, 1)
@@ -670,11 +670,11 @@ class TestCoarseCellBias:
         return r, _double_well_exact(self.CENTERS[:, 0])
 
     def test_five_cell_double_well_matches_exact_committor(self):
-        r, exact = self._fit()
+        r, exact = self._fit(membership_k=2)
         assert np.abs(r.q - exact).max() < 0.06, (np.round(r.q, 3), np.round(exact, 3))
 
     def test_hard_cells_are_measurably_biased(self):
-        """Documents WHY soft is the default: membership_k=1 is the old estimator."""
+        """Documents WHY soft is offered: hard cells (the default) are biased on coarse grids."""
         r, exact = self._fit(membership_k=1)
         assert np.abs(r.q - exact).max() > 0.12
 
@@ -695,7 +695,7 @@ class TestTruncatedWindowsAreUnbiased:
     kept only if it had absorbed: survivorship bias towards absorption. All
     such windows are now dropped, which selects on the start frame alone."""
 
-    @pytest.mark.parametrize("membership_k", [1, None])
+    @pytest.mark.parametrize("membership_k", [1, 2])
     def test_short_segments_long_lag_random_walk(self, membership_k):
         from trails_md.msm.committor import TabularCommittor
 
@@ -741,7 +741,7 @@ class TestUnresolvedLeakage:
             trajs.append(np.asarray(xs, dtype=float).reshape(-1, 1))
         return trajs
 
-    @pytest.mark.parametrize("membership_k", [1, None])
+    @pytest.mark.parametrize("membership_k", [1, 2])
     def test_swapping_source_and_target_gives_complementary_committors(self, membership_k):
         from trails_md.msm.committor import TabularCommittor
 
@@ -874,5 +874,71 @@ class TestCommittorConfigSweep:
             committor_source=[[-3.0, -2.0], [-3.0, -2.0]],
             committor_target=[[2.0, 3.0], [2.0, 3.0]],
         )
-        assert config.spawning.committor_membership_k is None
+        assert config.spawning.committor_membership_k == 1
         assert config.spawning.committor_transition_halflife is None
+
+
+class TestSoftSparseGuards:
+    """Soft memberships must not claim confident answers from sparse data."""
+
+    A, B = [[-1.6, -1.0]], [[1.0, 1.6]]
+
+    def test_default_is_hard(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        assert TabularCommittor().membership_k == 1
+        assert TabularCommittor(membership_k=None).membership_k == 1
+
+    def test_soft_cells_below_min_effective_count_are_unsolvable(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        centers = np.array([-0.8, -0.4, 0.0, 0.4, 0.8]).reshape(-1, 1)
+        # A handful of short segments: far too little mass per cell.
+        trajs = [np.array([[-0.2], [0.2], [1.2]]), np.array([[0.1], [-0.5], [-1.2]])]
+        r = TabularCommittor(
+            lag=1, cluster_centers=centers, membership_k=2, posterior_samples=0,
+            min_effective_count=5.0,
+        ).fit(trajs, source=self.A, target=self.B)
+        assert np.isnan(r.q).all()
+        r0 = TabularCommittor(
+            lag=1, cluster_centers=centers, membership_k=2, posterior_samples=0,
+            min_effective_count=0.0,
+        ).fit(trajs, source=self.A, target=self.B)
+        assert np.isfinite(r0.q).any()
+
+    def test_solvable_is_consistent_with_kept_windows(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        data = _stopped_at_first_hit(
+            _double_well_segments(n_walkers=40), self.A, self.B
+        )
+        tc = TabularCommittor(
+            lag=1, cluster_centers=np.linspace(-0.9, 0.9, 12).reshape(-1, 1),
+            membership_k=3, posterior_samples=0, min_effective_count=3.0,
+        )
+        tc.fit(data, source=self.A, target=self.B)
+        trans = tc._soft_transitions(data, self.A, self.B)
+        keep, solvable = tc._soft_resolved(trans)
+        # Fixed point: no kept window touches an unsolvable cell.
+        assert not ((~solvable[trans["si"]]) & (trans["sw"] > 0))[keep].any()
+        assert not (
+            ((~solvable[trans["li"]]) & (trans["lw"] > 0)).any(axis=1)
+            & (trans["out"] < 0) & keep
+        ).any()
+
+    def test_one_sided_soft_cell_has_nonzero_spread_with_prior(self):
+        from trails_md.msm.committor import TabularCommittor
+
+        centers = np.array([[-0.5], [0.5]])
+        # Every walker from the right cell goes straight to B, many times.
+        trajs = [np.array([[0.5], [1.2]]) for _ in range(30)]
+        trajs += [np.array([[-0.5], [0.5], [1.2]]) for _ in range(30)]
+        kw = dict(lag=1, cluster_centers=centers, membership_k=2,
+                  posterior_samples=60, seed=0)
+        with_prior = TabularCommittor(prior_counts=0.5, **kw).fit(
+            trajs, source=self.A, target=self.B)
+        no_prior = TabularCommittor(prior_counts=0.0, **kw).fit(
+            trajs, source=self.A, target=self.B)
+        i = int(np.argmax(with_prior.centers[:, 0]))
+        assert with_prior.q_var[i] > 0
+        assert with_prior.q_var[i] > no_prior.q_var[i]

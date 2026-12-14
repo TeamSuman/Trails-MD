@@ -14,7 +14,7 @@ boundary-value problem
     q_i = sum_j P_ij q_j        (interior cells)
     q   = 0 on the source box, 1 on the target box
 
-by a direct sparse linear solve -- no temporal-difference iteration, no
+by a direct dense linear solve -- no temporal-difference iteration, no
 learning rate. Because each transition-matrix row is estimated conditionally
 on its start cell, adaptive placement of new trajectories changes only the
 per-row sample counts, never a row's expectation, so adaptively collected
@@ -31,19 +31,24 @@ Assumptions and limits (read before trusting a number)
   stopped counts non-Markovian; no amount of sampling cures that. Check the
   held-out Bellman residual (``trails_md.analysis.committor_diag``) and, when
   possible, calibrate q against direct rollouts.
-* **Cell discretization error.** With hard (nearest-centre) cells the committor
-  is treated as constant inside a cell, which biases coarse discretizations
-  (q is squashed towards 0.5 and the bias worsens at lag 1 where only edge
-  frames cross). The default therefore uses *soft* memberships (Shepard
-  inverse-distance weights on the ``membership_k`` nearest centres, i.e. a
-  piecewise-linear Galerkin projection of the Bellman equation), which is
-  exact for linear q and removes most of that bias. ``membership_k=1``
-  recovers the classic hard-cell estimator.
+* **Cell discretization error.** With hard (nearest-centre) cells, the
+  default, the committor is treated as constant inside a cell, which biases
+  coarse discretizations (q is squashed towards 0.5 and the bias worsens at
+  lag 1 where only edge frames cross). ``membership_k > 1`` opts in to *soft*
+  memberships: Shepard inverse-distance weights on the ``membership_k``
+  nearest centres, a partition-of-unity Galerkin projection of the Bellman
+  equation. (It reduces to linear interpolation only in 1-D with a centre on
+  each side of the frame; in higher dimensions Shepard weights are not
+  linear-exact.) Soft cells give lower bias for coarse cells with plenty of
+  data but are unreliable on sparse data: cells that are solvable only through
+  shared memberships can return q near 0 or 1 with a deceptively small
+  bootstrap spread. Soft mode therefore requires ``min_effective_count``
+  membership mass per cell before a cell counts as solvable.
 * **Segments, not trajectories.** Windows that would cross the end of a
   segment are dropped unless fully contained, so segments must be
   fixed-length continuations, not segments stopped at a basin hit (a stopped
   segment would lose exactly its absorbing windows).
-* **Cost.** The solve is dense, O(n_cells^3); keep ``n_cells`` in the low
+* **Cost.** The solve is dense (``numpy.linalg.solve``), O(n_cells^3); keep ``n_cells`` in the low
   hundreds (a few thousand at most). The posterior costs ``posterior_samples``
   further solves.
 """
@@ -124,9 +129,16 @@ class TabularCommittor:
         Lag in frames for the stopped transition counts (``counting="lag"``).
     membership_k:
         Number of nearest centres sharing each frame (Shepard inverse-distance
-        weights). ``None`` (default) uses ``dim + 1``; ``1`` is the classic
-        hard nearest-centre estimator. Only ``counting="lag"`` supports soft
-        memberships; ``"first_exit"`` is always hard.
+        weights). ``1`` (default; ``None`` is the same) is the classic hard
+        nearest-centre estimator. ``> 1`` opts in to soft memberships (a
+        partition-of-unity Galerkin projection): lower bias for coarse cells
+        with plenty of data, unreliable on sparse data. Only
+        ``counting="lag"`` supports soft memberships; ``"first_exit"`` is
+        always hard.
+    min_effective_count:
+        Soft mode only: minimum membership mass (sum of start weights) a cell
+        needs before it is marked solvable; cells below it are reported as NaN
+        like unresolved hard cells. Ignored for hard cells.
     counting:
         ``"lag"`` (default): stopped fixed-lag transitions with mid-burst
         absorption; windows crossing a segment end are dropped. ``"first_exit"``: each non-boundary frame contributes one
@@ -142,10 +154,13 @@ class TabularCommittor:
         consecutive windows), a partial correction for within-segment
         correlation.
     prior_counts:
-        Pseudocount added to BOTH boundary outcomes (source and target) of every
+        Pseudocount on BOTH boundary outcomes (source and target) of every
         row during posterior sampling only. Without it a row observed going one
         way exactly once has zero posterior variance -- one observation reads as
-        certainty. The point estimate is never touched.
+        certainty. Hard cells add it to the Dirichlet counts; soft cells draw a
+        Poisson(prior_counts) pseudo-count per cell and outcome in every
+        bootstrap sample, so one-sided data still shows spread. The point
+        estimate is never touched.
     refine_rounds:
         Isocommittor refinement passes (0 = off). Each pass splits every cell
         whose committor lies inside ``refine_band`` and whose transition
@@ -176,7 +191,8 @@ class TabularCommittor:
         n_cells: int = 100,
         lag: int = 1,
         counting: str = "lag",
-        membership_k: int | None = None,
+        membership_k: int | None = 1,
+        min_effective_count: float = 5.0,
         posterior_samples: int = 20,
         prior_counts: float = 0.0,
         refine_rounds: int = 0,
@@ -199,7 +215,8 @@ class TabularCommittor:
         self.counting = counting
         if membership_k is not None and membership_k < 1:
             raise ValueError(f"membership_k must be >= 1; got {membership_k}")
-        self.membership_k = membership_k
+        self.membership_k = 1 if membership_k is None else int(membership_k)
+        self.min_effective_count = float(min_effective_count)
         self.posterior_samples = int(posterior_samples)
         self.prior_counts = float(prior_counts)
         if refine_rounds < 0:
@@ -346,7 +363,7 @@ class TabularCommittor:
 
     # ------------------------------------------------------- soft memberships
     def _k(self, dim: int) -> int:
-        k = self.membership_k if self.membership_k is not None else dim + 1
+        k = self.membership_k
         return int(max(1, min(k, len(self.centers))))
 
     def _is_soft(self, dim: int) -> bool:
@@ -435,8 +452,11 @@ class TabularCommittor:
             "n_seg": n_blocks,
         }
 
-    def _assemble(self, trans, keep, weight, prior=0.0):
-        """Galerkin matrices: mass M0, landing M1, boundary masses bA, bB."""
+    def _assemble(self, trans, keep, weight, prior=None):
+        """Galerkin matrices: mass M0, landing M1, boundary masses bA, bB.
+
+        ``prior`` is an optional ``(pA, pB)`` pair of per-cell boundary
+        pseudo-counts (posterior sampling only)."""
         n = len(self.centers)
         k = trans["si"].shape[1]
         w = weight * keep
@@ -462,30 +482,36 @@ class TabularCommittor:
             bB += np.bincount(trans["si"][:, a], weights=w * (trans["out"] == 1) * trans["sw"][:, a], minlength=n)
         M0 = M0.reshape(n, n)
         M1 = M1.reshape(n, n)
-        if prior > 0:
-            M0 = M0 + np.diag(np.full(n, 2.0 * prior))
-            bA = bA + prior
-            bB = bB + prior
+        if prior is not None:
+            pA, pB = prior
+            M0 = M0 + np.diag(pA + pB)
+            bA = bA + pA
+            bB = bB + pB
         return M0, M1, bA, bB
 
     def _soft_resolved(self, trans):
         """Window mask and solvable-cell set after iteratively dropping windows
-        whose start or landing memberships touch an undetermined cell."""
-        n = len(self.centers)
+        whose start or landing memberships touch an unsolvable cell.
+
+        A cell is solvable if a counted path reaches a boundary and it carries
+        at least ``min_effective_count`` membership mass. Dropping windows only
+        shrinks the mass and the paths, so the loop is monotone and runs to its
+        fixed point: on return ``solvable`` is exactly the solvable set of the
+        returned ``keep``."""
         keep = np.ones(len(trans["out"]), dtype=bool)
-        for _ in range(20):
+        while True:
             M0, M1, bA, bB = self._assemble(trans, keep, 1.0)
             solvable = self._solvable_cells(np.hstack([M1, bA[:, None], bB[:, None]]))
             solvable &= M0.diagonal() > 0
+            solvable &= M0.sum(axis=1) >= self.min_effective_count
             bad_start = ((~solvable[trans["si"]]) & (trans["sw"] > 0)).any(axis=1)
             bad_land = (trans["out"] < 0) & (
                 ((~solvable[trans["li"]]) & (trans["lw"] > 0)).any(axis=1)
             )
             new_keep = keep & ~bad_start & ~bad_land
             if new_keep.sum() == keep.sum():
-                break
+                return keep, solvable
             keep = new_keep
-        return keep, solvable
 
     @staticmethod
     def _galerkin_solve(M0, M1, bB, solvable):
@@ -516,7 +542,17 @@ class TabularCommittor:
                 # overlapping windows is respected (at lag 1 it reduces to a
                 # window bootstrap, the analogue of the Dirichlet posterior).
                 mult = self.rng.poisson(1.0, size=trans["n_seg"])[trans["seg"]]
-                m0, m1, _, b = self._assemble(trans, keep, mult.astype(float), self.prior_counts)
+                prior = None
+                if self.prior_counts > 0:
+                    # Resampled pseudo-counts (not a deterministic shrink), so
+                    # one-sided cells keep a non-zero spread.
+                    prior = (
+                        self.rng.poisson(self.prior_counts, size=n).astype(float),
+                        self.rng.poisson(self.prior_counts, size=n).astype(float),
+                    )
+                m0, m1, _, b = self._assemble(
+                    trans, keep, mult.astype(float), prior
+                )
                 samples.append(self._galerkin_solve(m0, m1, b, solvable))
             q_var[solvable] = np.var(np.asarray(samples), axis=0)[solvable]
         # Leakage: window mass dropped because it touched an undetermined cell.

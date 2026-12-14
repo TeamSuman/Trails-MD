@@ -53,9 +53,13 @@ All notable changes to Trails-MD are documented here. The format is based on
   (periodic CVs via `committor_periodic`), stopped-lag transition counts with
   frame-level absorption at either box, and a direct linear solve of the
   discrete boundary-value problem on the cells from which a basin is reachable.
-  Frames share their `dim+1` nearest cells (`committor_membership_k`), a
-  piecewise-linear Galerkin projection that removes most of the bias of hard
-  nearest-centre cells on coarse grids (`1` restores the hard estimator).
+  Hard nearest-centre cells are the default. `committor_membership_k > 1` opts
+  in to soft memberships: Shepard weights on the k nearest cells, a
+  partition-of-unity Galerkin projection (linear interpolation only in 1-D with
+  centres on both sides) that lowers bias on coarse cells with plenty of data
+  but is unreliable on sparse data; soft cells need `committor_min_effective_count`
+  membership mass to count as solvable, and the posterior prior is a resampled
+  pseudo-count.
   Windows crossing a segment end are dropped, not kept-if-absorbed (which biased
   q towards absorption at lag > 1). Mass landing in cells whose committor is
   undetermined is excluded from the solve (reported via `leak_fraction`), not

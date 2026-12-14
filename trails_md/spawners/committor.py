@@ -62,7 +62,8 @@ class CommittorSpawner(Spawner):
         committor_refine_rounds: int = 0,
         committor_periodic: list[float | None] | None = None,
         committor_counting: str = "lag",
-        committor_membership_k: int | None = None,
+        committor_membership_k: int | None = 1,
+        committor_min_effective_count: float = 5.0,
         committor_transition_halflife: float | None = None,
         probabilistic: bool = True,
         history_window: int | None = None,
@@ -102,6 +103,7 @@ class CommittorSpawner(Spawner):
         self.periodic = committor_periodic
         self.counting = committor_counting
         self.membership_k = committor_membership_k
+        self.min_effective_count = float(committor_min_effective_count)
         # Optional decay of the transition term (spawn calls; None = off).
         self.transition_halflife = committor_transition_halflife
         self._n_calls = 0
@@ -163,6 +165,7 @@ class CommittorSpawner(Spawner):
             lag=self.lag,
             counting=self.counting,
             membership_k=self.membership_k,
+            min_effective_count=self.min_effective_count,
             posterior_samples=self.posterior_samples,
             prior_counts=self.prior_counts,
             refine_rounds=self.refine_rounds,

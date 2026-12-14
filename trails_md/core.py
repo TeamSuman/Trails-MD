@@ -99,6 +99,7 @@ class TrailsMDCore:
             committor_periodic=self.config.spawning.committor_periodic,
             committor_counting=self.config.spawning.committor_counting,
             committor_membership_k=self.config.spawning.committor_membership_k,
+            committor_min_effective_count=self.config.spawning.committor_min_effective_count,
             committor_transition_halflife=self.config.spawning.committor_transition_halflife,
             alpha=self.config.msm.spawn_alpha,
             leverage=self.config.msm.spawn_leverage,

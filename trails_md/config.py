@@ -106,7 +106,7 @@ class SpawningConfig(BaseModel):
     committor_w_transition: float = 1.0  # weight of the 4q(1-q) term
     committor_w_uncertainty: float = 1.0  # weight of the posterior-std term
     committor_w_novelty: float = 1.0  # weight of the 1/visits term
-    committor_posterior_samples: int = 20  # Dirichlet re-solves for uncertainty
+    committor_posterior_samples: int = 20  # re-solves for uncertainty
     committor_prior_counts: float = 0.5  # boundary pseudocount in the posterior
     # Isocommittor refinement passes per fit (opt-in): cells with q in
     # [0.2, 0.8] and enough counts to fund two children are split and the
@@ -118,15 +118,19 @@ class SpawningConfig(BaseModel):
     committor_refine_rounds: int = 0
     # One entry per CV dimension: the period (e.g. 6.283185307179586 for a
     # radian dihedral) or null. Clustering/assignment then wrap across the
-    # branch cut and moment displacements use minimum-image differences.
+    # branch cut.
     committor_periodic: list[float | None] | None = None
     # "lag" (default): fixed-lag stopped transitions. "first_exit": one count
     # per frame to the first different cell / boundary entered (lag-free).
     committor_counting: str = "lag"
-    # Nearest centres sharing each frame (Shepard weights). null = dim + 1
-    # (soft, piecewise-linear Galerkin; removes most coarse-cell bias);
-    # 1 = classic hard nearest-centre cells. Ignored for first_exit counting.
-    committor_membership_k: int | None = None
+    # Nearest centres sharing each frame (Shepard weights). 1 (default; null is
+    # the same) = classic hard nearest-centre cells. > 1 opts in to soft
+    # memberships (partition-of-unity Galerkin): lower bias for coarse cells
+    # with plenty of data, but unreliable on sparse data. Ignored for
+    # first_exit counting.
+    committor_membership_k: int | None = 1
+    # Soft mode only: minimum membership mass a cell needs to count as solvable.
+    committor_min_effective_count: float = 5.0
     # Optional decay of the transition term: its weight is multiplied by
     # 0.5 ** (spawn_calls / halflife). null (default) = no decay.
     committor_transition_halflife: float | None = None
@@ -601,6 +605,8 @@ class TrailsMDConfig(BaseModel):
             and self.spawning.committor_membership_k < 1
         ):
             raise ValueError("spawning.committor_membership_k must be >= 1 or null.")
+        if self.spawning.committor_min_effective_count < 0:
+            raise ValueError("spawning.committor_min_effective_count must be >= 0.")
         if (
             self.spawning.committor_transition_halflife is not None
             and self.spawning.committor_transition_halflife <= 0

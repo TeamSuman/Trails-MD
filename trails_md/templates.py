@@ -77,13 +77,13 @@ spawning:
   # committor_w_transition: 1.0   # weight of the 4q(1-q) score term
   # committor_w_uncertainty: 1.0  # weight of the posterior-std term
   # committor_w_novelty: 1.0      # weight of the 1/visits term
-  # committor_posterior_samples: 20  # Dirichlet re-solves for the uncertainty
+  # committor_posterior_samples: 20  # re-solves for the uncertainty
   # committor_prior_counts: 0.5     # posterior-only boundary pseudocount (variance floor)
   # committor_refine_rounds: 0      # opt-in: split transition-band cells and re-solve (for coarse grids)
   # committor_periodic: [6.283185307179586, 6.283185307179586]  # period per CV dim (null = aperiodic);
   #                                 # REQUIRED for dihedral CVs, else cells split at the +-pi cut
   # committor_counting: lag         # lag | first_exit (lag-free jump-chain counting)
-  # committor_membership_k: null    # null = soft memberships (dim+1 nearest centres); 1 = hard cells
+  # committor_membership_k: 1       # 1 = hard cells (default); >1 = opt-in soft memberships (coarse cells, plenty of data only)
   # committor_transition_halflife: null  # optional decay of the transition term (spawn calls)
   # ---- Kinetics mode (rate / MFPT): spawn_scheme: we + md_engine: openmm --------
   # inherit_velocities: true                   # continue parent velocities (required for a rate)
