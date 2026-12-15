@@ -44,12 +44,24 @@ at startup. Below, only non-obvious defaults are noted — see
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `spawn_scheme` | `density` | `density` \| `voronoi` \| `lof` \| `fps` \| `we` (weighted ensemble; the [kinetics-mode](modes.md) spawner) \| `msm` (MSM-guided; needs `msm.enabled`). |
+| `spawn_scheme` | `density` | `density` \| `voronoi` \| `lof` \| `fps` \| `we` (weighted ensemble; the [kinetics-mode](modes.md) spawner) \| `msm` (MSM-guided; needs `msm.enabled`) \| `committor` (transition refinement between two known basins; needs `committor_source`/`committor_target` and `space_mode: fixed`). |
 | `spawn_type` | `hard` | `hard` or `probabilistic`. |
 | `search_mode` | `explore` | `explore` or `target` (toward `target`). |
 | `walker` / `step` / `stride` | `10` / `10000` / `100` | Walkers per iteration / MD steps / save interval. |
 | `max_workers` | `4` | Concurrent walkers (local backend). |
 | `voronoi_clusters` | `150` | Voronoi cell count (`spawn_scheme: voronoi`). |
+| `committor_source` / `committor_target` | `None` | **Committor spawner.** CV-space boxes of the source (A, `q=0`) and target (B, `q=1`) basins, one `[lo, hi]` per sampling dimension. Both required for `spawn_scheme: committor`; each must be bounded in every dimension. |
+| `committor_cells` | `100` | k-means cells of the tabular committor discretization. The solve is dense (O(cells³)): keep it in the low hundreds. |
+| `committor_membership_k` | `1` | Nearest centres sharing each frame (Shepard weights). `1` (default; `null` is the same) = classic hard nearest-centre cells. `>1` opts in to soft memberships (partition-of-unity Galerkin projection; linear interpolation only in 1-D with centres on both sides): lower bias for coarse cells with plenty of data, **unreliable on sparse data** (cells solvable only via shared memberships can read q≈0/1 with a deceptively small spread). |
+| `committor_min_effective_count` | `5.0` | Soft mode only: minimum membership mass a cell needs to count as solvable (below it the cell is NaN, like an unresolved hard cell). |
+| `committor_transition_halflife` | `None` | Optional: halve the transition-term weight every this many spawn calls so late-campaign spawning leans on uncertainty. `None` = no decay. |
+| `committor_lag` | `1` | Transition-count lag in saved frames (must be < `step // stride`, validated); a burst entering A or B within the lag is absorbed there. Windows running past a segment end are dropped (keeping only the absorbed ones would bias q), so segments must be fixed-length, not stopped at a basin hit, when lag > 1. |
+| `committor_w_transition` / `committor_w_uncertainty` / `committor_w_novelty` | `1.0` each | Weights of the per-cell search score `w_t*4q(1-q) + w_u*std(q) + w_n/visits`. |
+| `committor_posterior_samples` | `20` | Re-solves behind the per-cell committor uncertainty (`0` disables): Dirichlet posterior (hard cells, counts divided by the lag) or block bootstrap (soft cells). Overlapping windows at lag > 1 are correlated, so the uncertainty is only approximate. |
+| `committor_prior_counts` | `0.5` | Posterior-only pseudocount on both boundary outcomes (Dirichlet counts for hard cells; a resampled Poisson pseudo-count per bootstrap sample for soft cells), so a cell observed once does not read as certain. The point estimate is untouched; `0` restores raw-count posteriors. |
+| `committor_refine_rounds` | `0` | **Opt-in.** Isocommittor refinement passes per fit: cells with `q ∈ [0.2, 0.8]` and ≥ `refine_min_counts` transitions are split in two (2-means on member frames, periodic-aware) and the committor re-solved; total cells capped at 4× `committor_cells`. Halves the front-straddle error of a coarse/fixed discretization (exact-solve test); default off because this spawner already oversamples the front, so k-means resolves it unaided (measured in-loop change: −0.015 WQ / +0.011 MB on the well-funded max). |
+| `committor_periodic` | `None` | One period (or `null`) per CV dimension, e.g. `[6.283185307179586, 6.283185307179586]` for radian dihedrals. Clustering and assignment then wrap across the branch cut. **Required for dihedral CVs** — without it basins split at ±π. Boxes stay in raw coordinates and must not straddle the cut. |
+| `committor_counting` | `lag` | `lag`: stopped fixed-lag transitions (mid-burst absorption). `first_exit`: each frame counts one transition to the first *different* cell or boundary its trajectory enters — lag-free (nothing to tune) at the price of the embedded jump chain's own coarse-cell bias; censored tails contribute nothing. |
 | `target` | — | CV-space target `[x, y, …]` when `search_mode: target`. |
 | `recent_density_window` | `5` | Bins sampled in the last N iterations are down-weighted (`density`). |
 | `lof_neighbors` | `20` | Neighbours for the LOF spawner. |
@@ -161,3 +173,20 @@ fault-tolerance guidance.
     grompp warnings are tolerated. grompp warnings often flag real problems (net
     charge, atom/molecule-name or coordinate/topology mismatches); raise it only
     after vetting the warnings.
+
+### Committor spawner: scope and assumptions
+
+`committor` is a transition-*refinement* spawner. It needs both basins as input,
+and until the target has been reached it explores (uncertainty and novelty
+only). It does not find basins or mechanisms.
+
+- The committor is estimated as Markovian in the CV space. A hidden slow
+  coordinate orthogonal to the CVs breaks this; check the held-out Bellman
+  residual (`trails_md.analysis.committor_diag.heldout_bellman_residual`) and,
+  where possible, `calibrate` against direct rollouts.
+- Cells whose committor cannot be determined (no counted path to either basin)
+  are reported NaN; transitions into them are excluded from the solve rather
+  than treated as reaching A (`leak_fraction` per cell, in
+  `iter_N/committor.npz` via the result object).
+- The injected `initial_trajectory` is a source of restart frames only; it is
+  not used as transition data because it may be steered or biased.

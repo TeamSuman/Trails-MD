@@ -39,6 +39,48 @@ All notable changes to Trails-MD are documented here. The format is based on
   older version must be restarted, not resumed**: the checkpoint carries the frozen
   `basis_cv` and walker weights from the buggy start-up.
 
+### Added
+
+- **`spawn_scheme: committor` -- transition-refinement spawning between two known
+  basins** (experimental). Each iteration a tabular estimate of the forward
+  committor `q(x) = P_x(tau_B < tau_A)` between two configured CV-space boxes is
+  re-computed from the campaign's walker segments, and restart frames are drawn
+  from cells scored by `w_t*4q(1-q) + w_u*std(q) + w_n/visits`. It refines
+  sampling around a transition between basins you already have; it does not
+  discover basins, and before the target has been reached it only explores.
+
+  Estimator (`trails_md/msm/committor.py`, `TabularCommittor`): k-means cells
+  (periodic CVs via `committor_periodic`), stopped-lag transition counts with
+  frame-level absorption at either box, and a direct linear solve of the
+  discrete boundary-value problem on the cells from which a basin is reachable.
+  Hard nearest-centre cells are the default. `committor_membership_k > 1` opts
+  in to soft memberships: Shepard weights on the k nearest cells, a
+  partition-of-unity Galerkin projection (linear interpolation only in 1-D with
+  centres on both sides) that lowers bias on coarse cells with plenty of data
+  but is unreliable on sparse data; soft cells need `committor_min_effective_count`
+  membership mass to count as solvable, and the posterior prior is a resampled
+  pseudo-count.
+  Windows crossing a segment end are dropped, not kept-if-absorbed (which biased
+  q towards absorption at lag > 1). Mass landing in cells whose committor is
+  undetermined is excluded from the solve (reported via `leak_fraction`), not
+  counted as reaching A. Uncertainty is a Dirichlet posterior (hard cells, counts
+  divided by the lag) or a block bootstrap (soft cells); at lag > 1 it is only
+  approximate. Isocommittor refinement (`committor_refine_rounds`, opt-in) targets
+  hard cells. `iter_N/committor.npz` and
+  `trails_md/analysis/committor_diag.py` (held-out Bellman residual, rollout
+  calibration) support inspection.
+
+  Assumes the CVs are Markovian enough for q; it requires `space_mode: fixed`,
+  non-overlapping boxes, and ignores `initial_trajectory` frames as transition
+  data (they may be steered). The solve is dense, O(cells^3). Settings are
+  listed in `docs/configuration.md`. Two CPU-only alanine-dipeptide examples are
+  included as usage examples; neither has been run with this version, and no
+  result is claimed for them.
+
+  Tested against analytic cases: symmetric random walk, a 1-D double-well
+  Langevin with exact committor on a 5-cell grid, a ring walk across the
+  periodic cut, and source/target swap complementarity.
+
 ## [1.1.0] — 2026-08-16
 
 Adds two features that were previously implicit or absent, and one new analysis
