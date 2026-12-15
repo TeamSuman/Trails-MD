@@ -1,9 +1,11 @@
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class SystemConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     conf_file: str
     top_file: str
     topology: str = "amber"
@@ -15,6 +17,8 @@ class SystemConfig(BaseModel):
 
 
 class EngineConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     md_engine: str = "openmm"
     platform_name: str = "CUDA"
     precision: str = "mixed"
@@ -70,6 +74,8 @@ class EngineConfig(BaseModel):
 
 
 class SpawningConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     spawn_scheme: str = "density"
     spawn_type: str = "hard"
     search_mode: str = "explore"
@@ -115,6 +121,8 @@ class SpawningConfig(BaseModel):
 
 
 class AdaptiveModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     lagtime: int = 5
     latent_dim: int = 2
     epochs: int = 50
@@ -193,6 +201,8 @@ class MSMConfig(BaseModel):
     so existing configs and examples are unaffected.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
     # How often (in iterations) to (re)estimate the MSM. 1 = every iteration.
     cadence: int = 1
@@ -265,6 +275,8 @@ class FeatureSelectionConfig(BaseModel):
     iterations.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
     method: str = "greedy_vamp"  # "greedy_vamp" | "all"
     lagtime: int = 10
@@ -311,6 +323,8 @@ class ExecutionConfig(BaseModel):
     iteration's walkers as a scheduler array job for CPU-only or GPU HPC
     clusters. Scheduler fields are ignored by the local backend.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     backend: str = "local"  # "local" | "slurm" | "pbs"
     # Local backend: kill a walker (and abort the rest of the batch) if it runs
@@ -407,6 +421,8 @@ class BinningConfig(BaseModel):
     coarser in flat basins, recomputed every iteration.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     scheme: str = "uniform"  # uniform | gradient | mab | eigenvector
     n_fine: int = 100  # histogram resolution for the gradient scheme
     smoothing: int = 3  # density smoothing window for the gradient scheme
@@ -421,6 +437,8 @@ class BinningConfig(BaseModel):
 
 
 class TrailsMDConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     system: SystemConfig
     engine: EngineConfig
     spawning: SpawningConfig
