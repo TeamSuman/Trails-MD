@@ -65,7 +65,7 @@ def run(
 ) -> tuple[Path, int]:
     from trails_md.core import TrailsMDCore
 
-    sampler = TrailsMDCore(config)
+    sampler = TrailsMDCore(config, resume=resume is not None)
     sampler.validate_preflight()
     sampler.prepare()
 
@@ -98,6 +98,10 @@ def run(
             print(f"Converged: {result.get('convergence_reason')}")
             break
 
+    # With checkpoint_freq > 1 the last iteration is usually not a checkpoint
+    # iteration: checkpoint it so the run ends resumable at its last row.
+    sampler.save_final_checkpoint()
+
     # Persist a machine-readable campaign outcome next to the outputs so tooling
     # (validators, analysis, an HPC benchmarking workflow) does not have
     # to scrape the driver log. Written for every backend since cli.run is the
@@ -125,7 +129,8 @@ def run(
 def check_config(config: dict[str, Any]) -> Path:
     from trails_md.core import TrailsMDCore
 
-    sampler = TrailsMDCore(config)
+    # check-config only validates; it never writes iterations, so a used outdir is fine.
+    sampler = TrailsMDCore(config, resume=True)
     sampler.validate_preflight()
     return sampler.outdir
 
@@ -146,7 +151,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help=(
             "Resume from a checkpoint. Use --resume for the latest checkpoint "
-            "or --resume N for checkpoints/iter_N."
+            "or --resume N for checkpoints/iter_N (newer checkpoints are then "
+            "moved to checkpoints/abandoned_<UTC time>/)."
         ),
     )
     parser.add_argument(

@@ -23,6 +23,8 @@ import numpy as np
 import torch
 from torch import nn
 
+from trails_md.utils.threads import preserve_thread_counts
+
 
 def _make_mlp(input_size: int, hidden_dims: Sequence[int], dropout: float) -> nn.Sequential:
     layers: list[nn.Module] = []
@@ -86,10 +88,13 @@ def _state_labels(features: np.ndarray, n_states: int, seed: int) -> np.ndarray:
     try:
         from deeptime.clustering import KMeans
 
-        model = KMeans(
-            n_clusters=n_states, max_iter=100, fixed_seed=seed, progress=None
-        ).fit_fetch(features)
-        return np.asarray(model.transform(features), dtype=np.int64)
+        # deeptime's kernels set the OpenMP default to n_jobs (1); without this the
+        # rest of the run (every later SPIB training, every projection) is 1-thread.
+        with preserve_thread_counts():
+            model = KMeans(
+                n_clusters=n_states, max_iter=100, fixed_seed=seed, progress=None
+            ).fit_fetch(features)
+            return np.asarray(model.transform(features), dtype=np.int64)
     except Exception:  # noqa: BLE001
         from sklearn.cluster import KMeans as SKMeans
 

@@ -1,3 +1,4 @@
 include README.md CHANGELOG.md LICENSE CITATION.cff env.yml
 recursive-include docs *.md
 exclude Trails-MD_Changelog.pdf Trails-MD_Review.pdf
+recursive-include tests *.py
